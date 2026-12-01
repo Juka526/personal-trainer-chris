@@ -39,11 +39,13 @@ test("initialize and tools/list with honest annotations", async () => {
   assert.equal(init.result.serverInfo.name, "personal-trainer-chris");
   const list = await (await handleMcp(rpc("tools/list", {}), ctx(fakeDb()))).json();
   const by = Object.fromEntries(list.result.tools.map((t) => [t.name, t]));
-  assert.deepEqual(Object.keys(by).sort(), ["calc_macros", "delete_my_data", "get_body_history", "log_body_measurement"]);
+  assert.deepEqual(Object.keys(by).sort(), ["calc_macros", "delete_body_measurement", "delete_my_data", "get_body_history", "log_body_measurement"]);
   assert.equal(by.get_body_history.annotations.readOnlyHint, true);
   assert.equal(by.calc_macros.annotations.readOnlyHint, true);
   assert.equal(by.log_body_measurement.annotations.readOnlyHint, false);
   assert.equal(by.delete_my_data.annotations.destructiveHint, true);
+  assert.equal(by.delete_body_measurement.annotations.destructiveHint, true);
+  assert.equal(by.delete_body_measurement.annotations.readOnlyHint, false);
 });
 test("notification gets 202, GET gets 405", async () => {
   const n = await handleMcp(new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }), ctx(fakeDb()));
@@ -84,6 +86,63 @@ test("delete_my_data requires confirm=true", async () => {
   await call("delete_my_data", { confirm: true }, ctx(db));
   assert.ok(db.calls.length >= 3);
   assert.ok(db.calls.every((c) => c.a.includes("u1")));
+});
+// In-memory body_measurements: SELECT returns only the listed columns for user_id, DELETE by id AND user_id.
+function memDb(rows) {
+  return {
+    rows,
+    prepare(sql) {
+      const cols = (sql.match(/SELECT([\s\S]*?)FROM/)?.[1] ?? "").split(",").map((c) => c.trim());
+      return { bind: (...a) => ({
+        all: async () => ({ results: rows.filter((r) => r.user_id === a[0]).map((r) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null]))) }),
+        run: async () => {
+          const before = rows.length;
+          rows.splice(0, rows.length, ...rows.filter((r) => !(r.id === a[0] && r.user_id === a[1])));
+          return { meta: { changes: before - rows.length } };
+        },
+      }) };
+    },
+  };
+}
+const seed = () => memDb([
+  { id: 1, user_id: "u1", date: "2099-01-01", weight_kg: 83 },
+  { id: 2, user_id: "u2", date: "2099-01-01", weight_kg: 70 },
+]);
+
+test("get_body_history includes id", async () => {
+  const r = await call("get_body_history", {}, ctx(seed(), ["mcp:read"]));
+  assert.equal(JSON.parse(r.content[0].text)[0].id, 1);
+});
+test("delete_body_measurement deletes my row, gone from history", async () => {
+  const db = seed();
+  const r = await call("delete_body_measurement", { id: 1 }, ctx(db));
+  assert.equal(r.isError, undefined);
+  const h = await call("get_body_history", {}, ctx(db));
+  assert.deepEqual(JSON.parse(h.content[0].text), []);
+});
+test("delete_body_measurement: other user's id and missing id are not_found", async () => {
+  const db = seed();
+  for (const id of [2, 999]) {
+    const r = await call("delete_body_measurement", { id }, ctx(db));
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text, /not_found/);
+  }
+  assert.equal(db.rows.length, 2);
+});
+test("delete_body_measurement: bad id is invalid_id, nothing deleted", async () => {
+  const db = seed();
+  for (const id of [0, -1, "1", 1.5, undefined]) {
+    const r = await call("delete_body_measurement", { id }, ctx(db));
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text, /invalid_id/);
+  }
+  assert.equal(db.rows.length, 2);
+});
+test("delete_body_measurement needs mcp:write", async () => {
+  const db = seed();
+  const r = await call("delete_body_measurement", { id: 1 }, ctx(db, ["mcp:read"]));
+  assert.match(r.content[0].text, /insufficient_scope/);
+  assert.equal(db.rows.length, 2);
 });
 test("unknown tool and method are errors", async () => {
   assert.equal((await call("nope", {}, ctx(fakeDb()))).isError, true);
