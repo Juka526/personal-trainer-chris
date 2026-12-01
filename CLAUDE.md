@@ -12,7 +12,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `migrations/` D1 스키마. 변경은 새 번호 파일로 추가, 기존 파일 수정 금지
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(86개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(98개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 프로필(`profiles`)은 성별·출생연도·키만. 나이 대신 출생연도, 체중은 `body_measurements` 최신 값. `calc_macros`는 빠진 값을 여기서 채운다
 - 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다
@@ -35,5 +35,6 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 7. #15 `get_body_history` 범위·기기·기간 요약 확장 완료.
 8. #12 `submit_inquiry`(문의 → D1 `inquiries`) 완료. 남은 것: 커넥터 재연결 후 "문의 등록해줘"로 접수 번호 확인(사용자). 운영자 조회는 README "문의 (운영자)"
 9. #24 도구 목록 고정(`list_features`·`run_feature`, `expose`) 완료. 남은 것: 마지막 1회 커넥터 재연결 후 새 채팅에서 "쓸 수 있는 기능 목록 보여줘"로 `list_features` 호출 확인(사용자)
+10. #10 M5(상위): 건강 데이터 자동 수집. 지금 할 것은 #16(운동 기록)→#17(일괄 ingest)→#18(단축어 7일 측정). iOS 앱 #19~21은 #18 결과로 결정, Android #22는 보류
 
 배포는 완료(2026-12-02): `https://personal-trainer-chris.capomatic.workers.dev`. wrangler는 `./node_modules/.bin/wrangler`로 실행(`npx wrangler`는 RTK 훅이 깨뜨림).

@@ -66,6 +66,43 @@ export function validateProfile(body, year = new Date().getUTCFullYear()) {
   return { ok: true, value };
 }
 
+export const MAX_WORKOUTS = 20;
+const str = (max) => (v) => typeof v === "string" && v.length >= 1 && v.length <= max;
+
+// One workout. Times may carry any offset; they are returned as UTC ISO so string order is time order.
+export function validateWorkout(w) {
+  if (w === null || typeof w !== "object" || Array.isArray(w)) return { ok: false, error: "invalid_workouts" };
+  const rules = {
+    external_id: str(100), type: str(50), start_at: isoTime, end_at: isoTime,
+    distance_km: num(0, 1000), energy_kcal: num(0, 20000), source_app: str(60),
+  };
+  const required = ["external_id", "type", "start_at", "end_at"];
+  const value = {};
+  for (const [key, check] of Object.entries(rules)) {
+    if (w[key] === undefined) {
+      if (required.includes(key)) return { ok: false, error: `invalid_${key}` };
+      continue;
+    }
+    if (!check(w[key])) return { ok: false, error: `invalid_${key}` };
+    value[key] = w[key];
+  }
+  value.start_at = new Date(value.start_at).toISOString();
+  value.end_at = new Date(value.end_at).toISOString();
+  if (value.end_at < value.start_at) return { ok: false, error: "invalid_end_at" };
+  return { ok: true, value };
+}
+
+export function validateWorkouts(list) {
+  if (!Array.isArray(list) || list.length < 1 || list.length > MAX_WORKOUTS) return { ok: false, error: "invalid_workouts" };
+  const value = [];
+  for (const w of list) {
+    const v = validateWorkout(w);
+    if (!v.ok) return v;
+    value.push(v.value);
+  }
+  return { ok: true, value };
+}
+
 export const INQUIRY_CATEGORIES = ["bug", "feature", "question", "other"];
 
 export function validateInquiry(args) {

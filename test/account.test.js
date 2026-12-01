@@ -21,8 +21,9 @@ function seedUser(db, id, lastActive) {
   db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, ?, 'x')").run(`h-${id}`, id);
   db.s.prepare("INSERT INTO profiles (user_id, sex, birth_year, height_cm, updated_at) VALUES (?, 'male', 2000, 175, 'x')").run(id);
   db.s.prepare("INSERT INTO inquiries (user_id, category, message, created_at) VALUES (?, 'bug', 'm', 'x')").run(id);
+  db.s.prepare("INSERT INTO workouts (user_id, external_id, type, start_at, end_at, received_at) VALUES (?, 'w', 'running', 'x', 'x', 'x')").run(id);
 }
-const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries"];
+const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts"];
 const gone = (db, id) => !userRow(db, id) && TABLES.every((t) => count(db, t, id) === 0);
 const intact = (db, id) => !!userRow(db, id) && TABLES.every((t) => count(db, t, id) === 1);
 
@@ -148,6 +149,11 @@ test("consent page states the 12-month inactivity deletion", () => {
 test("consent page lists the saved profile (sex, birth year, height)", () => {
   const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
   assert.match(html, /성별·출생연도·키/);
+});
+
+test("consent page lists workout records as stored data", () => {
+  const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
+  assert.match(html, /운동 기록/);
 });
 
 test("consent page lists sent inquiries as stored data", () => {
