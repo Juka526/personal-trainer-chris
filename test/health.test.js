@@ -9,6 +9,7 @@ function memDb() {
   const tokens = [], health = [];
   return {
     tokens, health,
+    batch: async (stmts) => { for (const st of stmts) await st.run(); },
     prepare(sql) {
       return { bind: (...a) => ({
         first: async () => tokens.find((t) => t.token_hash === a[0] && !t.revoked_at) ?? null,

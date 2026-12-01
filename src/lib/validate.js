@@ -66,7 +66,10 @@ export function validateProfile(body, year = new Date().getUTCFullYear()) {
   return { ok: true, value };
 }
 
-export const MAX_WORKOUTS = 20;
+// Per-request caps for backfill. A full request (both caps, realistic fields) stays well under MAX_INGEST_CHARS (checked on the body text length).
+export const MAX_DAYS = 100;
+export const MAX_WORKOUTS = 100;
+export const MAX_INGEST_CHARS = 65536;
 const str = (max) => (v) => typeof v === "string" && v.length >= 1 && v.length <= max;
 
 // One workout. Times may carry any offset; they are returned as UTC ISO so string order is time order.
@@ -101,6 +104,34 @@ export function validateWorkouts(list) {
     value.push(v.value);
   }
   return { ok: true, value };
+}
+
+// Ingest body: one day ({date, ...metrics}), many days ({days: [...]}), and/or {workouts: [...]}.
+// Daily metrics are optional only when workouts are sent. Returns every item validated, or the first error.
+export function validateIngest(body) {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "invalid_json" };
+  let workouts = [];
+  if (body.workouts !== undefined) {
+    const w = validateWorkouts(body.workouts);
+    if (!w.ok) return w;
+    workouts = w.value;
+  }
+  let days = [];
+  if (body.days !== undefined) {
+    if (body.date !== undefined || !Array.isArray(body.days) || body.days.length < 1 || body.days.length > MAX_DAYS) {
+      return { ok: false, error: "invalid_days" };
+    }
+    for (const d of body.days) {
+      const v = validateHealth(d);
+      if (!v.ok) return v;
+      days.push(v.value);
+    }
+  } else if (body.workouts === undefined || body.date !== undefined) {
+    const v = validateHealth(body);
+    if (!v.ok) return v;
+    days = [v.value];
+  }
+  return { ok: true, value: { days, workouts } };
 }
 
 export const INQUIRY_CATEGORIES = ["bug", "feature", "question", "other"];
