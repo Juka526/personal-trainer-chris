@@ -25,7 +25,7 @@ export async function handleMcp(request, { env, userId, scopes }) {
     const tool = TOOLS.find((t) => t.name === params.name);
     if (!tool) return reply(id, { content: [{ type: "text", text: "unknown_tool" }], isError: true });
     if (!scopes.includes(tool.scope)) return reply(id, { content: [{ type: "text", text: "insufficient_scope" }], isError: true });
-    try { return reply(id, await tool.run(params.arguments ?? {}, { env, userId })); }
+    try { return reply(id, await tool.run(params.arguments ?? {}, { env, userId, origin: new URL(request.url).origin })); }
     catch { return reply(id, { content: [{ type: "text", text: "internal_error" }], isError: true }); }
   }
   return fail(id, -32601, "method_not_found");

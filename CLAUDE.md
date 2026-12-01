@@ -10,7 +10,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `migrations/` D1 스키마. 변경은 새 번호 파일로 추가, 기존 파일 수정 금지
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(31개)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(38개)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 도구 어노테이션은 실제 동작과 일치: 읽기 전용만 readOnlyHint=true, 삭제는 destructiveHint=true
 - 모든 쿼리는 로그인한 user_id로 한정. 쓰기 도구는 `mcp:write` 필요
@@ -23,7 +23,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 ## 다음 할 일
 작업은 GitHub 이슈(`gh issue view <번호>`)가 기준이다. 이슈 본문의 "결정 필요"는 구현 전에 사용자에게 확인할 것.
 1. #1 M2 검증: Claude 커넥터 연결·도구 4개 호출·무료 계정 지원 여부
-2. #2 M3: `link_health`(ingest 토큰 발급) + `get_health_history`, 실제 iPhone 단축어 검증
+2. #2 M3: `link_health`·`get_health_history` 구현·배포 완료. 남은 것: 실제 iPhone 단축어 실행·잠금 화면 자동 실행 검증(사용자)
 3. #3 M3: 보관 기간 자동 삭제 + `delete_my_data`의 OAuth grant 미폐기 수정
 4. #4 M4: 운동/식단 플랜 저장·조회 도구 (선행 #2)
 5. #5 M4: 한국 음식 영양 DB + `search_food`
