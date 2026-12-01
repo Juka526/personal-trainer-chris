@@ -76,4 +76,21 @@ export function validateInquiry(args) {
   return { ok: true, value: { category: args.category, message } };
 }
 
+export const HISTORY_GROUPS = ["none", "week", "month", "year"];
+
+// get_body_history range: from/to win over all, all wins over days. Returns query bounds (null = open).
+export function validateHistoryQuery(a, now = Date.now()) {
+  const { days = 30, from, to, all, device, group = "none" } = a ?? {};
+  if (!Number.isInteger(days) || days < 1 || days > 3650) return { ok: false, error: "invalid_days" };
+  if (from !== undefined && !isRealDate(from)) return { ok: false, error: "invalid_from" };
+  if (to !== undefined && !isRealDate(to)) return { ok: false, error: "invalid_to" };
+  if (from && to && from > to) return { ok: false, error: "invalid_range" };
+  if (all !== undefined && typeof all !== "boolean") return { ok: false, error: "invalid_all" };
+  if (device !== undefined && (typeof device !== "string" || device.length > 60)) return { ok: false, error: "invalid_device" };
+  if (!HISTORY_GROUPS.includes(group)) return { ok: false, error: "invalid_group" };
+  const ranged = from !== undefined || to !== undefined;
+  const lo = ranged ? from ?? null : all ? null : new Date(now - days * 86400000).toISOString().slice(0, 10);
+  return { ok: true, value: { from: lo, to: ranged ? to ?? null : null, device: device ?? null, group } };
+}
+
 export const validateId =(v) => (Number.isSafeInteger(v) && v > 0 ? { ok: true, value: v } : { ok: false, error: "invalid_id" });

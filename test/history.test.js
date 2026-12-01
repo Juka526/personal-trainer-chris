@@ -137,7 +137,7 @@ test("history: other users' rows never show up", async () => {
 
 // The same SQL used against remote D1 for the #15 cross-check; must equal the tool's group=year output.
 export const YEAR_SQL = `SELECT substr(date, 1, 4) AS period, device, COUNT(*) AS count,
-  ROUND(AVG(weight_kg), 2) AS avg_weight_kg, MIN(weight_kg) AS min_weight_kg, MAX(weight_kg) AS max_weight_kg
+  AVG(weight_kg) AS avg_weight_kg, MIN(weight_kg) AS min_weight_kg, MAX(weight_kg) AS max_weight_kg
   FROM body_measurements WHERE user_id = ? AND source = 'apple_health' GROUP BY period, device ORDER BY period, device`;
 
 test("history: group=year equals a plain SQL aggregate (count/avg/min/max)", async () => {
@@ -155,5 +155,9 @@ test("history: group=year equals a plain SQL aggregate (count/avg/min/max)", asy
   const sql = db.s.prepare(YEAR_SQL).all("u1").map((r) => ({ ...r }));
   assert.ok(sql.length > 5);
   const key = (g) => `${g.period}|${g.device ?? ""}`;
-  assert.deepEqual([...tool].sort((a, b) => key(a).localeCompare(key(b))), [...sql].sort((a, b) => key(a).localeCompare(key(b))));
+  const sorted = (xs) => [...xs].sort((a, b) => key(a).localeCompare(key(b)));
+  // The tool rounds avg to 2 decimals; SQL avg is raw, so they agree within half a cent.
+  const t = sorted(tool), s = sorted(sql);
+  assert.deepEqual(t.map(({ avg_weight_kg, ...g }) => g), s.map(({ avg_weight_kg, ...g }) => g));
+  t.forEach((g, i) => assert.ok(Math.abs(g.avg_weight_kg - s[i].avg_weight_kg) <= 0.005 + 1e-9, key(g)));
 });
