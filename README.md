@@ -23,6 +23,12 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `device`: 그 기기(앱) 기록만. `group`: `none`(기본, 원시 행 `rows`) | `week`(월요일 날짜) | `month` | `year` → `groups`에 기간·기기별 `count`, 체중 `avg/min/max`, `first`/`last`, 값이 있을 때만 체지방·근육량 평균. 기기는 섞지 않는다.
 - 응답 메타: 적용된 `from`/`to`, `total`, `devices`(기기별 건수). `group=none`에서 1000행 초과면 `too_many_rows`.
 
+## 기능 추가와 도구 목록 (`list_features`·`run_feature`)
+- claude.ai는 `tools/list`를 캐시하므로 도구가 늘면 커넥터를 다시 연결해야 한다. 그래서 도구 목록은 고정하고, 새 기능은 레지스트리(`TOOLS`) 항목에 `expose: "feature"`로 추가한다. `tools/list`·직접 호출에는 안 나오고 `list_features`로 보이며 `run_feature`로 실행된다. 재연결 불필요.
+- `run_feature`(`mcp:read`)는 대상 기능의 scope를 다시 검사한다(`mcp:read` 토큰으로 쓰기 기능 → `insufficient_scope`). 에러: `unknown_feature`, `destructive_feature_requires_dedicated_tool`, `invalid_arguments`, 그 밖에는 대상 기능의 에러 그대로.
+- 파괴적 기능(`destructiveHint: true`)은 반드시 전용 도구(`expose: "tool"`, 기본값)이고 `run_feature`로는 실행되지 않는다(테스트로 강제). 이것을 새로 추가할 때만 재연결이 필요하다.
+- 기존 도구는 모두 `tools/list`에 그대로 있고, 파괴적이지 않으면 `run_feature`로도 실행된다.
+
 ## 데이터 보관
 - **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-02-profile-inquiries`). 프로필(성별·출생연도·키)과 보낸 문의 내용도 저장 항목에 적혀 있다.
 - "사용" = 인증된 `/mcp` 호출, 유효한 토큰으로 들어온 `/ingest/health` 수신.
@@ -39,7 +45,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 75개 (서버 불필요)
+npm test                 # 단위 테스트 86개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787

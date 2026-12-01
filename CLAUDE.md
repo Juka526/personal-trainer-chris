@@ -6,14 +6,16 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `src/index.js` 진입점. OAuthProvider(요청 origin별 lazy 생성), `/authorize` `/callback` `/oauth/*`, `/ingest/health`, `/mcp`
 - `src/mcp/` JSON-RPC 서버(`server.js`, `initialize`의 `instructions`로 프로필 먼저 묻기 안내), 도구(`tools.js`), 매크로 계산(`macros.js`). `get_body_history`는 `days`(≤3650)·`from`/`to`·`all`·`device`·`group`(week/month/year, 기기별 요약) 지원, 응답은 `{from,to,total,devices,rows|groups}`
 - `src/lib/account.js` 활동 기록·계정 삭제(OAuth grant 폐기 포함)·보관 크론. 계정 삭제는 반드시 `deleteUser` 하나로
-- `src/lib/validate.js` 모든 입력 검증의 단일 출처. 에러 이름은 `invalid_<field>`, `invalid_range`, `date_required`, `no_metrics`, `no_fields`, `invalid_json`
+- `src/mcp/tools.js`의 `TOOLS`가 도구·기능 레지스트리. `expose`(기본 `"tool"`)로 `tools/list` 노출 여부를 정하고, `list_features`/`run_feature`가 파괴적이지 않은 모든 항목을 노출·실행(`test/features.test.js`)
+- `src/lib/validate.js` 모든 입력 검증의 단일 출처. 에러 이름은 `invalid_<field>`, `invalid_range`, `date_required`, `no_metrics`, `no_fields`, `invalid_json`, `invalid_arguments`(run_feature)
 - `src/auth/` Google OIDC(scope=openid만), 사용자 upsert, 동의 화면
 - `migrations/` D1 스키마. 변경은 새 번호 파일로 추가, 기존 파일 수정 금지
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(75개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(86개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 프로필(`profiles`)은 성별·출생연도·키만. 나이 대신 출생연도, 체중은 `body_measurements` 최신 값. `calc_macros`는 빠진 값을 여기서 채운다
+- 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다
 - 도구 어노테이션은 실제 동작과 일치: 읽기 전용만 readOnlyHint=true, 삭제는 destructiveHint=true
 - 모든 쿼리는 로그인한 user_id로 한정. 쓰기 도구는 `mcp:write` 필요
 - 의존성 `@cloudflare/workers-oauth-provider`는 1.4.0 기준. 문서는 `node_modules/.../docs/`에 있고 필요한 부분만 읽을 것
@@ -32,5 +34,6 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 6. #11 프로필(`set_profile`·`get_profile`, `calc_macros` 자동 채움) 구현·배포 완료. 남은 것: 커넥터 재연결 후 새 채팅에서 먼저 묻는지 확인(사용자)
 7. #15 `get_body_history` 범위·기기·기간 요약 확장 완료.
 8. #12 `submit_inquiry`(문의 → D1 `inquiries`) 완료. 남은 것: 커넥터 재연결 후 "문의 등록해줘"로 접수 번호 확인(사용자). 운영자 조회는 README "문의 (운영자)"
+9. #24 도구 목록 고정(`list_features`·`run_feature`, `expose`) 완료. 남은 것: 마지막 1회 커넥터 재연결 후 새 채팅에서 "쓸 수 있는 기능 목록 보여줘"로 `list_features` 호출 확인(사용자)
 
 배포는 완료(2026-12-02): `https://personal-trainer-chris.capomatic.workers.dev`. wrangler는 `./node_modules/.bin/wrangler`로 실행(`npx wrangler`는 RTK 훅이 깨뜨림).

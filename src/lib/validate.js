@@ -94,3 +94,7 @@ export function validateHistoryQuery(a, now = Date.now()) {
 }
 
 export const validateId =(v) => (Number.isSafeInteger(v) && v > 0 ? { ok: true, value: v } : { ok: false, error: "invalid_id" });
+
+// run_feature arguments: omitted or a plain object.
+export const validateFeatureArgs = (v = {}) =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? { ok: true, value: v } : { ok: false, error: "invalid_arguments" };

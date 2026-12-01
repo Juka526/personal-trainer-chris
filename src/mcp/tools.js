@@ -1,10 +1,17 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, INQUIRY_CATEGORIES, HISTORY_GROUPS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+
+export const FEATURE_HINT = "If no listed tool fits the request, call list_features — new features are added there without reconnecting.";
+
+// Callable through run_feature: every non-destructive entry except the two gateway tools.
+// expose: "tool" (default) is in tools/list; "feature" is only reachable via list_features/run_feature.
+const GATEWAY = ["list_features", "run_feature"];
+const isFeature = (t) => !GATEWAY.includes(t.name) && t.annotations?.destructiveHint !== true;
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
 const MAX_ROWS = 1000;
@@ -206,7 +213,7 @@ export const TOOLS = [
     name: "get_profile",
     scope: "mcp:read",
     description:
-      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight and its date, and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros.",
+      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight and its date, and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(_args, { env, userId }) {
@@ -298,6 +305,39 @@ export const TOOLS = [
       const r = await env.DB.prepare("INSERT INTO inquiries (user_id, category, message, created_at) VALUES (?, ?, ?, ?)")
         .bind(userId, v.value.category, v.value.message, created_at).run();
       return text(JSON.stringify({ id: r.meta.last_row_id, created_at }));
+    },
+  },
+  {
+    name: "list_features",
+    scope: "mcp:read",
+    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). " + FEATURE_HINT,
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run() {
+      return text(JSON.stringify(TOOLS.filter(isFeature).map((t) => ({
+        name: t.name, description: t.description, inputSchema: t.inputSchema, scope: t.scope, readOnly: t.annotations?.readOnlyHint === true,
+      }))));
+    },
+  },
+  {
+    name: "run_feature",
+    scope: "mcp:read", // the target feature's own scope is checked below
+    description: "Runs a feature listed by list_features. Call list_features first when the user asks for something the other tools don't cover.",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" }, arguments: { type: "object", description: "Input matching the feature's inputSchema" } },
+      required: ["name"],
+    },
+    // Not read-only: it can run write features. Not destructive: destructive ones are refused.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(args, ctx) {
+      const f = TOOLS.find((t) => t.name === args.name && !GATEWAY.includes(t.name));
+      if (!f) return text("unknown_feature", true);
+      if (!isFeature(f)) return text("destructive_feature_requires_dedicated_tool", true);
+      if (!ctx.scopes.includes(f.scope)) return text("insufficient_scope", true);
+      const v = validateFeatureArgs(args.arguments);
+      if (!v.ok) return text(v.error, true);
+      return f.run(v.value, ctx);
     },
   },
   {
