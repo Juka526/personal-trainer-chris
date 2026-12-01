@@ -13,6 +13,11 @@ export const FEATURE_HINT = "If no listed tool fits the request, call list_featu
 const GATEWAY = ["list_features", "run_feature"];
 const isFeature = (t) => !GATEWAY.includes(t.name) && t.annotations?.destructiveHint !== true;
 
+// Feature-only entries are invisible in tools/list, and a model with web search never "lacks a tool", so
+// FEATURE_HINT alone never fires (#35). This catalog goes into initialize.instructions and run_feature's description.
+export const featureCatalog = () =>
+  TOOLS.filter((t) => t.expose === "feature").map((t) => `- ${t.name}: ${t.summary}`).join("\n");
+
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
 const MAX_ROWS = 1000;
 
@@ -217,6 +222,7 @@ export const TOOLS = [
     name: "get_workout_history",
     scope: "mcp:read",
     expose: "feature",
+    summary: "the user's workouts (runs, rides, gym) synced from Apple Health / Health Connect",
     description:
       "List the user's workouts sent from Apple Health / Health Connect (type, start/end, duration_min, distance_km, energy_kcal, source_app such as 'Nike Run Club' or 'Garmin Connect') that started in the last N days (default 30, max 365), oldest first. start_at/end_at are UTC; convert to the user's local time before naming a day. Empty if nothing has been sent; suggest link_health.",
     inputSchema: { type: "object", properties: { days: { type: "integer", minimum: 1, maximum: 365 } } },
@@ -334,6 +340,7 @@ export const TOOLS = [
     name: "save_plan",
     scope: "mcp:write",
     expose: "feature",
+    summary: "save a workout or diet plan the user agreed to",
     description:
       "Save a workout or diet plan the user has AGREED to, so later chats (any client) continue from it. You write the plan; the server only stores it. Before writing one, ground it in get_profile, get_body_history, get_health_history, get_workout_history and calc_macros. Save only after the user agrees, then tell them it is saved. Each save adds a new version; the newest per kind is the current plan (older ones stay as history). Plain text or JSON, max 8000 characters.",
     inputSchema: {
@@ -363,6 +370,7 @@ export const TOOLS = [
     name: "get_current_plan",
     scope: "mcp:read",
     expose: "feature",
+    summary: "the user's current saved workout / diet plan",
     description:
       "Get the user's current (newest saved) workout and/or diet plan with its date, or null if none. Call it when the user asks about their plan or before adjusting it, and continue from it instead of starting over. history: n also returns up to n older versions (newest first) to compare what changed.",
     inputSchema: {
@@ -391,6 +399,7 @@ export const TOOLS = [
     name: "search_food",
     scope: "mcp:read",
     expose: "feature",
+    summary: "calories and macros of Korean foods from the official MFDS nutrition DB, with source",
     description:
       "Look up Korean dishes (home, restaurant, school meal, franchise menu) in the national food nutrition DB (MFDS 식품영양성분 DB, via data.go.kr). Returns kcal, protein, fat and carbs per 100 g/ml and per one serving, with origin (e.g. 가정식, 외식), brand for franchise items, and source/version. Use it whenever the user asks about the calories or nutrients of a food, and answer with these numbers and the source. Query in Korean; all words must match the name or brand (e.g. '김치찌개', '돼지고기 김치찌개'). Several rows may share a name with different origins; pick the one that fits or show the range. Rows whose origin says '재료량 기반 산출' (school/company meals and some restaurant dishes) are computed from recipe ingredient amounts and published per 100 ml even for solid food such as rice; they are listed after lab-analyzed rows, so prefer the analyzed values and call computed ones approximate. If the food is not in the DB, tell the user any number you give is an estimate.",
     inputSchema: {
@@ -446,7 +455,9 @@ export const TOOLS = [
   {
     name: "run_feature",
     scope: "mcp:read", // the target feature's own scope is checked below
-    description: "Runs a feature listed by list_features. Call list_features first when the user asks for something the other tools don't cover.",
+    get description() {
+      return "Runs one of these features (list_features gives their input schemas). Prefer them over web search for the user's own data and for Korean food nutrition:\n" + featureCatalog();
+    },
     inputSchema: {
       type: "object",
       properties: { name: { type: "string" }, arguments: { type: "object", description: "Input matching the feature's inputSchema" } },
