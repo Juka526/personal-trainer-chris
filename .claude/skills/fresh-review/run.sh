@@ -69,7 +69,14 @@ Line 2 is exactly one of \`VERDICT: APPROVE\` or \`VERDICT: REQUEST_CHANGES\` (R
 Then findings grouped Critical / Important / Minor, each with file:line, the concrete failure scenario, and the fix; then "판단 보류" listing anything you set aside and why.
 8. Reply with only the verdict line and the comment URL.
 EOF
-  herdr agent prompt "$NAME" "$PROMPT" >/dev/null
+  # A prompt sent while Claude is still loading is silently dropped, so confirm the reviewer started working.
+  started=""
+  for _ in 1 2 3; do
+    if herdr agent prompt "$NAME" "$PROMPT" --wait --until working --until blocked --timeout 30000 >/dev/null 2>&1 \
+      || [ "$(agent agent_status)" = working ]; then started=1; break; fi
+    sleep 10
+  done
+  [ -n "$started" ] || { echo "reviewer $NAME never started working" >&2; false; }
   trap - ERR
 fi
 
