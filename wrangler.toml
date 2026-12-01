@@ -11,3 +11,6 @@ id = "553cb770450849aab85d5d55ba18f1e6"
 binding = "DB"
 database_name = "personal-trainer-chris"
 database_id = "20aa10f4-78d1-40da-821c-157f76ecc6cb"
+
+[triggers]
+crons = ["0 18 * * *"] # daily 03:00 KST: account retention + OAuth KV purge

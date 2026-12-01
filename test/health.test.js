@@ -17,6 +17,7 @@ function memDb() {
         run: async () => {
           if (/^UPDATE ingest_tokens/.test(sql)) tokens.filter((t) => t.user_id === a[1] && !t.revoked_at).forEach((t) => { t.revoked_at = a[0]; });
           else if (/^INSERT INTO ingest_tokens/.test(sql)) tokens.push({ token_hash: a[0], user_id: a[1], created_at: a[2], revoked_at: null });
+          else if (/^UPDATE users SET last_active_at/.test(sql)) { /* activity touch: not modeled here */ }
           else if (/^INSERT INTO health_daily/.test(sql)) health.push({ user_id: a[0], date: a[1], weight_kg: a[3], steps: a[4], sleep_hours: a[5] });
           else throw new Error(`unexpected sql: ${sql}`);
           return { meta: { changes: 1 } };

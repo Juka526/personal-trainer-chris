@@ -1,5 +1,6 @@
 import { validateHealth } from "./lib/validate.js";
 import { sha256Hex } from "./lib/token.js";
+import { touchActive } from "./lib/account.js";
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
@@ -13,6 +14,7 @@ export async function handleIngest(request, env) {
     "SELECT user_id FROM ingest_tokens WHERE token_hash = ? AND revoked_at IS NULL",
   ).bind(await sha256Hex(token)).first();
   if (!row) return json({ error: "unauthorized" }, 401);
+  await touchActive(env.DB, row.user_id);
 
   const text = await request.text();
   if (text.length > 4096) return json({ error: "payload_too_large" }, 413);

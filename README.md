@@ -6,16 +6,25 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `src/index.js` 진입점 (OAuthProvider, `/authorize` `/callback` `/oauth/*` `/ingest/health`, `/mcp`는 자리표시자)
 - `src/lib/validate.js` 입력 검증 (건강 수신 + 체성분)
 - `src/ingest.js` 토큰(해시) 인증 → 검증 → D1 저장
+- `src/lib/account.js` 활동 기록(`last_active_at`, 하루 1회), 계정 삭제(`delete_my_data`·크론 공용, OAuth grant 폐기 포함), 보관 크론
 - `src/auth/` Google OIDC(`scope=openid`만, 이메일 미저장), 사용자 upsert, 동의 화면
 - `migrations/0001_init.sql` users, ingest_tokens, consents, health_daily, body_measurements
+- `migrations/0002_last_active.sql` `users.last_active_at` (기존 행은 `created_at`으로 채움)
+
+## 데이터 보관
+- **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-02-retention12m`).
+- "사용" = 인증된 `/mcp` 호출, 유효한 토큰으로 들어온 `/ingest/health` 수신.
+- 크론 `0 18 * * *`(매일 03:00 KST): 비활성 계정 삭제(한 번에 최대 20명), 폐기 후 30일 지난 ingest 토큰 삭제, OAuth KV `purgeExpiredData`(커서는 KV `cron:purge_cursor`).
+- `delete_my_data`는 D1 행과 함께 사용자의 OAuth grant·토큰을 모두 폐기한다. 이후 기존 access 토큰은 401.
 
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 38개 (서버 불필요)
+npm test                 # 단위 테스트 48개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787
+# 크론 로컬 실행: wrangler dev --test-scheduled 후 curl "localhost:8787/__scheduled?cron=0+18+*+*+*"
 ```
 
 ## 배포 (처음 한 번)
@@ -29,4 +38,3 @@ npm run dev              # http://localhost:8787
 ## 아직 안 된 것
 - Google 로그인 end-to-end (실제 Google 자격 증명 필요, 로컬에서는 토큰 교환 단위 테스트만)
 - iPhone 단축어 실기기 검증 (`link_health`로 토큰 발급 → 단축어가 `/ingest/health`로 전송 → `get_health_history` 조회), 잠금 화면 자동 실행 여부
-- 보관 기간 삭제 작업 (#3)
