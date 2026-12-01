@@ -1,8 +1,9 @@
-import { validateBody, validateId, validateProfile } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, INQUIRY_CATEGORIES } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 
+const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
@@ -204,9 +205,37 @@ export const TOOLS = [
     },
   },
   {
+    name: "submit_inquiry",
+    scope: "mcp:write",
+    description:
+      "Send the user's inquiry, bug report or feature request to the service operator. Call it when the user asks to 문의/신고/건의/report. Write the message in the user's words; do not add their health data unless they asked to include it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        category: { type: "string", enum: INQUIRY_CATEGORIES },
+        message: { type: "string", minLength: 1, maxLength: 2000 },
+      },
+      required: ["category", "message"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateInquiry(args);
+      if (!v.ok) return text(v.error, true);
+      const now = new Date();
+      // ponytail: count-then-insert isn't atomic; parallel calls can slip past by a few, fine for abuse control
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM inquiries WHERE user_id = ? AND created_at > ?")
+        .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
+      if (recent.n >= INQUIRIES_PER_DAY) return text("rate_limited", true);
+      const created_at = now.toISOString();
+      const r = await env.DB.prepare("INSERT INTO inquiries (user_id, category, message, created_at) VALUES (?, ?, ?, ?)")
+        .bind(userId, v.value.category, v.value.message, created_at).run();
+      return text(JSON.stringify({ id: r.meta.last_row_id, created_at }));
+    },
+  },
+  {
     name: "delete_my_data",
     scope: "mcp:write",
-    description: "Permanently delete ALL of this user's saved data (measurements, health records, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
+    description: "Permanently delete ALL of this user's saved data (measurements, health records, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {

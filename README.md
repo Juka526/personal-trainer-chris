@@ -11,6 +11,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `migrations/0001_init.sql` users, ingest_tokens, consents, health_daily, body_measurements
 - `migrations/0002_last_active.sql` `users.last_active_at` (기존 행은 `created_at`으로 채움)
 - `migrations/0003_profiles.sql` `profiles` (성별·출생연도·키. 나이는 저장하지 않고 `올해 - birth_year`로 계산, 체중은 `body_measurements` 최신 값)
+- `migrations/0004_inquiries.sql` `inquiries` (`submit_inquiry`로 받은 문의)
 
 ## 프로필
 - `set_profile`(`mcp:write`): `sex`·`birth_year`·`height_cm` 중 들어온 필드만 upsert. `get_profile`(`mcp:read`): 저장 값, 나이, 최신 체중·날짜, 빈 필드 `missing`.
@@ -18,15 +19,22 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `calc_macros`: `sex`·`age`·`height_cm`·`weight_kg`는 선택. 빠진 값은 프로필·최신 체중으로 채우고(`used`에 출처 표시), 명시 값이 우선, 그래도 없으면 `missing_<field>` 에러.
 
 ## 데이터 보관
-- **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-02-profile`). 프로필(성별·출생연도·키)도 저장 항목에 적혀 있다.
+- **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-02-profile-inquiries`). 프로필(성별·출생연도·키)과 보낸 문의 내용도 저장 항목에 적혀 있다.
 - "사용" = 인증된 `/mcp` 호출, 유효한 토큰으로 들어온 `/ingest/health` 수신.
 - 크론 `0 18 * * *`(매일 03:00 KST): 비활성 계정 삭제(한 번에 최대 20명), 폐기 후 30일 지난 ingest 토큰 삭제, OAuth KV `purgeExpiredData`(커서는 KV `cron:purge_cursor`).
 - `delete_my_data`는 D1 행과 함께 사용자의 OAuth grant·토큰을 모두 폐기한다. 이후 기존 access 토큰은 401.
 
+## 문의 (운영자)
+사용자가 Claude 채팅에서 "문의 등록해줘"라고 하면 `submit_inquiry`가 D1 `inquiries`에 바로 저장한다(사용자당 24시간 10건, 넘으면 `rate_limited`). 계정 삭제 시 함께 지워진다. 조회:
+```
+./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT id, category, status, created_at, message FROM inquiries WHERE status='open' ORDER BY created_at"
+```
+처리 후 닫기: `... --command "UPDATE inquiries SET status='closed' WHERE id=<번호>"`. 사용자 식별값(`user_id`)은 조회하지 않는다.
+
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 59개 (서버 불필요)
+npm test                 # 단위 테스트 65개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787

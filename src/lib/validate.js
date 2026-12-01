@@ -66,4 +66,14 @@ export function validateProfile(body, year = new Date().getUTCFullYear()) {
   return { ok: true, value };
 }
 
+export const INQUIRY_CATEGORIES = ["bug", "feature", "question", "other"];
+
+export function validateInquiry(args) {
+  if (!INQUIRY_CATEGORIES.includes(args?.category)) return { ok: false, error: "invalid_category" };
+  const message = typeof args.message === "string" ? args.message.trim() : "";
+  const len = [...message].length;
+  if (len < 1 || len > 2000) return { ok: false, error: "invalid_message" };
+  return { ok: true, value: { category: args.category, message } };
+}
+
 export const validateId =(v) => (Number.isSafeInteger(v) && v > 0 ? { ok: true, value: v } : { ok: false, error: "invalid_id" });
