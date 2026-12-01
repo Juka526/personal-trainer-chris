@@ -75,7 +75,8 @@ function providerFor(origin) {
       tokenEndpoint: "/oauth/token",
       clientRegistrationEndpoint: "/oauth/register",
       scopesSupported: ["mcp:read", "mcp:write"],
-      requiredScopes: ["mcp:read"],
+      // Advertised in the 401 challenge, so MCP clients request both up front; enforced per tool in server.js.
+      requiredScopes: ["mcp:read", "mcp:write"],
       resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
     }));
   }
