@@ -6,7 +6,7 @@ import { handleMcp } from "./mcp/server.js";
 import { consentPage } from "./auth/consent-page.js";
 import { touchActive, runRetention } from "./lib/account.js";
 
-const TERMS_VERSION = "2026-12-02-profile";
+const TERMS_VERSION = "2026-12-02-profile-inquiries";
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const s256 = async (v) => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)));
 const html = (headers, body, status = 200) => { headers.set("content-type", "text/html; charset=utf-8"); return new Response(body, { status, headers }); };
