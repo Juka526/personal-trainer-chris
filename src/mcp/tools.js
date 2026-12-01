@@ -1,9 +1,27 @@
-import { validateBody, validateId } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+
+const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
+
+// Stored profile + age (current year - birth year) + latest weight from body_measurements.
+async function loadProfile(db, userId) {
+  const p = await db.prepare("SELECT sex, birth_year, height_cm FROM profiles WHERE user_id = ?").bind(userId).first();
+  const w = await db.prepare(
+    `SELECT weight_kg, date FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL
+     ORDER BY date DESC, measured_at DESC, id DESC LIMIT 1`,
+  ).bind(userId).first();
+  const sex = p?.sex ?? null, birth_year = p?.birth_year ?? null, height_cm = p?.height_cm ?? null;
+  return {
+    sex, birth_year, height_cm,
+    age: birth_year === null ? null : new Date().getUTCFullYear() - birth_year,
+    weight_kg: w?.weight_kg ?? null, weight_date: w?.date ?? null,
+    missing: PROFILE_FIELDS.filter((k) => p?.[k] == null),
+  };
+}
 
 export const TOOLS = [
   {
@@ -116,9 +134,47 @@ export const TOOLS = [
     },
   },
   {
+    name: "get_profile",
+    scope: "mcp:read",
+    description:
+      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight and its date, and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(_args, { env, userId }) {
+      return text(JSON.stringify(await loadProfile(env.DB, userId)));
+    },
+  },
+  {
+    name: "set_profile",
+    scope: "mcp:write",
+    description:
+      "Save the user's basic profile. Any subset of sex, birth_year, height_cm; only the given fields change. Store birth year, not age (if the user gives an age, confirm the birth year). Weight is not part of the profile: use log_body_measurement.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sex: { type: "string", enum: ["male", "female"] },
+        birth_year: { type: "integer", description: "e.g. 2003" },
+        height_cm: { type: "number", minimum: 100, maximum: 250 },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateProfile(args);
+      if (!v.ok) return text(v.error, true);
+      const d = v.value;
+      await env.DB.prepare(
+        `INSERT INTO profiles (user_id, sex, birth_year, height_cm, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET sex = COALESCE(excluded.sex, sex), birth_year = COALESCE(excluded.birth_year, birth_year),
+           height_cm = COALESCE(excluded.height_cm, height_cm), updated_at = excluded.updated_at`,
+      ).bind(userId, d.sex ?? null, d.birth_year ?? null, d.height_cm ?? null, new Date().toISOString()).run();
+      return text(`saved ${Object.keys(d).join(", ")}`);
+    },
+  },
+  {
     name: "calc_macros",
     scope: "mcp:read",
-    description: "Estimate daily calories and macros (Mifflin-St Jeor, activity factor, goal adjustment; protein 2.2 g/kg, fat 0.8 g/kg). A rough estimate, not medical advice. Nothing is saved.",
+    description:
+      "Estimate daily calories and macros (Mifflin-St Jeor, activity factor, goal adjustment; protein 2.2 g/kg, fat 0.8 g/kg). A rough estimate, not medical advice. Nothing is saved. sex, age, height_cm and weight_kg are optional: omitted ones come from the saved profile (get_profile) and the latest body measurement; given ones win. `used` shows which values were filled in. On missing_<field>, ask the user, save it with set_profile (or log_body_measurement for weight), then call again.",
     inputSchema: {
       type: "object",
       properties: {
@@ -127,11 +183,24 @@ export const TOOLS = [
         activity: { type: "string", enum: ["sedentary", "light", "moderate", "high", "athlete"] },
         goal: { type: "string", enum: ["cut", "maintain", "bulk"] },
       },
-      required: ["sex", "age", "height_cm", "weight_kg", "activity", "goal"],
+      required: ["activity", "goal"],
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
-    async run(args) {
-      try { return text(JSON.stringify(calcMacros(args))); } catch (e) { return text(e.message, true); }
+    async run(args, { env, userId }) {
+      const input = { ...args }, used = {};
+      const body = ["sex", "age", "height_cm", "weight_kg"];
+      if (body.some((k) => input[k] == null)) {
+        const p = await loadProfile(env.DB, userId);
+        const from = { sex: "profile", age: `profile (birth_year ${p.birth_year})`, height_cm: "profile", weight_kg: `body_measurements ${p.weight_date}` };
+        for (const k of body) {
+          if (input[k] != null || p[k] == null) continue;
+          input[k] = p[k];
+          used[k] = from[k];
+        }
+      }
+      const missing = body.filter((k) => input[k] == null);
+      if (missing.length) return text(missing.map((k) => `missing_${k}`).join(", "), true);
+      try { return text(JSON.stringify({ ...calcMacros(input), used })); } catch (e) { return text(e.message, true); }
     },
   },
   {
