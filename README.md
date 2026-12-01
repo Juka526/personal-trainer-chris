@@ -12,7 +12,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 26개 (서버 불필요)
+npm test                 # 단위 테스트 38개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787
@@ -28,4 +28,5 @@ npm run dev              # http://localhost:8787
 
 ## 아직 안 된 것
 - Google 로그인 end-to-end (실제 Google 자격 증명 필요, 로컬에서는 토큰 교환 단위 테스트만)
-- ingest 토큰 발급 경로 (M3 `link_health`), MCP 도구 (M2), 보관 기간 삭제 작업
+- iPhone 단축어 실기기 검증 (`link_health`로 토큰 발급 → 단축어가 `/ingest/health`로 전송 → `get_health_history` 조회), 잠금 화면 자동 실행 여부
+- 보관 기간 삭제 작업 (#3)
