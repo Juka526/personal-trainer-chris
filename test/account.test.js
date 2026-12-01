@@ -5,7 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { handleMcp } from "../src/mcp/server.js";
 import { handleIngest } from "../src/ingest.js";
 import { upsertUser } from "../src/auth/users.js";
-import { consentPage } from "../src/auth/consent-page.js";
+import { consentPage, TERMS_VERSION } from "../src/auth/consent-page.js";
+import { createHash } from "node:crypto";
 import { touchActive, runRetention } from "../src/lib/account.js";
 import { sha256Hex } from "../src/lib/token.js";
 import { d1 } from "./d1.js";
@@ -22,8 +23,9 @@ function seedUser(db, id, lastActive) {
   db.s.prepare("INSERT INTO profiles (user_id, sex, birth_year, height_cm, updated_at) VALUES (?, 'male', 2000, 175, 'x')").run(id);
   db.s.prepare("INSERT INTO inquiries (user_id, category, message, created_at) VALUES (?, 'bug', 'm', 'x')").run(id);
   db.s.prepare("INSERT INTO workouts (user_id, external_id, type, start_at, end_at, received_at) VALUES (?, 'w', 'running', 'x', 'x', 'x')").run(id);
+  db.s.prepare("INSERT INTO plans (user_id, kind, content, created_at) VALUES (?, 'workout', 'p', 'x')").run(id);
 }
-const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts"];
+const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans"];
 const gone = (db, id) => !userRow(db, id) && TABLES.every((t) => count(db, t, id) === 0);
 const intact = (db, id) => !!userRow(db, id) && TABLES.every((t) => count(db, t, id) === 1);
 
@@ -151,6 +153,11 @@ test("consent page lists the saved profile (sex, birth year, height)", () => {
   assert.match(html, /성별·출생연도·키/);
 });
 
+test("consent page lists saved plans as stored data", () => {
+  const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
+  assert.match(html, /운동·식단 플랜/);
+});
+
 test("consent page lists workout records as stored data", () => {
   const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
   assert.match(html, /운동 기록/);
@@ -159,4 +166,12 @@ test("consent page lists workout records as stored data", () => {
 test("consent page lists sent inquiries as stored data", () => {
   const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
   assert.match(html, /보낸 문의 내용/);
+});
+
+// Consent text and TERMS_VERSION move together: a text change without a version bump fails here.
+// On a deliberate change, bump TERMS_VERSION and set the new hash.
+test("consent text is pinned to TERMS_VERSION", () => {
+  const html = consentPage({ scope: ["mcp:read", "mcp:write"], clientName: "c", redirectHost: "h" }, "hd");
+  const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
+  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-02-workouts-plans", hash: "dc475e82aac9a3c1" });
 });

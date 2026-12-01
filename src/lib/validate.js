@@ -134,6 +134,27 @@ export function validateIngest(body) {
   return { ok: true, value: { days, workouts } };
 }
 
+export const PLAN_KINDS = ["workout", "diet"];
+export const MAX_PLAN_CHARS = 8000;
+export const PLANS_PER_DAY = 30;
+export const MAX_PLAN_HISTORY = 10;
+
+export function validatePlan(args) {
+  if (!PLAN_KINDS.includes(args?.kind)) return { ok: false, error: "invalid_kind" };
+  const content = typeof args.content === "string" ? args.content.trim() : "";
+  const len = [...content].length;
+  if (len < 1 || len > MAX_PLAN_CHARS) return { ok: false, error: "invalid_content" };
+  return { ok: true, value: { kind: args.kind, content } };
+}
+
+// get_current_plan input: optional kind (default both) and how many older plans to include per kind.
+export function validatePlanQuery(args) {
+  if (args?.kind !== undefined && !PLAN_KINDS.includes(args.kind)) return { ok: false, error: "invalid_kind" };
+  const history = args?.history ?? 0;
+  if (!Number.isInteger(history) || history < 0 || history > MAX_PLAN_HISTORY) return { ok: false, error: "invalid_history" };
+  return { ok: true, value: { kinds: args?.kind ? [args.kind] : PLAN_KINDS, history } };
+}
+
 export const INQUIRY_CATEGORIES = ["bug", "feature", "question", "other"];
 
 export function validateInquiry(args) {

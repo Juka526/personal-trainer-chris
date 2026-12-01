@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
@@ -331,6 +331,63 @@ export const TOOLS = [
     },
   },
   {
+    name: "save_plan",
+    scope: "mcp:write",
+    expose: "feature",
+    description:
+      "Save a workout or diet plan the user has AGREED to, so later chats (any client) continue from it. You write the plan; the server only stores it. Before writing one, ground it in get_profile, get_body_history, get_health_history, get_workout_history and calc_macros. Save only after the user agrees, then tell them it is saved. Each save adds a new version; the newest per kind is the current plan (older ones stay as history). Plain text or JSON, max 8000 characters.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: PLAN_KINDS },
+        content: { type: "string", minLength: 1, maxLength: MAX_PLAN_CHARS, description: "The full agreed plan, self-contained (goal, schedule, targets)" },
+      },
+      required: ["kind", "content"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validatePlan(args);
+      if (!v.ok) return text(v.error, true);
+      const now = new Date();
+      // ponytail: count-then-insert isn't atomic; parallel calls can slip past by a few, fine for abuse control
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM plans WHERE user_id = ? AND created_at > ?")
+        .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
+      if (recent.n >= PLANS_PER_DAY) return text("rate_limited", true);
+      const created_at = now.toISOString();
+      const r = await env.DB.prepare("INSERT INTO plans (user_id, kind, content, created_at) VALUES (?, ?, ?, ?)")
+        .bind(userId, v.value.kind, v.value.content, created_at).run();
+      return text(JSON.stringify({ id: r.meta.last_row_id, kind: v.value.kind, created_at }));
+    },
+  },
+  {
+    name: "get_current_plan",
+    scope: "mcp:read",
+    expose: "feature",
+    description:
+      "Get the user's current (newest saved) workout and/or diet plan with its date, or null if none. Call it when the user asks about their plan or before adjusting it, and continue from it instead of starting over. history: n also returns up to n older versions (newest first) to compare what changed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: PLAN_KINDS, description: "Omit for both" },
+        history: { type: "integer", minimum: 0, maximum: MAX_PLAN_HISTORY },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validatePlanQuery(args);
+      if (!v.ok) return text(v.error, true);
+      const out = {};
+      for (const kind of v.value.kinds) {
+        const { results } = await env.DB.prepare(
+          "SELECT id, content, created_at FROM plans WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT ?",
+        ).bind(userId, kind, v.value.history + 1).all();
+        const [cur, ...previous] = results;
+        out[kind] = cur ? { ...cur, ...(v.value.history ? { previous } : {}) } : null;
+      }
+      return text(JSON.stringify(out));
+    },
+  },
+  {
     name: "list_features",
     scope: "mcp:read",
     description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). " + FEATURE_HINT,
@@ -366,7 +423,7 @@ export const TOOLS = [
   {
     name: "delete_my_data",
     scope: "mcp:write",
-    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
+    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
