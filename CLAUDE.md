@@ -10,7 +10,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `migrations/` D1 스키마. 변경은 새 번호 파일로 추가, 기존 파일 수정 금지
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(26개)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(31개)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 도구 어노테이션은 실제 동작과 일치: 읽기 전용만 readOnlyHint=true, 삭제는 destructiveHint=true
 - 모든 쿼리는 로그인한 user_id로 한정. 쓰기 도구는 `mcp:write` 필요

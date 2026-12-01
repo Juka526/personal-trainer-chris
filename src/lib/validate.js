@@ -47,3 +47,5 @@ export function validateBody(body) {
   if (r.ok) r.value.source ??= "chat_text";
   return r;
 }
+
+export const validateId = (v) => (Number.isSafeInteger(v) && v > 0 ? { ok: true, value: v } : { ok: false, error: "invalid_id" });
