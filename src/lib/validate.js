@@ -48,4 +48,22 @@ export function validateBody(body) {
   return r;
 }
 
-export const validateId = (v) => (Number.isSafeInteger(v) && v > 0 ? { ok: true, value: v } : { ok: false, error: "invalid_id" });
+// Partial profile: only given fields are checked and returned. Birth year must mean age 14..100 this year.
+export function validateProfile(body, year = new Date().getUTCFullYear()) {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "invalid_json" };
+  const rules = {
+    sex: (v) => v === "male" || v === "female",
+    birth_year: (v) => Number.isInteger(v) && v >= year - 100 && v <= year - 14,
+    height_cm: num(100, 250),
+  };
+  const value = {};
+  for (const [key, check] of Object.entries(rules)) {
+    if (body[key] === undefined) continue;
+    if (!check(body[key])) return { ok: false, error: `invalid_${key}` };
+    value[key] = body[key];
+  }
+  if (!Object.keys(value).length) return { ok: false, error: "no_fields" };
+  return { ok: true, value };
+}
+
+export const validateId =(v) => (Number.isSafeInteger(v) && v > 0 ? { ok: true, value: v } : { ok: false, error: "invalid_id" });

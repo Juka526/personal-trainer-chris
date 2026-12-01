@@ -1,6 +1,11 @@
 import { TOOLS } from "./tools.js";
 
-const reply = (id, result) => Response.json({ jsonrpc: "2.0", id, result });
+// MCP has no onboarding hook, so the server tells the model to ask once. Repeated in tool descriptions
+// because clients may ignore this.
+const INSTRUCTIONS =
+  "At the start of a coaching conversation call get_profile. If any field is missing, ask the user for it (sex, birth year, height) and save it with set_profile before giving plans or macros. calc_macros fills sex, age, height and weight from the saved profile and latest measurement, so don't ask again for values already saved.";
+
+const reply =(id, result) => Response.json({ jsonrpc: "2.0", id, result });
 const fail = (id, code, message) => Response.json({ jsonrpc: "2.0", id, error: { code, message } });
 
 export async function handleMcp(request, { env, userId, scopes }) {
@@ -15,6 +20,7 @@ export async function handleMcp(request, { env, userId, scopes }) {
       protocolVersion: params.protocolVersion ?? "2025-06-18",
       capabilities: { tools: {} },
       serverInfo: { name: "personal-trainer-chris", version: "0.2.0" },
+      instructions: INSTRUCTIONS,
     });
   }
   if (method === "ping") return reply(id, {});

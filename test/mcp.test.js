@@ -37,9 +37,17 @@ const call = async (name, args, c) => (await (await handleMcp(rpc("tools/call", 
 test("initialize and tools/list with honest annotations", async () => {
   const init = await (await handleMcp(rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }), ctx(fakeDb()))).json();
   assert.equal(init.result.serverInfo.name, "personal-trainer-chris");
+  assert.match(init.result.instructions, /get_profile/);
+  assert.match(init.result.instructions, /set_profile/);
   const list = await (await handleMcp(rpc("tools/list", {}), ctx(fakeDb()))).json();
   const by = Object.fromEntries(list.result.tools.map((t) => [t.name, t]));
-  assert.deepEqual(Object.keys(by).sort(), ["calc_macros", "delete_body_measurement", "delete_my_data", "get_body_history", "get_health_history", "link_health", "log_body_measurement"]);
+  assert.deepEqual(Object.keys(by).sort(), ["calc_macros", "delete_body_measurement", "delete_my_data", "get_body_history", "get_health_history", "get_profile", "link_health", "log_body_measurement", "set_profile"]);
+  assert.equal(by.get_profile.annotations.readOnlyHint, true);
+  assert.equal(by.set_profile.annotations.readOnlyHint, false);
+  assert.equal(by.set_profile.annotations.destructiveHint, false);
+  assert.equal(by.set_profile.annotations.idempotentHint, true);
+  assert.match(by.get_profile.description, /set_profile/);
+  assert.match(by.calc_macros.description, /get_profile|profile/);
   assert.equal(by.get_body_history.annotations.readOnlyHint, true);
   assert.equal(by.calc_macros.annotations.readOnlyHint, true);
   assert.equal(by.log_body_measurement.annotations.readOnlyHint, false);

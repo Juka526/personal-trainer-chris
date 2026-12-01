@@ -8,21 +8,8 @@ import { upsertUser } from "../src/auth/users.js";
 import { consentPage } from "../src/auth/consent-page.js";
 import { touchActive, runRetention } from "../src/lib/account.js";
 import { sha256Hex } from "../src/lib/token.js";
+import { d1 } from "./d1.js";
 
-// Real SQLite with every migration applied, behind the slice of the D1 API the code uses.
-function d1() {
-  const s = new DatabaseSync(":memory:");
-  s.exec("PRAGMA foreign_keys = ON"); // D1 enforces foreign keys
-  for (const f of readdirSync("migrations").sort()) s.exec(readFileSync(`migrations/${f}`, "utf8"));
-  return {
-    s,
-    prepare: (sql) => ({ bind: (...a) => ({
-      run: async () => ({ meta: { changes: Number(s.prepare(sql).run(...a).changes) } }),
-      all: async () => ({ results: s.prepare(sql).all(...a) }),
-      first: async () => s.prepare(sql).get(...a) ?? null,
-    }) }),
-  };
-}
 const count = (db, table, userId) => db.s.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).get(userId).n;
 const userRow = (db, id) => db.s.prepare("SELECT * FROM users WHERE id = ?").get(id);
 
@@ -32,8 +19,9 @@ function seedUser(db, id, lastActive) {
   db.s.prepare("INSERT INTO health_daily (user_id, date, steps, received_at) VALUES (?, '2026-01-01', 1, 'x')").run(id);
   db.s.prepare("INSERT INTO body_measurements (user_id, date, weight_kg, source, created_at) VALUES (?, '2026-01-01', 80, 'chat_text', 'x')").run(id);
   db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, ?, 'x')").run(`h-${id}`, id);
+  db.s.prepare("INSERT INTO profiles (user_id, sex, birth_year, height_cm, updated_at) VALUES (?, 'male', 2000, 175, 'x')").run(id);
 }
-const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens"];
+const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles"];
 const gone = (db, id) => !userRow(db, id) && TABLES.every((t) => count(db, t, id) === 0);
 const intact = (db, id) => !!userRow(db, id) && TABLES.every((t) => count(db, t, id) === 1);
 
@@ -154,4 +142,9 @@ test("new user starts with last_active_at set", async () => {
 test("consent page states the 12-month inactivity deletion", () => {
   const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
   assert.match(html, /마지막 사용 후 12개월/);
+});
+
+test("consent page lists the saved profile (sex, birth year, height)", () => {
+  const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
+  assert.match(html, /성별·출생연도·키/);
 });
