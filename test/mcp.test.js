@@ -1,0 +1,92 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { calcMacros } from "../src/mcp/macros.js";
+import { handleMcp } from "../src/mcp/server.js";
+
+test("calcMacros: male 30y 180cm 80kg moderate cut", () => {
+  const r = calcMacros({ sex: "male", age: 30, height_cm: 180, weight_kg: 80, activity: "moderate", goal: "cut" });
+  assert.equal(r.bmr, 1780);
+  assert.equal(r.tdee, 2759);
+  assert.equal(r.kcal, 2207);
+  assert.equal(r.protein_g, 176);
+  assert.equal(r.fat_g, 64);
+  assert.equal(r.carbs_g, 232);
+});
+test("calcMacros: rejects bad input", () => {
+  assert.throws(() => calcMacros({ sex: "x", age: 30, height_cm: 180, weight_kg: 80, activity: "moderate", goal: "cut" }));
+  assert.throws(() => calcMacros({ sex: "male", age: 5, height_cm: 180, weight_kg: 80, activity: "moderate", goal: "cut" }));
+});
+
+function fakeDb(rows = []) {
+  const calls = [];
+  return {
+    calls,
+    prepare(sql) {
+      return { bind: (...a) => ({
+        run: async () => { calls.push({ sql, a }); return {}; },
+        all: async () => { calls.push({ sql, a }); return { results: rows }; },
+      }) };
+    },
+  };
+}
+const rpc = (method, params, id = 1) =>
+  new Request("https://x/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
+const ctx = (db, scopes = ["mcp:read", "mcp:write"]) => ({ env: { DB: db }, userId: "u1", scopes });
+const call = async (name, args, c) => (await (await handleMcp(rpc("tools/call", { name, arguments: args }), c)).json()).result;
+
+test("initialize and tools/list with honest annotations", async () => {
+  const init = await (await handleMcp(rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }), ctx(fakeDb()))).json();
+  assert.equal(init.result.serverInfo.name, "personal-trainer-chris");
+  const list = await (await handleMcp(rpc("tools/list", {}), ctx(fakeDb()))).json();
+  const by = Object.fromEntries(list.result.tools.map((t) => [t.name, t]));
+  assert.deepEqual(Object.keys(by).sort(), ["calc_macros", "delete_my_data", "get_body_history", "log_body_measurement"]);
+  assert.equal(by.get_body_history.annotations.readOnlyHint, true);
+  assert.equal(by.calc_macros.annotations.readOnlyHint, true);
+  assert.equal(by.log_body_measurement.annotations.readOnlyHint, false);
+  assert.equal(by.delete_my_data.annotations.destructiveHint, true);
+});
+test("notification gets 202, GET gets 405", async () => {
+  const n = await handleMcp(new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }), ctx(fakeDb()));
+  assert.equal(n.status, 202);
+  assert.equal((await handleMcp(new Request("https://x/mcp"), ctx(fakeDb()))).status, 405);
+});
+test("log_body_measurement saves for this user only", async () => {
+  const db = fakeDb();
+  const r = await call("log_body_measurement", { date: "2026-12-01", skeletal_muscle_kg: 35.2, body_fat_pct: 14, device: "InBody 770" }, ctx(db));
+  assert.equal(r.isError, undefined);
+  assert.equal(db.calls.length, 1);
+  assert.ok(db.calls[0].a.includes("u1"));
+});
+test("log_body_measurement: invalid input is a tool error, nothing saved", async () => {
+  const db = fakeDb();
+  const r = await call("log_body_measurement", { date: "2026-12-01", body_fat_pct: 0 }, ctx(db));
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /invalid_body_fat_pct/);
+  assert.equal(db.calls.length, 0);
+});
+test("write tools need mcp:write scope", async () => {
+  const db = fakeDb();
+  const r = await call("log_body_measurement", { date: "2026-12-01", weight_kg: 83 }, ctx(db, ["mcp:read"]));
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /insufficient_scope/);
+  assert.equal(db.calls.length, 0);
+});
+test("get_body_history queries this user", async () => {
+  const db = fakeDb([{ date: "2026-12-01", weight_kg: 83 }]);
+  const r = await call("get_body_history", { days: 30 }, ctx(db, ["mcp:read"]));
+  assert.ok(db.calls[0].a.includes("u1"));
+  assert.match(r.content[0].text, /83/);
+});
+test("delete_my_data requires confirm=true", async () => {
+  const db = fakeDb();
+  assert.equal((await call("delete_my_data", {}, ctx(db))).isError, true);
+  assert.equal(db.calls.length, 0);
+  await call("delete_my_data", { confirm: true }, ctx(db));
+  assert.ok(db.calls.length >= 3);
+  assert.ok(db.calls.every((c) => c.a.includes("u1")));
+});
+test("unknown tool and method are errors", async () => {
+  assert.equal((await call("nope", {}, ctx(fakeDb()))).isError, true);
+  const m = await (await handleMcp(rpc("bogus", {}), ctx(fakeDb()))).json();
+  assert.equal(m.error.code, -32601);
+});

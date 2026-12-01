@@ -1,0 +1,49 @@
+export function isRealDate(v) {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(v + "T00:00:00Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+const num = (min, max) => (v) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+const isoTime = (v) => typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v));
+const SOURCES = ["chat_text", "chat_screenshot", "shortcut"];
+
+function run(body, rules, metricKeys) {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "invalid_json" };
+  if (body.date === undefined) return { ok: false, error: "date_required" };
+  const value = {};
+  for (const [key, check] of Object.entries(rules)) {
+    if (body[key] === undefined) continue;
+    if (!check(body[key])) return { ok: false, error: `invalid_${key}` };
+    value[key] = body[key];
+  }
+  if (!metricKeys.some((k) => value[k] !== undefined)) return { ok: false, error: "no_metrics" };
+  return { ok: true, value };
+}
+
+export function validateHealth(body) {
+  return run(
+    body,
+    { date: isRealDate, weight_date: isRealDate, weight_kg: num(20, 300), steps: num(0, 100000), sleep_hours: num(0, 24) },
+    ["weight_kg", "steps", "sleep_hours"],
+  );
+}
+
+export function validateBody(body) {
+  const r = run(
+    body,
+    {
+      date: isRealDate,
+      measured_at: isoTime,
+      weight_kg: num(20, 300),
+      skeletal_muscle_kg: num(1, 100),
+      body_fat_pct: num(1, 70),
+      body_fat_kg: num(0.5, 200),
+      source: (v) => SOURCES.includes(v),
+      device: (v) => typeof v === "string" && v.length <= 60,
+    },
+    ["weight_kg", "skeletal_muscle_kg", "body_fat_pct", "body_fat_kg"],
+  );
+  if (r.ok) r.value.source ??= "chat_text";
+  return r;
+}

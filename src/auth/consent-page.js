@@ -1,0 +1,19 @@
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export function consentPage(details, handle) {
+  const scopes = details.scope
+    .map((s) => `<label><input type="checkbox" name="scope" value="${esc(s)}" checked> ${esc(s)}</label>`)
+    .join("<br>");
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Personal Trainer | Chris</title>
+<h1>${esc(details.clientName)} 앱이 접근하려고 합니다</h1>
+<p>${details.clientDomain ? `게시자: <strong>${esc(details.clientDomain)}</strong>` : "이 앱은 스스로 등록했으며 이름이 검증되지 않았습니다."}
+ 접근 정보는 <strong>${esc(details.redirectHost)}</strong>로 전달됩니다.</p>
+<p>저장하는 정보: 로그인 식별값(이메일은 저장하지 않음), 사용자가 입력하거나 전송한 몸무게·체성분·걸음 수·수면 기록. 언제든 삭제를 요청할 수 있습니다.</p>
+<form method="post">
+<input type="hidden" name="handle" value="${esc(handle)}">
+${scopes}
+<p><label><input type="checkbox" name="agree" value="yes"> 위 내용(건강 관련 기록 저장)에 동의합니다</label></p>
+<p><button name="decision" value="approve">Google로 계속</button> <button name="decision" value="deny">취소</button></p>
+</form>`;
+}

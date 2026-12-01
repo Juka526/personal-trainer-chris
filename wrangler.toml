@@ -1,0 +1,13 @@
+name = "personal-trainer-chris"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["global_fetch_strictly_public"]
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "553cb770450849aab85d5d55ba18f1e6"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "personal-trainer-chris"
+database_id = "20aa10f4-78d1-40da-821c-157f76ecc6cb"
