@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
 import { handleIngest } from "../src/ingest.js";
-import { validateWorkout } from "../src/lib/validate.js";
+import { validateWorkout, MAX_WORKOUTS } from "../src/lib/validate.js";
 import { sha256Hex } from "../src/lib/token.js";
 import { d1 } from "./d1.js";
 
@@ -66,10 +66,10 @@ test("ingest: one bad workout rejects the whole request, nothing saved", async (
   assert.equal(db.s.prepare("SELECT COUNT(*) AS n FROM health_daily").get().n, 0);
 });
 
-test("ingest: workouts must be a non-empty array of at most 20", async () => {
+test("ingest: workouts must be a non-empty array within MAX_WORKOUTS", async () => {
   const db = d1();
   await seed(db, "u1");
-  for (const workouts of ["x", [], Array.from({ length: 21 }, (_, i) => run({ external_id: `HK-${i}` }))]) {
+  for (const workouts of ["x", [], Array.from({ length: MAX_WORKOUTS + 1 }, (_, i) => run({ external_id: `HK-${i}` }))]) {
     const res = await ingest(db, "u1", { workouts });
     assert.equal((await res.json()).error, "invalid_workouts");
   }

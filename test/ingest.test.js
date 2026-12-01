@@ -2,12 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleIngest } from "../src/ingest.js";
 import { sha256Hex } from "../src/lib/token.js";
+import { MAX_INGEST_CHARS } from "../src/lib/validate.js";
 
 // Minimal fake of the D1 calls the handler uses.
 function fakeDb(tokens) {
   const saved = [];
   return {
     saved,
+    batch: async (stmts) => Promise.all(stmts.map((st) => st.run())),
     prepare(sql) {
       return {
         bind: (...a) => ({
@@ -48,7 +50,7 @@ test("400 names", async () => {
   assert.equal((await mk(auth, { weight_kg: 83 })).json.error, "date_required");
 });
 test("413 when body too large", async () => {
-  const { res } = await mk(auth, null, JSON.stringify({ date: "2026-12-01", weight_kg: 83, pad: "x".repeat(5000) }));
+  const { res } = await mk(auth, null, JSON.stringify({ date: "2026-12-01", weight_kg: 83, pad: "x".repeat(MAX_INGEST_CHARS) }));
   assert.equal(res.status, 413);
 });
 test("405 on GET", async () => {

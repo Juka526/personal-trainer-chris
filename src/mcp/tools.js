@@ -181,7 +181,9 @@ export const TOOLS = [
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body_example: { date: "YYYY-MM-DD", steps: 8000, sleep_hours: 7.2, weight_kg: 72.5, weight_date: "YYYY-MM-DD" },
-        // Optional, up to 20 per request; may be sent without date. Same external_id again updates that workout.
+        // Backfill: send many days as {days: [...]} (max 100) and/or workouts (max 100) in one request; all or nothing.
+        days_example: { days: [{ date: "YYYY-MM-DD", steps: 8000 }, { date: "YYYY-MM-DD", sleep_hours: 6.5 }] },
+        // Workouts may be sent without date. Same external_id again updates that workout.
         workouts_example: { workouts: [{ external_id: "source record id", type: "running", start_at: "ISO time", end_at: "ISO time", distance_km: 5.2, energy_kcal: 320, source_app: "Nike Run Club" }] },
         shortcut_steps: [
           "Shortcuts app > Automation > new Personal Automation > Time of Day (e.g. 09:00, daily) > Run Immediately.",
