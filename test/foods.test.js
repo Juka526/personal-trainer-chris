@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
 import { MAX_FOOD_QUERY } from "../src/lib/validate.js";
-import { toFood, toSql } from "../scripts/load-foods.mjs";
+import { toFood, toSql, isLoadable } from "../scripts/load-foods.mjs";
 import { d1 } from "./d1.js";
 
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
@@ -38,6 +38,18 @@ test("toFood: numbers parsed, brand '해당없음' -> null, empty -> null, unit 
   assert.equal(toFood(RAW[4]).serving, null);
 });
 
+test("non-numeric values ('미량', '-') become null and never reach the SQL as NaN", () => {
+  const f = toFood({ ...RAW[0], PROT: "미량", FATCE: "-", FOOD_SIZE: "약 1인분" });
+  assert.equal(f.protein_g, null);
+  assert.equal(f.fat_g, null);
+  assert.equal(f.serving, null);
+  const noKcal = toFood({ ...RAW[0], ENERC: "미량" });
+  assert.equal(noKcal.kcal, null);
+  assert.equal(isLoadable(noKcal), false);
+  assert.equal(isLoadable(f), true);
+  assert.doesNotMatch(toSql([f]), /NaN|Infinity/);
+});
+
 test("toSql: quotes are escaped", () => {
   const db = d1();
   db.s.exec(toSql([toFood({ ...RAW[0], FOOD_NM: "엄마's 찌개" })]));
@@ -62,6 +74,16 @@ test("every word must match, in the name or the brand", async () => {
   assert.deepEqual((await found(db, { query: "돼지고기 김치찌개" })).results.map((x) => x.name), ["김치찌개_돼지고기", "김치찌개_돼지고기"]);
   const b = await found(db, { query: "버거집 불고기" });
   assert.equal(b.results[0].brand, "버거집");
+});
+
+test("for the same name, analyzed values come before recipe-computed (급식·재료량 기반, per 100 ml) ones", async () => {
+  const db = d1();
+  const computed = { ...RAW[2], FOOD_CD: "A000-computed", FOOD_NM: "제육볶음" };
+  const analyzed = { ...RAW[1], FOOD_CD: "Z999-analyzed", FOOD_NM: "제육볶음" };
+  db.s.exec(toSql([computed, analyzed].map(toFood)));
+  assert.deepEqual((await found(db, { query: "제육볶음" })).results.map((x) => x.per_100.unit), ["g", "ml"]);
+  const listed = JSON.parse((await mcp(db, "tools/call", { name: "list_features", arguments: {} })).content[0].text);
+  assert.match((listed.features ?? listed).find((x) => x.name === "search_food").description, /재료량 기반/);
 });
 
 test("'_' in a query is literal, not a LIKE wildcard", async () => {
