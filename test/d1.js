@@ -9,7 +9,7 @@ export function d1() {
   return {
     s,
     prepare: (sql) => ({ bind: (...a) => ({
-      run: async () => ({ meta: { changes: Number(s.prepare(sql).run(...a).changes) } }),
+      run: async () => ({ meta: { changes: Number(s.prepare(sql).run(...a).changes), last_row_id: Number(s.prepare("SELECT last_insert_rowid() AS id").get().id) } }),
       all: async () => ({ results: s.prepare(sql).all(...a) }),
       first: async () => s.prepare(sql).get(...a) ?? null,
     }) }),
