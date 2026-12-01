@@ -22,6 +22,15 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - 모든 쿼리는 로그인한 user_id로 한정. 쓰기 도구는 `mcp:write` 필요
 - 의존성 `@cloudflare/workers-oauth-provider`는 1.4.0 기준. 문서는 `node_modules/.../docs/`에 있고 필요한 부분만 읽을 것
 
+## 세션 역할 (herdr 워크스페이스 personal-trainer-chris-app)
+- `plan-build` 탭: 조사·기획 → 이슈 작성 → 이슈마다 새 worktree에서 TDD 구현 → PR 생성. 머지·배포는 하지 않는다
+- `review-merge` 탭(main 체크아웃): PR 리뷰(`/code-review`) → 의견은 PR 코멘트로 → 승인하면 squash 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 코드는 직접 고치지 않는다
+- 주고받기
+  - PR을 만들거나 고치면 plan-build가 review-merge에 SendMessage로 PR 번호를 알린다
+  - 수정 요청은 PR 리뷰 코멘트로 남기고 SendMessage로 알린다. plan-build는 `gh pr view <n> --comments`로 가져와 그 PR의 worktree에서 고쳐 push한다
+  - 머지·배포가 끝나면 review-merge가 알린다. plan-build는 다음 작업을 최신 `origin/main`에서 새 worktree로 시작한다
+  - 세션 이름은 탭 이름과 다르다. `ListAgents`로 확인한다. 상대 탭 화면은 `herdr agent read <pane>`로 읽을 수 있다(읽기만)
+
 ## 미검증 (확인 전까지 가정하지 말 것)
 - Claude 무료 계정에서 커넥터 연결 및 도구 호출
 - 잠금 화면에서의 Apple Shortcut 자동 실행
