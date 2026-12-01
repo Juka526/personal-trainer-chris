@@ -17,12 +17,15 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - 의존성 `@cloudflare/workers-oauth-provider`는 1.4.0 기준. 문서는 `node_modules/.../docs/`에 있고 필요한 부분만 읽을 것
 
 ## 미검증 (확인 전까지 가정하지 말 것)
-- Google 로그인 end-to-end (실제 자격 증명 필요)
 - Claude 무료 계정에서 커넥터 연결 및 도구 호출
 - 잠금 화면에서의 Apple Shortcut 자동 실행
 
 ## 다음 할 일
-1. 배포: README "배포" 1~6단계 (D1, KV, 마이그레이션, Google OAuth 클라이언트, secret, deploy)
-2. 배포 주소 `/mcp`를 Claude 커넥터로 추가하고 도구 4개가 보이는지, 무료 계정에서도 되는지 확인
-3. M3: ingest 토큰 발급 도구(`link_health`), 보관 기간 삭제 작업
-4. M4: 운동/식단 플랜 도구, 한국 음식 영양 DB
+작업은 GitHub 이슈(`gh issue view <번호>`)가 기준이다. 이슈 본문의 "결정 필요"는 구현 전에 사용자에게 확인할 것.
+1. #1 M2 검증: Claude 커넥터 연결·도구 4개 호출·무료 계정 지원 여부
+2. #2 M3: `link_health`(ingest 토큰 발급) + `get_health_history`, 실제 iPhone 단축어 검증
+3. #3 M3: 보관 기간 자동 삭제 + `delete_my_data`의 OAuth grant 미폐기 수정
+4. #4 M4: 운동/식단 플랜 저장·조회 도구 (선행 #2)
+5. #5 M4: 한국 음식 영양 DB + `search_food`
+
+배포는 완료(2026-12-02): `https://personal-trainer-chris.capomatic.workers.dev`. wrangler는 `./node_modules/.bin/wrangler`로 실행(`npx wrangler`는 RTK 훅이 깨뜨림).
