@@ -1,4 +1,4 @@
-import { validateBody } from "../lib/validate.js";
+import { validateBody, validateId } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -46,10 +46,24 @@ export const TOOLS = [
       const days = Number.isInteger(args.days) && args.days >= 1 && args.days <= 365 ? args.days : 30;
       const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
       const { results } = await env.DB.prepare(
-        `SELECT date, measured_at, weight_kg, skeletal_muscle_kg, body_fat_pct, body_fat_kg, source, device
+        `SELECT id, date, measured_at, weight_kg, skeletal_muscle_kg, body_fat_pct, body_fat_kg, source, device
          FROM body_measurements WHERE user_id = ? AND date >= ? ORDER BY date, measured_at`,
       ).bind(userId, since).all();
       return text(JSON.stringify(results));
+    },
+  },
+  {
+    name: "delete_body_measurement",
+    scope: "mcp:write",
+    description: "Delete ONE body measurement by id (get it from get_body_history). Confirm the date and values with the user before calling. Cannot be undone.",
+    inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 } }, required: ["id"] },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateId(args.id);
+      if (!v.ok) return text(v.error, true);
+      const r = await env.DB.prepare("DELETE FROM body_measurements WHERE id = ? AND user_id = ?").bind(v.value, userId).run();
+      // Same answer for missing and someone else's id, so existence doesn't leak.
+      return r.meta.changes ? text(`deleted ${v.value}`) : text("not_found", true);
     },
   },
   {
