@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, INQUIRY_CATEGORIES } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, INQUIRY_CATEGORIES, HISTORY_GROUPS } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
@@ -7,6 +7,52 @@ const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
+const MAX_ROWS = 1000;
+
+const round2 = (x) => Math.round(x * 100) / 100;
+const avg = (xs) => round2(xs.reduce((s, x) => s + x, 0) / xs.length);
+// [[key, count]] by count desc, then key.
+const countBy = (rows, key) => {
+  const m = new Map();
+  for (const r of rows) m.set(key(r), (m.get(key(r)) ?? 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1] || String(a[0] ?? "").localeCompare(String(b[0] ?? "")));
+};
+const PERIOD = {
+  year: (d) => d.slice(0, 4),
+  month: (d) => d.slice(0, 7),
+  week: (d) => { // Monday of that week
+    const t = new Date(d + "T00:00:00Z");
+    return new Date(t - ((t.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+  },
+};
+
+// One summary per (period, device); rows arrive sorted by date, measured_at, id. Devices never mix.
+function summarize(rows, group) {
+  const groups = new Map();
+  for (const r of rows) {
+    const k = JSON.stringify([PERIOD[group](r.date), r.device]);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  }
+  return [...groups].map(([k, rs]) => {
+    const [period, device] = JSON.parse(k);
+    const w = rs.filter((r) => r.weight_kg != null);
+    const ws = w.map((r) => r.weight_kg);
+    const g = {
+      period, device, count: rs.length,
+      avg_weight_kg: ws.length ? avg(ws) : null,
+      min_weight_kg: ws.length ? Math.min(...ws) : null,
+      max_weight_kg: ws.length ? Math.max(...ws) : null,
+      first: w.length ? { date: w[0].date, weight_kg: w[0].weight_kg } : null,
+      last: w.length ? { date: w.at(-1).date, weight_kg: w.at(-1).weight_kg } : null,
+    };
+    for (const m of ["body_fat_pct", "body_fat_kg", "skeletal_muscle_kg"]) {
+      const xs = rs.map((r) => r[m]).filter((x) => x != null);
+      if (xs.length) g[`avg_${m}`] = avg(xs);
+    }
+    return g;
+  }).sort((a, b) => a.period.localeCompare(b.period) || String(a.device ?? "").localeCompare(String(b.device ?? "")));
+}
 
 // Stored profile + age (current year - birth year) + latest weight from body_measurements.
 async function loadProfile(db, userId) {
@@ -60,17 +106,39 @@ export const TOOLS = [
   {
     name: "get_body_history",
     scope: "mcp:read",
-    description: "List the user's saved body measurements for the last N days (default 30, max 365), oldest first. Compare values from the same device only.",
-    inputSchema: { type: "object", properties: { days: { type: "integer", minimum: 1, maximum: 365 } } },
+    description:
+      "The user's saved body measurements, oldest first. Range: last `days` (default 30, max 3650), or `from`/`to` (YYYY-MM-DD, inclusive; win over days), or `all: true`. `device` keeps one device/app only. For long-term trends start with `group: \"month\"` or `\"year\"`: per period and device you get count, avg/min/max/first/last weight (and avg body fat / muscle where recorded). The response also lists the applied from/to, total rows and the devices with counts. Values from different devices are not directly comparable: compare within one device. More than 1000 rows without group is too_many_rows.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 3650 },
+        from: { type: "string", description: "YYYY-MM-DD" },
+        to: { type: "string", description: "YYYY-MM-DD" },
+        all: { type: "boolean", description: "Whole history" },
+        device: { type: "string", description: "Only this device/app, as listed in `devices`" },
+        group: { type: "string", enum: HISTORY_GROUPS, description: "Summarize per week (Monday date), month or year, per device" },
+      },
+    },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
-      const days = Number.isInteger(args.days) && args.days >= 1 && args.days <= 365 ? args.days : 30;
-      const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+      const v = validateHistoryQuery(args);
+      if (!v.ok) return text(v.error, true);
+      const q = v.value;
+      // ponytail: loads every row in range and groups in JS; fine for per-user body logs, push GROUP BY into SQL if users reach ~100k rows
       const { results } = await env.DB.prepare(
         `SELECT id, date, measured_at, weight_kg, skeletal_muscle_kg, body_fat_pct, body_fat_kg, source, device
-         FROM body_measurements WHERE user_id = ? AND date >= ? ORDER BY date, measured_at`,
-      ).bind(userId, since).all();
-      return text(JSON.stringify(results));
+         FROM body_measurements WHERE user_id = ?1 AND (?2 IS NULL OR date >= ?2) AND (?3 IS NULL OR date <= ?3) AND (?4 IS NULL OR device = ?4)
+         ORDER BY date, measured_at, id`,
+      ).bind(userId, q.from, q.to, q.device).all();
+      if (q.group === "none" && results.length > MAX_ROWS)
+        return text(`too_many_rows: ${results.length} rows (max ${MAX_ROWS}). Use group (week/month/year) or a narrower from/to.`, true);
+      const meta = {
+        from: q.from ?? results[0]?.date ?? null,
+        to: q.to ?? results.at(-1)?.date ?? null,
+        total: results.length,
+        devices: countBy(results, (r) => r.device).map(([device, count]) => ({ device, count })),
+      };
+      return text(JSON.stringify(q.group === "none" ? { ...meta, rows: results } : { ...meta, group: q.group, groups: summarize(results, q.group) }));
     },
   },
   {

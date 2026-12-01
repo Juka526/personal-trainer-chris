@@ -123,14 +123,14 @@ const seed = () => memDb([
 
 test("get_body_history includes id", async () => {
   const r = await call("get_body_history", {}, ctx(seed(), ["mcp:read"]));
-  assert.equal(JSON.parse(r.content[0].text)[0].id, 1);
+  assert.equal(JSON.parse(r.content[0].text).rows[0].id, 1);
 });
 test("delete_body_measurement deletes my row, gone from history", async () => {
   const db = seed();
   const r = await call("delete_body_measurement", { id: 1 }, ctx(db));
   assert.equal(r.isError, undefined);
   const h = await call("get_body_history", {}, ctx(db));
-  assert.deepEqual(JSON.parse(h.content[0].text), []);
+  assert.deepEqual(JSON.parse(h.content[0].text).rows, []);
 });
 test("delete_body_measurement: other user's id and missing id are not_found", async () => {
   const db = seed();

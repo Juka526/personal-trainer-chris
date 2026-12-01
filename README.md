@@ -18,6 +18,11 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - 처음 대화에서 묻기: `initialize` 응답의 `instructions`와 `get_profile`·`calc_macros` 설명이 모델에게 "`get_profile` 호출 → 빈 값은 물어서 `set_profile`"을 안내한다.
 - `calc_macros`: `sex`·`age`·`height_cm`·`weight_kg`는 선택. 빠진 값은 프로필·최신 체중으로 채우고(`used`에 출처 표시), 명시 값이 우선, 그래도 없으면 `missing_<field>` 에러.
 
+## 체성분 기록 조회 (`get_body_history`)
+- 범위: `days`(1~3650, 기본 30) 또는 `from`/`to`(`YYYY-MM-DD`, 경계 포함, `days`보다 우선) 또는 `all: true`. `from > to`는 `invalid_range`.
+- `device`: 그 기기(앱) 기록만. `group`: `none`(기본, 원시 행 `rows`) | `week`(월요일 날짜) | `month` | `year` → `groups`에 기간·기기별 `count`, 체중 `avg/min/max`, `first`/`last`, 값이 있을 때만 체지방·근육량 평균. 기기는 섞지 않는다.
+- 응답 메타: 적용된 `from`/`to`, `total`, `devices`(기기별 건수). `group=none`에서 1000행 초과면 `too_many_rows`.
+
 ## 데이터 보관
 - **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-02-profile-inquiries`). 프로필(성별·출생연도·키)과 보낸 문의 내용도 저장 항목에 적혀 있다.
 - "사용" = 인증된 `/mcp` 호출, 유효한 토큰으로 들어온 `/ingest/health` 수신.
@@ -34,7 +39,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 65개 (서버 불필요)
+npm test                 # 단위 테스트 75개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787
