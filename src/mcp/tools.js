@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
@@ -385,6 +385,50 @@ export const TOOLS = [
         out[kind] = cur ? { ...cur, ...(v.value.history ? { previous } : {}) } : null;
       }
       return text(JSON.stringify(out));
+    },
+  },
+  {
+    name: "search_food",
+    scope: "mcp:read",
+    expose: "feature",
+    description:
+      "Look up Korean dishes (home, restaurant, school meal, franchise menu) in the national food nutrition DB (MFDS 식품영양성분 DB, via data.go.kr). Returns kcal, protein, fat and carbs per 100 g/ml and per one serving, with origin (e.g. 가정식, 외식), brand for franchise items, and source/version. Use it whenever the user asks about the calories or nutrients of a food, and answer with these numbers and the source. Query in Korean; all words must match the name or brand (e.g. '김치찌개', '돼지고기 김치찌개'). Several rows may share a name with different origins; pick the one that fits or show the range. If the food is not in the DB, tell the user any number you give is an estimate.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", maxLength: MAX_FOOD_QUERY },
+        limit: { type: "integer", minimum: 1, maximum: MAX_FOOD_RESULTS, description: "Default 10" },
+      },
+      required: ["query"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(args, { env }) {
+      const v = validateFoodQuery(args);
+      if (!v.ok) return text(v.error, true);
+      const { query, words, limit } = v.value;
+      const like = (w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      // ponytail: LIKE full scan over ~20k rows; switch to FTS5 if it gets slow or results get weak.
+      const { results } = await env.DB.prepare(
+        `SELECT name, origin, brand, unit, kcal, protein_g, fat_g, carbs_g, serving, source, source_version FROM foods
+         WHERE ${words.map(() => "(name || ' ' || IFNULL(brand, '')) LIKE ? ESCAPE '\\'").join(" AND ")}
+         ORDER BY name = ? DESC, length(name), code LIMIT ?`,
+      ).bind(...words.map(like), query, limit).all();
+      const per = (f, k) => (f[k] === null ? null : Math.round((f[k] * f.serving) / 10) / 10);
+      const out = results.map((f) => ({
+        name: f.name,
+        origin: f.origin,
+        ...(f.brand ? { brand: f.brand } : {}),
+        per_100: { unit: f.unit, kcal: f.kcal, protein_g: f.protein_g, fat_g: f.fat_g, carbs_g: f.carbs_g },
+        serving: f.serving === null ? null
+          : { amount: `${f.serving}${f.unit}`, kcal: per(f, "kcal"), protein_g: per(f, "protein_g"), fat_g: per(f, "fat_g"), carbs_g: per(f, "carbs_g") },
+        source: f.source,
+        source_version: f.source_version,
+      }));
+      return text(JSON.stringify({
+        dataset: "식품의약품안전처 전국통합식품영양성분정보(음식)표준데이터 (공공데이터포털)",
+        results: out,
+        ...(out.length ? {} : { note: "Not in the DB. If you give numbers anyway, tell the user they are an estimate." }),
+      }));
     },
   },
   {
