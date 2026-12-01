@@ -44,15 +44,16 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 
 ## 음식 영양 DB (`search_food`)
 - 출처: 식품의약품안전처 「전국통합식품영양성분정보(음식)표준데이터」, 공공데이터포털 https://www.data.go.kr/data/15100070/standard.do
-  - 이용허락범위: 제한 없음(포털 메타데이터 `dct:rights`, 2026-12-02 확인). 출처 표시 의무는 없지만, 도구 출력에 출처(`dataset`, 행별 `source`·`source_version`)를 넣는다.
-  - 값은 100 g 또는 100 ml당 기준이다. 1회 제공량은 `식품중량`에서 가져온다.
+  - 이용 조건(2026-12-02 확인): 포털 DCAT 메타데이터(`/biz/dcat/metadata/15100070.do`)에서 `dct:rights` "이용허락범위 제한 없음"은 이 데이터의 Open API(DataService) 항목에만 적혀 있다. 우리가 쓰는 파일 데이터셋 항목에는 이용허락 표기가 없고 포털 이용정책 링크만 있다. 같은 기관의 「식품의약품안전처_식품영양성분DB정보」(15127578)도 "제한 없음"이다. 도구 출력에는 출처(`dataset`, 행별 `source`·`source_version`)를 넣는다.
+  - 값은 원본 표기대로 100 g 또는 100 ml당이다. 1회 제공량은 `식품중량`이다(단위는 항상 기준량과 같다). '재료량 기반 산출' 항목(급식 전체와 외식 일부, 5,818건)은 밥처럼 고체 음식도 원본이 100 ml로 표기한다. 그래서 `search_food`는 분석값을 먼저 보여 주고, description에서 산출값은 근사치로 안내한다.
+  - `scripts/load-foods.mjs`는 숫자가 아닌 값("미량" 등)을 NULL로 넣고, 에너지가 숫자가 아닌 행은 제외한다. SQL에 NaN이 들어가 DELETE 이후 적재가 중간에 끊기는 일을 막기 위해서다.
 - 원본 파일은 커밋하지 않는다. 적재·갱신은 아래 명령으로 하고, 매번 전체를 지우고 다시 넣는다(`migrations/0007_foods.sql` 적용 후).
 ```
 node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 같은 JSON을 받아 SQL로 변환
 ./node_modules/.bin/wrangler d1 execute DB --remote --file /tmp/foods.sql
 ./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT COUNT(*), MAX(source_version) FROM foods"
 ```
-- 적재 기록: 2026-11-25 기준 19,669건(원격 적재 후 이 줄을 갱신).
+- 적재 기록: 2026-12-02 원격 적재, 기준일 2026-11-25, 19,669건(PR #32 배포 시 확인).
 
 ## 개발
 ```

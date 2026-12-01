@@ -8,7 +8,13 @@ const PK = "15100070";
 const PORTAL = "https://www.data.go.kr/download";
 const ROWS_PER_INSERT = 200; // keeps each statement well under D1's 100 KB statement limit
 
-const num = (s) => (s === undefined || s === null || String(s).trim() === "" ? null : Number(s));
+// "미량", "-", "" and the like become null: a NaN in the SQL would fail the load halfway, after the DELETE.
+const num = (s) => {
+  const n = s === undefined || s === null || String(s).trim() === "" ? NaN : Number(s);
+  return Number.isFinite(n) ? n : null;
+};
+
+export const isLoadable = (f) => Boolean(f.code && f.name) && f.kcal !== null;
 
 export function toFood(r) {
   const unit = r.NUT_CON_SRTR_QUA === "100ml" ? "ml" : "g";
@@ -30,7 +36,12 @@ export function toFood(r) {
 }
 
 const COLS = ["code", "name", "origin", "brand", "unit", "kcal", "protein_g", "fat_g", "carbs_g", "serving", "source", "source_version"];
-const lit = (v) => (v === null ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
+const lit = (v) => {
+  if (v === null) return "NULL";
+  if (typeof v !== "number") return `'${String(v).replaceAll("'", "''")}'`;
+  if (!Number.isFinite(v)) throw new Error(`non-finite number ${v}`);
+  return String(v);
+};
 
 export function toSql(foods) {
   const out = ["DELETE FROM foods;"];
@@ -57,7 +68,7 @@ async function fetchAll() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const foods = (await fetchAll()).map(toFood).filter((f) => f.code && f.name && f.kcal !== null);
+  const foods = (await fetchAll()).map(toFood).filter(isLoadable);
   process.stderr.write(`${foods.length} foods, source_version ${foods[0]?.source_version}\n`);
   process.stdout.write(toSql(foods));
 }

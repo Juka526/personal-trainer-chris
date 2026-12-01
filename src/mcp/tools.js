@@ -392,7 +392,7 @@ export const TOOLS = [
     scope: "mcp:read",
     expose: "feature",
     description:
-      "Look up Korean dishes (home, restaurant, school meal, franchise menu) in the national food nutrition DB (MFDS 식품영양성분 DB, via data.go.kr). Returns kcal, protein, fat and carbs per 100 g/ml and per one serving, with origin (e.g. 가정식, 외식), brand for franchise items, and source/version. Use it whenever the user asks about the calories or nutrients of a food, and answer with these numbers and the source. Query in Korean; all words must match the name or brand (e.g. '김치찌개', '돼지고기 김치찌개'). Several rows may share a name with different origins; pick the one that fits or show the range. If the food is not in the DB, tell the user any number you give is an estimate.",
+      "Look up Korean dishes (home, restaurant, school meal, franchise menu) in the national food nutrition DB (MFDS 식품영양성분 DB, via data.go.kr). Returns kcal, protein, fat and carbs per 100 g/ml and per one serving, with origin (e.g. 가정식, 외식), brand for franchise items, and source/version. Use it whenever the user asks about the calories or nutrients of a food, and answer with these numbers and the source. Query in Korean; all words must match the name or brand (e.g. '김치찌개', '돼지고기 김치찌개'). Several rows may share a name with different origins; pick the one that fits or show the range. Rows whose origin says '재료량 기반 산출' (school/company meals and some restaurant dishes) are computed from recipe ingredient amounts and published per 100 ml even for solid food such as rice; they are listed after lab-analyzed rows, so prefer the analyzed values and call computed ones approximate. If the food is not in the DB, tell the user any number you give is an estimate.",
     inputSchema: {
       type: "object",
       properties: {
@@ -411,7 +411,7 @@ export const TOOLS = [
       const { results } = await env.DB.prepare(
         `SELECT name, origin, brand, unit, kcal, protein_g, fat_g, carbs_g, serving, source, source_version FROM foods
          WHERE ${words.map(() => "(name || ' ' || IFNULL(brand, '')) LIKE ? ESCAPE '\\'").join(" AND ")}
-         ORDER BY name = ? DESC, length(name), code LIMIT ?`,
+         ORDER BY name = ? DESC, origin LIKE '%재료량%' ASC, length(name), code LIMIT ?`,
       ).bind(...words.map(like), query, limit).all();
       const per = (f, k) => (f[k] === null ? null : Math.round((f[k] * f.serving) / 10) / 10);
       const out = results.map((f) => ({
