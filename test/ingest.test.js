@@ -30,8 +30,9 @@ const auth = { Authorization: "Bearer good-token", "content-type": "application/
 test("200 and saved", async () => {
   const { res, db } = await mk(auth, { date: "2026-12-01", weight_kg: 83 });
   assert.equal(res.status, 200);
-  assert.equal(db.saved.length, 1);
-  assert.ok(db.saved[0].a.includes("u1"));
+  const saved = db.saved.filter((c) => c.sql.includes("health_daily"));
+  assert.equal(saved.length, 1);
+  assert.ok(saved[0].a.includes("u1"));
 });
 test("401 without or with wrong token", async () => {
   assert.equal((await mk({}, { date: "2026-12-01", weight_kg: 83 })).res.status, 401);

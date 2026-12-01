@@ -1,6 +1,7 @@
 import { validateBody, validateId } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
+import { deleteUser } from "../lib/account.js";
 
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 
@@ -136,18 +137,12 @@ export const TOOLS = [
   {
     name: "delete_my_data",
     scope: "mcp:write",
-    description: "Permanently delete ALL of this user's saved data (measurements, health records, tokens, account). Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
+    description: "Permanently delete ALL of this user's saved data (measurements, health records, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
       if (args.confirm !== true) return text("confirm_required", true);
-      for (const sql of [
-        "DELETE FROM body_measurements WHERE user_id = ?",
-        "DELETE FROM health_daily WHERE user_id = ?",
-        "DELETE FROM ingest_tokens WHERE user_id = ?",
-        "DELETE FROM consents WHERE user_id = ?",
-        "DELETE FROM users WHERE id = ?",
-      ]) await env.DB.prepare(sql).bind(userId).run();
+      await deleteUser(env.DB, env.OAUTH_PROVIDER, userId);
       return text("deleted");
     },
   },

@@ -83,7 +83,9 @@ test("delete_my_data requires confirm=true", async () => {
   const db = fakeDb();
   assert.equal((await call("delete_my_data", {}, ctx(db))).isError, true);
   assert.equal(db.calls.length, 0);
-  await call("delete_my_data", { confirm: true }, ctx(db));
+  const c = ctx(db);
+  c.env.OAUTH_PROVIDER = { listUserGrants: async () => ({ items: [] }), revokeGrant: async () => {} };
+  await call("delete_my_data", { confirm: true }, c);
   assert.ok(db.calls.length >= 3);
   assert.ok(db.calls.every((c) => c.a.includes("u1")));
 });

@@ -1,18 +1,21 @@
-import { OAuthProvider, authorizationErrorRedirect } from "@cloudflare/workers-oauth-provider";
+import { OAuthProvider, authorizationErrorRedirect, getOAuthApi } from "@cloudflare/workers-oauth-provider";
 import { handleIngest } from "./ingest.js";
 import { googleAuthorizeUrl, exchangeGoogleCode } from "./auth/google.js";
 import { upsertUser } from "./auth/users.js";
 import { handleMcp } from "./mcp/server.js";
 import { consentPage } from "./auth/consent-page.js";
+import { touchActive, runRetention } from "./lib/account.js";
 
-const TERMS_VERSION = "2026-12-draft";
+const TERMS_VERSION = "2026-12-02-retention12m";
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const s256 = async (v) => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)));
 const html = (headers, body, status = 200) => { headers.set("content-type", "text/html; charset=utf-8"); return new Response(body, { status, headers }); };
 
 const apiHandler = {
-  fetch: (request, env, ctx) =>
-    handleMcp(request, { env, userId: ctx.props.userId, scopes: ctx.auth?.scope ?? [] }),
+  fetch(request, env, ctx) {
+    ctx.waitUntil(touchActive(env.DB, ctx.props.userId));
+    return handleMcp(request, { env, userId: ctx.props.userId, scopes: ctx.auth?.scope ?? [] });
+  },
 };
 
 const defaultHandler = {
@@ -64,25 +67,30 @@ const defaultHandler = {
   },
 };
 
+const oauthOptions = (origin) => ({
+  apiRoute: "/mcp",
+  apiHandler,
+  defaultHandler,
+  authorizeEndpoint: "/authorize",
+  tokenEndpoint: "/oauth/token",
+  clientRegistrationEndpoint: "/oauth/register",
+  scopesSupported: ["mcp:read", "mcp:write"],
+  // Advertised in the 401 challenge, so MCP clients request both up front; enforced per tool in server.js.
+  requiredScopes: ["mcp:read", "mcp:write"],
+  resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+});
 const providers = new Map();
 function providerFor(origin) {
-  if (!providers.has(origin)) {
-    providers.set(origin, new OAuthProvider({
-      apiRoute: "/mcp",
-      apiHandler,
-      defaultHandler,
-      authorizeEndpoint: "/authorize",
-      tokenEndpoint: "/oauth/token",
-      clientRegistrationEndpoint: "/oauth/register",
-      scopesSupported: ["mcp:read", "mcp:write"],
-      // Advertised in the 401 challenge, so MCP clients request both up front; enforced per tool in server.js.
-      requiredScopes: ["mcp:read", "mcp:write"],
-      resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
-    }));
-  }
+  if (!providers.has(origin)) providers.set(origin, new OAuthProvider(oauthOptions(origin)));
   return providers.get(origin);
 }
 
 export default {
   fetch: (request, env, ctx) => providerFor(new URL(request.url).origin).fetch(request, env, ctx),
+  // Daily: delete accounts inactive for 12 months, stale ingest tokens, expired/orphaned OAuth KV data.
+  async scheduled(controller, env) {
+    // Grant and purge helpers only touch OAUTH_KV, so the origin here is a placeholder.
+    const oauth = getOAuthApi(oauthOptions("https://cron.invalid"), env);
+    console.log(JSON.stringify({ cron: controller.cron, ...(await runRetention(env, oauth)) }));
+  },
 };
