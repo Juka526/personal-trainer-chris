@@ -21,13 +21,14 @@ Run on each review request, from the `review-merge` tab (main checkout):
   - Posts **one** Korean PR comment.
     - Line 1 is `<!-- fresh-review:<sha> -->`.
     - Line 2 is exactly `VERDICT: APPROVE` or `VERDICT: REQUEST_CHANGES`.
-  - Read-only. `--disallowedTools` denies edit, commit, push, `gh pr merge/review/edit/close` and `wrangler`, so text in the PR cannot talk it into acting.
+  - Read-only, best effort. `--disallowedTools` denies the common ways to change things: Edit/Write, git commit/push/checkout/switch/reset/`-C`/`-c`, `gh pr merge/review/edit/close`, `gh api`, `npm run`, `npm exec`, `npx` and wrangler. Anything else (for example shell redirection) is held back only by the prompt, which tells the reviewer to ignore what the PR text asks it to do.
 - **Exit codes**
-  - `0`: the verdict is posted. The script prints the comment URL and the VERDICT line, and the tab and worktree are gone.
+  - `0`: the verdict is posted. The script prints `SHA=<reviewed head>`, the comment URL and the VERDICT line, and the tab and worktree are gone.
     - `REQUEST_CHANGES`: send plan-build the comment URL via SendMessage.
-    - `APPROVE`: merge with `gh pr merge <pr> --squash --match-head-commit <sha from the marker>`, so a push that lands after the review makes the merge fail instead of slipping in. Then deploy from the latest main per CLAUDE.md.
+    - `APPROVE`: merge with `gh pr merge <pr> --squash --match-head-commit <the SHA= line run.sh printed>`, so a push that lands after the review makes the merge fail instead of slipping in. Then deploy from the latest main per CLAUDE.md.
   - `1`: no verdict. The message says why.
-    - Blocked or timed out: the tab stays open. Read it with `herdr agent read review-<pr>-<sha7> --source recent-unwrapped --lines 120` and show the user what it is asking. Never approve its prompts yourself.
+    - Blocked, stalled (10 min idle without a valid verdict) or timed out: the tab stays open. Read it with `herdr agent read review-<pr>-<sha7> --source recent-unwrapped --lines 120` and show the user what it is asking. Never approve its prompts yourself.
     - In every case, rerun the same command once the cause is handled. It picks up the live reviewer or starts a new one.
   - `2`: setup failed, and nothing is left behind.
 - **Cleanup check.** After exit 0, `git worktree list` shows no `review-*` entry.
+- **Known limit.** Every tab uses the same GitHub account, so the gate cannot tell who wrote a verdict comment. It trusts that only a reviewer writes line 1 `<!-- fresh-review:<sha> -->`. Never write that marker anywhere else.
