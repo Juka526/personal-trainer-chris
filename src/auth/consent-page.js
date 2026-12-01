@@ -9,7 +9,7 @@ export function consentPage(details, handle) {
 <h1>${esc(details.clientName)} 앱이 접근하려고 합니다</h1>
 <p>${details.clientDomain ? `게시자: <strong>${esc(details.clientDomain)}</strong>` : "이 앱은 스스로 등록했으며 이름이 검증되지 않았습니다."}
  접근 정보는 <strong>${esc(details.redirectHost)}</strong>로 전달됩니다.</p>
-<p>저장하는 정보: 로그인 식별값(이메일은 저장하지 않음), 사용자가 입력한 프로필(성별·출생연도·키), 사용자가 입력하거나 전송한 몸무게·체성분·걸음 수·수면 기록, 보낸 문의 내용. 언제든 삭제를 요청할 수 있습니다. 마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제됩니다.</p>
+<p>저장하는 정보: 로그인 식별값(이메일은 저장하지 않음), 사용자가 입력한 프로필(성별·출생연도·키), 사용자가 입력하거나 전송한 몸무게·체성분·걸음 수·수면·운동 기록, 보낸 문의 내용. 언제든 삭제를 요청할 수 있습니다. 마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제됩니다.</p>
 <form method="post">
 <input type="hidden" name="handle" value="${esc(handle)}">
 ${scopes}

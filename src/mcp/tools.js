@@ -106,6 +106,8 @@ export const TOOLS = [
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body_example: { date: "YYYY-MM-DD", steps: 8000, sleep_hours: 7.2, weight_kg: 72.5, weight_date: "YYYY-MM-DD" },
+        // Optional, up to 20 per request; may be sent without date. Same external_id again updates that workout.
+        workouts_example: { workouts: [{ external_id: "source record id", type: "running", start_at: "ISO time", end_at: "ISO time", distance_km: 5.2, energy_kcal: 320, source_app: "Nike Run Club" }] },
         shortcut_steps: [
           "Shortcuts app > Automation > new Personal Automation > Time of Day (e.g. 09:00, daily) > Run Immediately.",
           "Find Health Samples: Steps, start date is yesterday; then Calculate Statistics > Sum.",
@@ -130,6 +132,24 @@ export const TOOLS = [
       const { results } = await env.DB.prepare(
         `SELECT date, steps, sleep_hours, weight_kg, weight_date
          FROM health_daily WHERE user_id = ? AND date >= ? ORDER BY date`,
+      ).bind(userId, since).all();
+      return text(JSON.stringify(results));
+    },
+  },
+  {
+    name: "get_workout_history",
+    scope: "mcp:read",
+    description:
+      "List the user's workouts sent from Apple Health / Health Connect (type, start/end, duration_min, distance_km, energy_kcal, source_app such as 'Nike Run Club' or 'Garmin Connect') that started in the last N days (default 30, max 365), oldest first. start_at/end_at are UTC; convert to the user's local time before naming a day. Empty if nothing has been sent; suggest link_health.",
+    inputSchema: { type: "object", properties: { days: { type: "integer", minimum: 1, maximum: 365 } } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const days = Number.isInteger(args.days) && args.days >= 1 && args.days <= 365 ? args.days : 30;
+      const since = new Date(Date.now() - days * 86400000).toISOString();
+      const { results } = await env.DB.prepare(
+        `SELECT type, start_at, end_at, CAST(ROUND((julianday(end_at) - julianday(start_at)) * 1440) AS INTEGER) AS duration_min,
+                distance_km, energy_kcal, source_app
+         FROM workouts WHERE user_id = ? AND start_at >= ? ORDER BY start_at`,
       ).bind(userId, since).all();
       return text(JSON.stringify(results));
     },
@@ -235,7 +255,7 @@ export const TOOLS = [
   {
     name: "delete_my_data",
     scope: "mcp:write",
-    description: "Permanently delete ALL of this user's saved data (measurements, health records, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
+    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {

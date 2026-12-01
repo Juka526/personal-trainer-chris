@@ -41,7 +41,7 @@ test("initialize and tools/list with honest annotations", async () => {
   assert.match(init.result.instructions, /set_profile/);
   const list = await (await handleMcp(rpc("tools/list", {}), ctx(fakeDb()))).json();
   const by = Object.fromEntries(list.result.tools.map((t) => [t.name, t]));
-  assert.deepEqual(Object.keys(by).sort(), ["calc_macros", "delete_body_measurement", "delete_my_data", "get_body_history", "get_health_history", "get_profile", "link_health", "log_body_measurement", "set_profile", "submit_inquiry"]);
+  assert.deepEqual(Object.keys(by).sort(), ["calc_macros", "delete_body_measurement", "delete_my_data", "get_body_history", "get_health_history", "get_profile", "get_workout_history", "link_health", "log_body_measurement", "set_profile", "submit_inquiry"]);
   assert.equal(by.get_profile.annotations.readOnlyHint, true);
   assert.equal(by.set_profile.annotations.readOnlyHint, false);
   assert.equal(by.set_profile.annotations.destructiveHint, false);
