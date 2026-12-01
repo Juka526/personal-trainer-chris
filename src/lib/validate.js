@@ -155,6 +155,18 @@ export function validatePlanQuery(args) {
   return { ok: true, value: { kinds: args?.kind ? [args.kind] : PLAN_KINDS, history } };
 }
 
+export const MAX_FOOD_QUERY = 50;
+export const MAX_FOOD_RESULTS = 20;
+
+// search_food input: words (all must match, at most 5 used) and an optional result limit (default 10).
+export function validateFoodQuery(args) {
+  const query = typeof args?.query === "string" ? args.query.trim() : "";
+  if (query.length < 1 || [...query].length > MAX_FOOD_QUERY) return { ok: false, error: "invalid_query" };
+  const limit = args.limit ?? 10;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FOOD_RESULTS) return { ok: false, error: "invalid_limit" };
+  return { ok: true, value: { query, words: query.split(/\s+/).slice(0, 5), limit } };
+}
+
 export const INQUIRY_CATEGORIES = ["bug", "feature", "question", "other"];
 
 export function validateInquiry(args) {

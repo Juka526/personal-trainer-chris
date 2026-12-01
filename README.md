@@ -42,6 +42,18 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 ```
 처리 후 닫기: `... --command "UPDATE inquiries SET status='closed' WHERE id=<번호>"`. 사용자 식별값(`user_id`)은 조회하지 않는다.
 
+## 음식 영양 DB (`search_food`)
+- 출처: 식품의약품안전처 「전국통합식품영양성분정보(음식)표준데이터」, 공공데이터포털 https://www.data.go.kr/data/15100070/standard.do
+  - 이용허락범위: 제한 없음(포털 메타데이터 `dct:rights`, 2026-12-02 확인). 출처 표시 의무는 없지만, 도구 출력에 출처(`dataset`, 행별 `source`·`source_version`)를 넣는다.
+  - 값은 100 g 또는 100 ml당 기준이다. 1회 제공량은 `식품중량`에서 가져온다.
+- 원본 파일은 커밋하지 않는다. 적재·갱신은 아래 명령으로 하고, 매번 전체를 지우고 다시 넣는다(`migrations/0007_foods.sql` 적용 후).
+```
+node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 같은 JSON을 받아 SQL로 변환
+./node_modules/.bin/wrangler d1 execute DB --remote --file /tmp/foods.sql
+./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT COUNT(*), MAX(source_version) FROM foods"
+```
+- 적재 기록: 2026-11-25 기준 19,669건(원격 적재 후 이 줄을 갱신).
+
 ## 개발
 ```
 npm install
