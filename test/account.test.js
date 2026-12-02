@@ -24,8 +24,9 @@ function seedUser(db, id, lastActive) {
   db.s.prepare("INSERT INTO inquiries (user_id, category, message, created_at) VALUES (?, 'bug', 'm', 'x')").run(id);
   db.s.prepare("INSERT INTO workouts (user_id, external_id, type, start_at, end_at, received_at) VALUES (?, 'w', 'running', 'x', 'x', 'x')").run(id);
   db.s.prepare("INSERT INTO plans (user_id, kind, content, created_at) VALUES (?, 'workout', 'p', 'x')").run(id);
+  db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, '2026-01-01', 'b', 60, 10, 3, 'x')").run(id);
 }
-const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans"];
+const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans", "strength_sets"];
 const gone = (db, id) => !userRow(db, id) && TABLES.every((t) => count(db, t, id) === 0);
 const intact = (db, id) => !!userRow(db, id) && TABLES.every((t) => count(db, t, id) === 1);
 
@@ -158,6 +159,11 @@ test("consent page lists saved plans as stored data", () => {
   assert.match(html, /운동·식단 플랜/);
 });
 
+test("consent page lists strength set records as stored data (#30)", () => {
+  const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
+  assert.match(html, /근력 운동 세트 기록/);
+});
+
 test("consent page lists workout records as stored data", () => {
   const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
   assert.match(html, /운동 기록/);
@@ -173,5 +179,5 @@ test("consent page lists sent inquiries as stored data", () => {
 test("consent text is pinned to TERMS_VERSION", () => {
   const html = consentPage({ scope: ["mcp:read", "mcp:write"], clientName: "c", redirectHost: "h" }, "hd");
   const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
-  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-02-workouts-plans", hash: "dc475e82aac9a3c1" });
+  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-03-strength-sets", hash: "b75d2658e167095b" });
 });

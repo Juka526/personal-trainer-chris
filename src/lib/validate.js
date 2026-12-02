@@ -155,6 +155,40 @@ export function validatePlanQuery(args) {
   return { ok: true, value: { kinds: args?.kind ? [args.kind] : PLAN_KINDS, history } };
 }
 
+export const MAX_SET_ENTRIES = 30;
+export const SET_ROWS_PER_DAY = 300;
+export const MAX_EXERCISE_CHARS = 60;
+// Control characters would flow back into the model's context verbatim.
+const isExercise = (v) => typeof v === "string" && v.trim().length >= 1 && [...v.trim()].length <= MAX_EXERCISE_CHARS && !/[\u0000-\u001f\u007f]/.test(v);
+const intIn = (min, max) => (v) => Number.isInteger(v) && v >= min && v <= max;
+
+// log_sets input: one date and 1..30 entries {exercise, weight_kg (0 = bodyweight), reps, sets = 1}. All or nothing.
+// The date is the user's local date, so up to tomorrow in UTC is allowed; later is a mistaken year that would
+// otherwise sort as the newest set forever.
+export function validateSets(args, now = new Date()) {
+  const latest = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
+  if (!isRealDate(args?.date) || args.date > latest) return { ok: false, error: "invalid_date" };
+  if (!Array.isArray(args.entries) || args.entries.length < 1 || args.entries.length > MAX_SET_ENTRIES) return { ok: false, error: "invalid_entries" };
+  const value = [];
+  for (const e of args.entries) {
+    if (!isExercise(e?.exercise)) return { ok: false, error: "invalid_exercise" };
+    if (!num(0, 1000)(e.weight_kg)) return { ok: false, error: "invalid_weight_kg" };
+    if (!intIn(1, 1000)(e.reps)) return { ok: false, error: "invalid_reps" };
+    const sets = e.sets ?? 1;
+    if (!intIn(1, 100)(sets)) return { ok: false, error: "invalid_sets" };
+    value.push({ exercise: e.exercise.trim(), weight_kg: e.weight_kg, reps: e.reps, sets });
+  }
+  return { ok: true, value: { date: args.date, entries: value } };
+}
+
+// get_set_history input: days (1..365, default 30) and an optional part of the exercise name.
+export function validateSetQuery(args) {
+  const days = args?.days ?? 30;
+  if (!intIn(1, 365)(days)) return { ok: false, error: "invalid_days" };
+  if (args?.exercise != null && !isExercise(args.exercise)) return { ok: false, error: "invalid_exercise" };
+  return { ok: true, value: { days, exercise: args?.exercise?.trim() ?? undefined } };
+}
+
 export const MAX_FOOD_QUERY = 50;
 export const MAX_FOOD_RESULTS = 20;
 
