@@ -87,7 +87,12 @@ if [ -z "$(status)" ]; then
     "Bash(wrangler:*)" "Bash(./node_modules/.bin/wrangler:*)" "Bash(node_modules/.bin/wrangler:*)" \
     >"$WT/.claude/settings.local.json"
   # ponytail: permission mode fixed to auto (what these sessions run in); make it an arg if that changes.
-  herdr agent start "$NAME" --kind claude --pane "$PANE" -- --permission-mode auto >/dev/null
+  # A new tab's shell may still be starting (agent_pane_busy), so retry briefly.
+  for i in 1 2 3 4 5 6; do
+    herdr agent start "$NAME" --kind claude --pane "$PANE" -- --permission-mode auto >/dev/null 2>&1 && break
+    [ "$i" -lt 6 ] || { echo "could not start claude in $PANE" >&2; false; }
+    sleep 5
+  done
 
   IFS= read -r -d '' PROMPT <<EOF || true
 You are an independent reviewer of PR #$PR (head $SHA). You did not write it and owe its author nothing: assume it has bugs until you have checked. Be specific and skeptical; skip praise.
