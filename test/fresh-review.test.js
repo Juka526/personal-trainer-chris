@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 // The merge gate trusts run.sh's jq filter to find the reviewer's verdict, so pin what it accepts.
 const Q = /^Q='(.*)'$/m.exec(readFileSync(".claude/skills/fresh-review/run.sh", "utf8"))[1];
 const MARK = "<!-- fresh-review:abc123 -->";
+// System jq here; run.sh runs the same filter through `gh --jq` (gojq). The filter sticks to features both share.
 const hasJq = (() => { try { execFileSync("jq", ["--version"]); return true; } catch { return false; } })();
 const verdict = (bodies) =>
   execFileSync("jq", ["-r", Q.replaceAll("@MARK@", MARK)], {

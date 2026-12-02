@@ -5,7 +5,8 @@
 #   .claude/skills/fresh-review/run.sh <pr-number>
 # Exit 0 = verdict posted. Prints "SHA=<reviewed head>", the comment URL and the VERDICT line; tab and worktree are gone.
 #      1 = no verdict (reviewer blocked, stalled, gone, or timed out). The tab stays open unless the reviewer is gone;
-#          rerun the same command afterwards: it resumes waiting on the live reviewer, or starts a new one.
+#          rerun the same command afterwards: it keeps waiting on a reviewer that is still working, and replaces
+#          one that is idle, done or gone with a new reviewer.
 #      2 = setup failed; nothing new is left behind.
 set -euo pipefail
 trap 'echo "setup failed" >&2; exit 2' ERR
@@ -54,8 +55,12 @@ done
 
 V=$(verdict); [ -n "$V" ] && finish "$V"
 
-if [ -z "$(status)" ]; then
-  cleanup # tab/worktree left by an earlier run whose reviewer is gone
+# Rerun: wait on a reviewer that is still working; one that is idle, done or gone may have skipped steps or never
+# got the prompt, so replace it with a new one instead of nudging it. One empty read is not "gone".
+s=$(status); [ -n "$s" ] || { sleep 3; s=$(status); }
+if [ "$s" = blocked ]; then echo "reviewer $NAME is still blocked; tab left open. Read: herdr agent read $NAME --source recent-unwrapped --lines 120" >&2; exit 1; fi
+if [ "$s" != working ]; then
+  cleanup # tab/worktree left by an earlier run
   trap 'echo "setup failed; cleaned up" >&2; cleanup; exit 2' ERR
   git -C "$ROOT" worktree add -q --detach "$WT" "$SHA"
   # --ignore-scripts: no PR-controlled lifecycle script runs in the dispatcher's shell.
@@ -64,11 +69,17 @@ if [ -z "$(status)" ]; then
   PANE=$(jq -r .result.root_pane.pane_id <<<"$TAB")
   [ ! -L "$WT/.claude" ] || { echo ".claude is a symlink in the PR; refusing" >&2; false; }
   mkdir -p "$WT/.claude"
-  # Review rules come from origin/main, never from the PR under review (which may predate them or change them).
-  if git -C "$ROOT" cat-file -e origin/main:.claude/skills 2>/dev/null; then
-    rm -rf "$WT/.claude/skills"
-    git -C "$ROOT" archive origin/main .claude/skills | tar -x -C "$WT"
-  fi
+  # The standards skill comes from origin/main as an untracked copy under its own name, so a PR can neither predate
+  # nor rewrite it, and the PR's tracked files stay exactly as pushed. (CLAUDE.md, settings.json, .mcp.json still
+  # come from the PR: a known limit, see SKILL.md.)
+  TRUSTED="$WT/.claude/skills/trusted-standards-spec-review"
+  rm -rf "$TRUSTED"; mkdir -p "$TRUSTED"
+  if git -C "$ROOT" cat-file -e origin/main:.claude/skills/standards-spec-review/SKILL.md 2>/dev/null; then
+    git -C "$ROOT" show origin/main:.claude/skills/standards-spec-review/SKILL.md
+  else
+    echo "warning: origin/main has no standards-spec-review yet; using the PR's own copy (bootstrap)" >&2
+    cat "$WT/.claude/skills/standards-spec-review/SKILL.md"
+  fi | sed 's/^name: standards-spec-review$/name: trusted-standards-spec-review/' >"$TRUSTED/SKILL.md"
   # The reviewer reads author-controlled text. Hooks are off for this session only: the user's RTK hook rewrites
   # commands and auto-allows them, which skips the permission system. Then deny the common ways to change anything;
   # whatever is left goes through auto mode's own checks and the prompt. npm test stays allowed; `gh api` and
@@ -79,11 +90,15 @@ if [ -z "$(status)" ]; then
     "Bash(git push:*)" "Bash(git commit:*)" "Bash(git reset:*)" "Bash(git checkout:*)" "Bash(git switch:*)" \
     "Bash(git restore:*)" "Bash(git merge:*)" "Bash(git rebase:*)" "Bash(git stash:*)" "Bash(git worktree:*)" \
     "Bash(git branch:*)" "Bash(git tag:*)" "Bash(git update-ref:*)" "Bash(git config:*)" \
-    "Bash(git -C:*)" "Bash(git -c:*)" "Bash(git -P:*)" "Bash(git --no-pager:*)" "Bash(git --git-dir:*)" "Bash(git --work-tree:*)" \
-    "Bash(gh pr merge:*)" "Bash(gh pr review:*)" "Bash(gh pr edit:*)" "Bash(gh pr close:*)" "Bash(gh api:*)" \
+    "Bash(git -C:*)" "Bash(git -c:*)" "Bash(git -P:*)" "Bash(git -p:*)" "Bash(git --paginate:*)" "Bash(git --no-pager:*)" \
+    "Bash(git --git-dir:*)" "Bash(git --work-tree:*)" "Bash(/usr/bin/git:*)" \
+    "Bash(env:*)" "Bash(command:*)" "Bash(bash -c:*)" "Bash(sh -c:*)" "Bash(zsh -c:*)" \
+    "Bash(gh pr merge:*)" "Bash(gh pr review:*)" "Bash(gh pr edit:*)" "Bash(gh pr close:*)" "Bash(gh pr ready:*)" \
+    "Bash(gh pr reopen:*)" "Bash(gh pr update-branch:*)" "Bash(gh api:*)" "Bash(gh release:*)" "Bash(gh workflow:*)" "Bash(gh repo:*)" \
     "Bash(gh issue close:*)" "Bash(gh issue edit:*)" "Bash(gh issue comment:*)" "Bash(gh issue delete:*)" \
     "Bash(gh issue create:*)" "Bash(gh issue reopen:*)" \
     "Bash(npm run:*)" "Bash(npm run-script:*)" "Bash(npm rum:*)" "Bash(npm urn:*)" "Bash(npm exec:*)" "Bash(npx:*)" \
+    "Bash(npm start:*)" "Bash(npm stop:*)" "Bash(npm restart:*)" \
     "Bash(wrangler:*)" "Bash(./node_modules/.bin/wrangler:*)" "Bash(node_modules/.bin/wrangler:*)" \
     >"$WT/.claude/settings.local.json"
   # ponytail: permission mode fixed to auto (what these sessions run in); make it an arg if that changes.
@@ -105,7 +120,7 @@ If any step below cannot be done (a skill is missing, a command fails), say whic
 1. Read CLAUDE.md, \`gh pr view $PR\`, \`git diff origin/main...HEAD\`, and the issue it references (\`gh issue view <n> --comments\`). If it references none, the PR body is the spec.
 2. Run \`npm test\` here. Verify every factual claim in the PR body yourself (test counts, row counts, "no migration needed", licenses, deploy steps).
 3. Use the code-review skill at high effort on the diff origin/main...HEAD in this worktree for correctness bugs (do not post with it).
-4. Use the standards-spec-review skill with fixed point origin/main and the spec from step 1.
+4. Use the trusted-standards-spec-review skill (not standards-spec-review, which is the PR's own copy) with fixed point origin/main and the spec from step 1.
 5. Check this repo's past misses: consent text changed without TERMS_VERSION bump; new per-user table not deleted in deleteUser; query not scoped to user_id; write without mcp:write; annotations not matching behavior; expose rules and feature summary; migration number vs origin/main; loaders that can half-apply (DELETE then failing INSERT); docs claiming more than the source says.
 6. Only then read earlier PR comments and check each earlier finding is actually resolved.
 7. Post ONE comment, in Korean, with a heredoc (file-writing tools are disabled): \`gh pr comment $PR --body-file - <<'BODY' ... BODY\`. Line 1 is exactly:
@@ -115,7 +130,7 @@ Then findings grouped Critical / Important / Minor, each with file:line, the con
 8. Reply with only the verdict line and the comment URL.
 EOF
   # A prompt sent while Claude is still loading is silently dropped, so confirm the reviewer started working.
-  # ponytail: a retry after a slow-but-accepted send can duplicate the prompt; the gate takes the last verdict.
+  # ponytail: a retry after a slow-but-accepted send can duplicate the prompt; the first valid verdict ends the run.
   started=""
   for _ in 1 2 3; do
     if herdr agent prompt "$NAME" "$PROMPT" --wait --until working --until blocked --timeout 30000 >/dev/null 2>&1 \
@@ -128,9 +143,6 @@ EOF
     exit 1
   fi
   [ -n "$started" ] || { echo "reviewer $NAME never started working" >&2; false; }
-elif [ "$(status)" = idle ] || [ "$(status)" = done ]; then
-  # Rerun after a stall: the live reviewer ended its turn without a valid verdict, so tell it what is missing.
-  herdr agent prompt "$NAME" "No valid verdict comment found. Post it now per step 7: line 1 exactly $MARK, line 2 exactly VERDICT: APPROVE or VERDICT: REQUEST_CHANGES." >/dev/null 2>&1 || true
 fi
 trap - ERR
 

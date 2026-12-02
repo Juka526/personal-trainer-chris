@@ -13,7 +13,7 @@ Run on each review request, from the `review-merge` tab (main checkout):
 
 - **A new reviewer every time.** Each request gets its own run. A push after a review means a new head SHA, so the next run starts a new Claude. The reviewer has none of the author's or the merger's context, which is the point: a long-running tab drifts friendly. The dispatcher does not review.
 - **What the reviewer does** (prompt in `run.sh`): it runs unattended and never asks the user anything.
-  - Uses review skills copied from `origin/main`, never the PR's own copy. Reads CLAUDE.md, the PR and its issue. Any step it cannot do makes the verdict REQUEST_CHANGES. If there is no issue, the PR body is the spec.
+  - Uses `trusted-standards-spec-review`, an untracked copy of `origin/main`'s skill, so the PR can neither predate nor rewrite it. The PR's tracked files stay as pushed. The one exception is #34 itself: origin/main had no skill yet, so it used its own copy, and run.sh warns. Reads CLAUDE.md, the PR and its issue. Any step it cannot do makes the verdict REQUEST_CHANGES. If there is no issue, the PR body is the spec.
   - Runs `npm test` and verifies the PR body's claims.
   - Runs the built-in `code-review` skill (correctness).
   - Runs `standards-spec-review` (vendored mattpocock/skills, MIT): CLAUDE.md and spec conformance.
@@ -28,8 +28,8 @@ Run on each review request, from the `review-merge` tab (main checkout):
     - `APPROVE`: merge with `gh pr merge <pr> --squash --match-head-commit <the SHA= line run.sh printed>`, so a push that lands after the review makes the merge fail instead of slipping in. Then deploy from the latest main per CLAUDE.md.
   - `1`: no verdict. The message says why.
     - Blocked, stalled (20 min idle without a valid verdict) or timed out: the tab stays open. Read it with `herdr agent read review-<pr>-<sha7> --source recent-unwrapped --lines 120` and show the user what it is asking. Never approve its prompts yourself.
-    - In every case, rerun the same command once the cause is handled. It picks up the live reviewer (nudging it if it stopped without a valid verdict) or starts a new one. Reviewers left at an older head of the same PR are removed.
+    - In every case, rerun the same command once the cause is handled. It keeps waiting on a reviewer that is still working, and replaces one that is idle, done or gone with a new reviewer (an idle one may have skipped steps or never got the prompt). Reviewers left at an older head of the same PR are removed.
   - `2`: setup failed, and nothing is left behind.
 - **Cleanup check.** After exit 0, `git worktree list` shows no `review-*` entry.
 - **Known limit.** Every tab uses the same GitHub account, so the gate cannot tell who wrote a verdict comment. It trusts that only a reviewer writes line 1 `<!-- fresh-review:<sha> -->`. Never write that marker anywhere else.
-- **Known limit.** `npm test` runs the PR's own code with your credentials, so a malicious test could post a fake verdict or write outside the worktree. Fine while every PR comes from our own sessions; do not run this on outside contributors' PRs.
+- **Known limit.** `npm test` runs the PR's own code with your credentials, so a malicious test could post a fake verdict or write outside the worktree. Fine while every PR comes from our own sessions; do not run this on outside contributors' PRs. Likewise `npm ci --ignore-scripts` still reads the PR's `.npmrc` in the dispatcher's shell, and the PR's own `CLAUDE.md`, `.claude/settings.json`, `.claude/agents` and `.mcp.json` load into the reviewer.
