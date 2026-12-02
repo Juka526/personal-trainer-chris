@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateSets, validateSetQuery, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
@@ -450,6 +450,74 @@ export const TOOLS = [
     },
   },
   {
+    name: "log_sets",
+    scope: "mcp:write",
+    expose: "feature",
+    summary: "save strength sets the user did (exercise, kg, reps, sets) from chat",
+    description:
+      "Save strength training the user reports in chat, e.g. '오늘 벤치 60kg 10회 3세트, 스쿼트 80kg 5회'. One entry = one exercise at one weight and rep count, done `sets` times (default 1); use separate entries when weight or reps change between sets. weight_kg 0 = bodyweight. date is the user's local date (YYYY-MM-DD). Confirm back what you saved. Kept separate from synced workouts (get_workout_history); show them together by date.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "YYYY-MM-DD, the user's local date" },
+        entries: {
+          type: "array", minItems: 1, maxItems: MAX_SET_ENTRIES,
+          items: {
+            type: "object",
+            properties: {
+              exercise: { type: "string", maxLength: MAX_EXERCISE_CHARS, description: "As the user says it, e.g. 벤치프레스" },
+              weight_kg: { type: "number", minimum: 0, maximum: 1000 },
+              reps: { type: "integer", minimum: 1, maximum: 1000 },
+              sets: { type: "integer", minimum: 1, maximum: 100, description: "Default 1" },
+            },
+            required: ["exercise", "weight_kg", "reps"],
+          },
+        },
+      },
+      required: ["date", "entries"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateSets(args);
+      if (!v.ok) return text(v.error, true);
+      const now = new Date();
+      // ponytail: count-then-insert isn't atomic; parallel calls can slip past by a few, fine for abuse control
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM strength_sets WHERE user_id = ? AND created_at > ?")
+        .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
+      if (recent.n + v.value.entries.length > SET_ROWS_PER_DAY) return text("rate_limited", true);
+      const insert = env.DB.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
+      await env.DB.batch(v.value.entries.map((e) => insert.bind(userId, v.value.date, e.exercise, e.weight_kg, e.reps, e.sets, now.toISOString())));
+      return text(JSON.stringify({ saved: v.value.entries.length, date: v.value.date }));
+    },
+  },
+  {
+    name: "get_set_history",
+    scope: "mcp:read",
+    expose: "feature",
+    summary: "the user's logged strength sets, to track progress and suggest the next load",
+    description:
+      "List the user's logged strength sets from the last N days (default 30, max 365), oldest first: date, exercise, weight_kg, reps, sets and volume_kg (weight x reps x sets). exercise filters by part of the name ('벤치' matches '벤치프레스'). Use it before suggesting the next weight or reps (progressive overload), and pair it with get_workout_history by date.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 365 },
+        exercise: { type: "string", maxLength: MAX_EXERCISE_CHARS },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateSetQuery(args);
+      if (!v.ok) return text(v.error, true);
+      const since = new Date(Date.now() - v.value.days * 86400000).toISOString().slice(0, 10);
+      const like = v.value.exercise === undefined ? "%" : `%${v.value.exercise.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const { results } = await env.DB.prepare(
+        `SELECT date, exercise, weight_kg, reps, sets, weight_kg * reps * sets AS volume_kg FROM strength_sets
+         WHERE user_id = ? AND date >= ? AND exercise LIKE ? ESCAPE '\\' ORDER BY date, id`,
+      ).bind(userId, since, like).all();
+      return text(JSON.stringify(results));
+    },
+  },
+  {
     name: "list_features",
     scope: "mcp:read",
     description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). " + FEATURE_HINT,
@@ -487,7 +555,7 @@ export const TOOLS = [
   {
     name: "delete_my_data",
     scope: "mcp:write",
-    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
+    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, strength sets, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {

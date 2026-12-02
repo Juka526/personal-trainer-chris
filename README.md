@@ -43,6 +43,11 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 ```
 처리 후 닫기: `... --command "UPDATE inquiries SET status='closed' WHERE id=<번호>"`. 사용자 식별값(`user_id`)은 조회하지 않는다.
 
+## 근력 운동 세트 기록 (`log_sets`·`get_set_history`, #30)
+- 채팅에서 "오늘 벤치 60kg 10회 3세트"라고 하면 `log_sets`(feature, `mcp:write`)가 D1 `strength_sets`에 저장한다. 한 행은 한 종목을 같은 무게·횟수로 `sets`번 한 것이다. `weight_kg` 0은 맨몸이다. 한 번에 1~30개 항목을 받고, 하나라도 잘못되면 아무것도 저장하지 않는다. 24시간에 300행까지 저장할 수 있다.
+- `get_set_history`(feature, 읽기 전용): 최근 N일(기본 30, 최대 365)의 기록을 오래된 순으로 돌려주고 `volume_kg`(무게×횟수×세트)를 함께 준다. `exercise`는 이름 일부로 거른다.
+- 워치나 건강 앱의 운동 기록(`workouts`, #16)과는 자동으로 매칭하지 않는다. 같은 날짜면 모델이 함께 보여 준다. 계정을 삭제하면 같이 지워진다.
+
 ## 음식 영양 DB (`search_food`)
 - `search_food`는 전용 도구다(`tools/list`에 있음, #38). 처음에는 feature였는데, Claude가 도구 목록의 이름과 설명을 보고 웹 검색을 골라서 바꿨다. 이 변경을 반영하려면 커넥터를 한 번 다시 연결해야 한다. `run_feature`로도 계속 실행된다.
 - 출처: 식품의약품안전처 「전국통합식품영양성분정보(음식)표준데이터」, 공공데이터포털 https://www.data.go.kr/data/15100070/standard.do
@@ -60,7 +65,7 @@ node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 �
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 132개 (서버 불필요)
+npm test                 # 단위 테스트 141개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787

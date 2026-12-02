@@ -155,6 +155,36 @@ export function validatePlanQuery(args) {
   return { ok: true, value: { kinds: args?.kind ? [args.kind] : PLAN_KINDS, history } };
 }
 
+export const MAX_SET_ENTRIES = 30;
+export const SET_ROWS_PER_DAY = 300;
+export const MAX_EXERCISE_CHARS = 60;
+const isExercise = (v) => typeof v === "string" && v.trim().length >= 1 && [...v.trim()].length <= MAX_EXERCISE_CHARS;
+const intIn = (min, max) => (v) => Number.isInteger(v) && v >= min && v <= max;
+
+// log_sets input: one date and 1..30 entries {exercise, weight_kg (0 = bodyweight), reps, sets = 1}. All or nothing.
+export function validateSets(args) {
+  if (!isRealDate(args?.date)) return { ok: false, error: "invalid_date" };
+  if (!Array.isArray(args.entries) || args.entries.length < 1 || args.entries.length > MAX_SET_ENTRIES) return { ok: false, error: "invalid_entries" };
+  const value = [];
+  for (const e of args.entries) {
+    if (!isExercise(e?.exercise)) return { ok: false, error: "invalid_exercise" };
+    if (!num(0, 1000)(e.weight_kg)) return { ok: false, error: "invalid_weight_kg" };
+    if (!intIn(1, 1000)(e.reps)) return { ok: false, error: "invalid_reps" };
+    const sets = e.sets ?? 1;
+    if (!intIn(1, 100)(sets)) return { ok: false, error: "invalid_sets" };
+    value.push({ exercise: e.exercise.trim(), weight_kg: e.weight_kg, reps: e.reps, sets });
+  }
+  return { ok: true, value: { date: args.date, entries: value } };
+}
+
+// get_set_history input: days (1..365, default 30) and an optional part of the exercise name.
+export function validateSetQuery(args) {
+  const days = args?.days ?? 30;
+  if (!intIn(1, 365)(days)) return { ok: false, error: "invalid_days" };
+  if (args?.exercise !== undefined && !isExercise(args.exercise)) return { ok: false, error: "invalid_exercise" };
+  return { ok: true, value: { days, exercise: args?.exercise?.trim() } };
+}
+
 export const MAX_FOOD_QUERY = 50;
 export const MAX_FOOD_RESULTS = 20;
 
