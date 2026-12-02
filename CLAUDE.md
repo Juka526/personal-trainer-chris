@@ -15,7 +15,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(132개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 프로필(`profiles`)은 성별·출생연도·키만. 나이 대신 출생연도, 체중은 `body_measurements` 최신 값. `calc_macros`는 빠진 값을 여기서 채운다
-- 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). feature에는 한 줄 `summary`가 필수다. 이 목록이 `initialize`의 instructions와 `run_feature` 설명에 자동으로 실려야 모델이 웹 검색 대신 feature를 쓴다(#35). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다
+- 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). feature에는 한 줄 `summary`가 필수다. 이 목록이 `initialize`의 instructions와 `run_feature` 설명에 자동으로 실려야 모델이 웹 검색 대신 feature를 쓴다(#35). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다. 예외: `search_food`는 파괴적이지 않지만 전용 도구다(#38). feature로 두니 사용자가 커넥터 이름을 말하지 않으면 모델이 웹 검색을 골랐다. 자주 쓰는 핵심 조회를 도구로 올리는 것은 사용자 결정 사항이고, 재연결이 필요하다
 - 도구 어노테이션은 실제 동작과 일치: 읽기 전용만 readOnlyHint=true, 삭제는 destructiveHint=true
 - 여러 세션(탭) 동시 작업: 코드 수정은 세션마다 별도 git worktree·브랜치에서 한다. 한 체크아웃을 여러 세션이 공유하지 않는다(브랜치 전환이 다른 세션 파일을 바꾼다)
 - 배포(`wrangler deploy`, 원격 D1 migration)는 PR을 main에 머지한 뒤 최신 main에서만 한다. 브랜치에서 배포하면 다른 세션이 머지한 기능이 운영에서 빠진다(2026-12-02 실제 발생). migration 번호는 머지 직전 main 기준으로 다시 확인
@@ -42,7 +42,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 2. #2 M3: `link_health`·`get_health_history` 구현·배포 완료. 남은 것: 실제 iPhone 단축어 실행·잠금 화면 자동 실행 검증(사용자)
 3. #3 M3: 12개월 비활성 계정 자동 삭제(크론) + `delete_my_data` grant 폐기 완료. 남은 것: 배포 후 `wrangler tail`에서 크론 로그 확인
 4. #4 M4: 운동/식단 플랜 저장·조회 도구 (선행 #2)
-5. #5 M4: 한국 음식 영양 DB + `search_food`(feature) 구현. 데이터는 `scripts/load-foods.mjs`로 원격 D1에 적재(README "음식 영양 DB"). 남은 것: 새 채팅에서 "김치찌개 1인분 칼로리"로 호출 확인(사용자)
+5. #5 M4: 한국 음식 영양 DB + `search_food`(#38부터 전용 도구) 구현. 데이터는 `scripts/load-foods.mjs`로 원격 D1에 적재(README "음식 영양 DB"). 남은 것: 새 채팅에서 "김치찌개 1인분 칼로리"로 호출 확인(사용자)
 6. #11 프로필(`set_profile`·`get_profile`, `calc_macros` 자동 채움) 구현·배포 완료. 남은 것: 커넥터 재연결 후 새 채팅에서 먼저 묻는지 확인(사용자)
 7. #15 `get_body_history` 범위·기기·기간 요약 확장 완료.
 8. #12 `submit_inquiry`(문의 → D1 `inquiries`) 완료. 남은 것: 커넥터 재연결 후 "문의 등록해줘"로 접수 번호 확인(사용자). 운영자 조회는 README "문의 (운영자)"

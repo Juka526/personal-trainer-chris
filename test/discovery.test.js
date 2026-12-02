@@ -11,7 +11,7 @@ const mcp = async (method, params) => (await (await handleMcp(rpc(method, params
 const FEATURES = TOOLS.filter((t) => t.expose === "feature");
 
 test("every feature has a short summary", () => {
-  assert.ok(FEATURES.length >= 4);
+  assert.ok(FEATURES.length >= 3);
   for (const f of FEATURES) assert.ok(typeof f.summary === "string" && f.summary.length > 0 && f.summary.length <= 120, f.name);
 });
 
@@ -33,17 +33,17 @@ test("run_feature's description lists every feature", async () => {
 // Review of 4ca7b71: one shared hint, argument names in the catalog, write features marked, citing scoped to search_food.
 test("catalog lines carry argument names (optional ones marked ?) and mark write features", () => {
   const cat = featureCatalog();
-  assert.match(cat, /^- search_food\(query, limit\?\): /m);
+  assert.match(cat, /^- get_workout_history\(days\?\): /m);
+  assert.doesNotMatch(cat, /search_food/, "direct tools are not in the feature catalog (#38)");
   assert.match(cat, /^- save_plan\(kind, content\) \[needs mcp:write\]: /m);
   assert.match(cat, /^- get_current_plan\(kind\?, history\?\): /m);
 });
 
-test("instructions and run_feature share one prefer-over-web-search hint; citing is only for search_food", async () => {
+test("instructions and run_feature share one prefer-over-web-search hint", async () => {
   const { instructions } = await mcp("initialize");
   const rf = (await mcp("tools/list")).tools.find((t) => t.name === "run_feature");
   assert.ok(instructions.includes(FEATURE_PREFER));
   assert.ok(rf.description.includes(FEATURE_PREFER));
   assert.match(FEATURE_PREFER, /list_features/);
-  assert.match(FEATURE_PREFER, /cite the source search_food returns/);
-  assert.doesNotMatch(instructions, /cite the source they return/);
+  assert.doesNotMatch(instructions, /cite the source/, "citing lives in search_food's own description (#38)");
 });

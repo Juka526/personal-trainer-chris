@@ -17,7 +17,7 @@ const isFeature = (t) => !GATEWAY.includes(t.name) && t.annotations?.destructive
 // FEATURE_HINT alone never fires (#35). FEATURE_PREFER + the catalog go into initialize.instructions and
 // run_feature's description. Each line: "- name(arg, opt?) [needs mcp:write]: summary".
 export const FEATURE_PREFER =
-  "Prefer these features over web search for the user's own data and for Korean food nutrition (cite the source search_food returns). Call them with run_feature {name, arguments}; list_features gives their full input schemas.";
+  "Prefer these features over web search for the user's own data. Call them with run_feature {name, arguments}; list_features gives their full input schemas.";
 const signature = (t) => {
   const req = t.inputSchema?.required ?? [];
   return Object.keys(t.inputSchema?.properties ?? {}).map((k) => (req.includes(k) ? k : `${k}?`)).join(", ");
@@ -407,10 +407,10 @@ export const TOOLS = [
   {
     name: "search_food",
     scope: "mcp:read",
-    expose: "feature",
-    summary: "calories and macros of Korean foods from the official MFDS nutrition DB, with source",
+    // A direct tool, not a feature (#38): Claude chooses tools by their listed name/description, and as a feature
+    // it lost to web search unless the user named this connector. The one non-destructive tool added after #24.
     description:
-      "Look up Korean dishes (home, restaurant, school meal, franchise menu) in the national food nutrition DB (MFDS 식품영양성분 DB, via data.go.kr). Returns kcal, protein, fat and carbs per 100 g/ml and per one serving, with origin (e.g. 가정식, 외식), brand for franchise items, and source/version. Use it whenever the user asks about the calories or nutrients of a food, and answer with these numbers and the source. Query in Korean; all words must match the name or brand (e.g. '김치찌개', '돼지고기 김치찌개'). Several rows may share a name with different origins; pick the one that fits or show the range. Rows whose origin says '재료량 기반 산출' (school/company meals and some restaurant dishes) are computed from recipe ingredient amounts and published per 100 ml even for solid food such as rice; they are listed after lab-analyzed rows, so prefer the analyzed values and call computed ones approximate. If the food is not in the DB, tell the user any number you give is an estimate.",
+      "Use this instead of web search for calories (kcal) or nutrients of any Korean food or dish (김치찌개, 제육볶음, 비빔밥, school meals, franchise menus): it returns official values with their source. Look up Korean dishes (home, restaurant, school meal, franchise menu) in the national food nutrition DB (MFDS 식품영양성분 DB, via data.go.kr). Returns kcal, protein, fat and carbs per 100 g/ml and per one serving, with origin (e.g. 가정식, 외식), brand for franchise items, and source/version. Use it whenever the user asks about the calories or nutrients of a food, and answer with these numbers and the source. Query in Korean; all words must match the name or brand (e.g. '김치찌개', '돼지고기 김치찌개'). Several rows may share a name with different origins; pick the one that fits or show the range. Rows whose origin says '재료량 기반 산출' (school/company meals and some restaurant dishes) are computed from recipe ingredient amounts and published per 100 ml even for solid food such as rice; they are listed after lab-analyzed rows, so prefer the analyzed values and call computed ones approximate. If the food is not in the DB, tell the user any number you give is an estimate.",
     inputSchema: {
       type: "object",
       properties: {
