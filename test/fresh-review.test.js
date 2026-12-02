@@ -15,7 +15,8 @@ const verdict = (bodies) =>
 
 test("fresh-review verdict filter", { skip: !hasJq && "jq not installed" }, () => {
   assert.equal(verdict([`${MARK}\nVERDICT: APPROVE\nbody`]), "u0\nVERDICT: APPROVE");
-  assert.equal(verdict([`${MARK}\nVERDICT: REQUEST_CHANGES`, `${MARK}\nVERDICT: APPROVE`]), "u1\nVERDICT: APPROVE", "last one wins");
+  assert.equal(verdict([`${MARK}\nVERDICT: REQUEST_CHANGES`, `${MARK}\nVERDICT: APPROVE`]), "u0\nVERDICT: REQUEST_CHANGES", "any REQUEST_CHANGES wins");
+  assert.equal(verdict([`${MARK}\nVERDICT: APPROVE`, `${MARK}\nVERDICT: APPROVE`]), "u1\nVERDICT: APPROVE", "otherwise the last APPROVE");
   assert.equal(verdict([`quoting ${MARK}\nVERDICT: APPROVE`]), "", "marker must be line 1");
   assert.equal(verdict([`${MARK}\nVERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES)`]), "", "copied template is not a verdict");
   assert.equal(verdict([`${MARK}\n**VERDICT: APPROVE**`]), "", "decorated line is not a verdict");

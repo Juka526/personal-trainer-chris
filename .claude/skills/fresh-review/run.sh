@@ -4,7 +4,8 @@
 # which goes idle while it waits on background agents), then closes the tab and removes the worktree.
 #   .claude/skills/fresh-review/run.sh <pr-number>
 # Exit 0 = verdict posted. Prints "SHA=<reviewed head>", the comment URL and the VERDICT line; tab and worktree are gone.
-#      1 = no verdict (reviewer blocked, stalled, gone, or timed out). The tab stays open unless the reviewer is gone;
+#      1 = no verdict (reviewer blocked, stalled, gone, or timed out; or gh/herdr did not answer, nothing touched).
+#          The tab stays open unless the reviewer is gone;
 #          rerun the same command afterwards: it keeps waiting on a reviewer that is still working, and replaces
 #          one that is idle, done or gone with a new reviewer.
 #      2 = setup failed; nothing new is left behind.
@@ -21,12 +22,14 @@ MARK="<!-- fresh-review:$SHA -->"
 TIMEOUT_S=${REVIEW_TIMEOUT_S:-2700}
 POLL_S=30
 
-# The last comment whose line 1 is MARK and line 2 exactly a verdict -> "url\nVERDICT: X", else nothing.
-# Filtered inside jq: piping gh into grep/head under pipefail can kill gh with SIGPIPE. test/fresh-review.test.js pins it.
-Q='[.comments[] | select((.body | split("\n")) as $l | $l[0] == "@MARK@" and (($l[1] // "") | test("^VERDICT: (APPROVE|REQUEST_CHANGES)$")))] | last | select(. != null) | .url + "\n" + (.body | split("\n")[1])'
+# Comments whose line 1 is MARK and line 2 exactly a verdict; any REQUEST_CHANGES wins, else the last APPROVE
+# -> "url\nVERDICT: X", else nothing. Filtered inside jq: piping gh into grep/head under pipefail can kill gh with
+# SIGPIPE. test/fresh-review.test.js pins it.
+Q='[.comments[] | select((.body | split("\n")) as $l | $l[0] == "@MARK@" and (($l[1] // "") | test("^VERDICT: (APPROVE|REQUEST_CHANGES)$")))] | (map(select(.body | split("\n")[1] == "VERDICT: REQUEST_CHANGES")) | last) // last | select(. != null) | .url + "\n" + (.body | split("\n")[1])'
 verdict() { gh pr view "$PR" --json comments --jq "${Q//@MARK@/$MARK}"; }
 marked() { gh pr view "$PR" --json comments --jq "[.comments[] | select(.body | startswith(\"$MARK\"))] | length" 2>/dev/null || echo 0; }
-status() { herdr agent get "$NAME" 2>/dev/null | jq -r '.result.agent.agent_status // empty' || true; }
+# Agent state, "missing" when herdr says the agent does not exist (it reports that on stderr), "" when herdr failed.
+status() { herdr agent get "$NAME" 2>&1 | jq -r '.result.agent.agent_status // (if .error.code == "agent_not_found" then "missing" else empty end)' 2>/dev/null || true; }
 tabs() { herdr tab list --workspace "$HERDR_WORKSPACE_ID" 2>/dev/null || true; }
 tab_of() { tabs | jq -r --arg l "$1" 'first(.result.tabs[] | select(.label == $l) | .tab_id) // empty' || true; }
 drop() { # close reviewer $1's tab and remove its worktree (also one whose folder was deleted by hand)
@@ -36,6 +39,7 @@ drop() { # close reviewer $1's tab and remove its worktree (also one whose folde
     herdr tab close "$tab" >/dev/null 2>&1 || true
   fi
   git -C "$ROOT" worktree remove --force "$ROOT/.claude/worktrees/$1" >/dev/null 2>&1 || true
+  rm -rf "$ROOT/.claude/worktrees/$1" # a folder git no longer knows about would block the next worktree add
   git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
 }
 cleanup() { drop "$NAME"; }
@@ -53,11 +57,14 @@ for n in $( { tabs | jq -r '.result.tabs[].label' || true; ls "$ROOT/.claude/wor
   drop "$n"
 done
 
-V=$(verdict); [ -n "$V" ] && finish "$V"
+# If gh fails, stop without touching anything: guessing "no verdict" could replace a reviewer that already approved.
+V=$(verdict) || { echo "gh failed while reading PR comments; nothing changed, rerun" >&2; exit 1; }
+[ -n "$V" ] && finish "$V"
 
 # Rerun: wait on a reviewer that is still working; one that is idle, done or gone may have skipped steps or never
-# got the prompt, so replace it with a new one instead of nudging it. One empty read is not "gone".
+# got the prompt, so replace it with a new one instead of nudging it. A herdr failure ("") is not "missing".
 s=$(status); [ -n "$s" ] || { sleep 3; s=$(status); }
+[ -n "$s" ] || { echo "herdr did not answer; nothing changed, rerun" >&2; exit 1; }
 if [ "$s" = blocked ]; then echo "reviewer $NAME is still blocked; tab left open. Read: herdr agent read $NAME --source recent-unwrapped --lines 120" >&2; exit 1; fi
 if [ "$s" != working ]; then
   cleanup # tab/worktree left by an earlier run
@@ -67,19 +74,20 @@ if [ "$s" != working ]; then
   (cd "$WT" && npm ci --silent --ignore-scripts --no-audit --no-fund)
   TAB=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd "$WT" --label "$NAME" --no-focus)
   PANE=$(jq -r .result.root_pane.pane_id <<<"$TAB")
-  [ ! -L "$WT/.claude" ] || { echo ".claude is a symlink in the PR; refusing" >&2; false; }
-  mkdir -p "$WT/.claude"
+  # Everything written below must land inside $WT: refuse PR-committed symlinks on the way.
+  for p in .claude .claude/skills; do
+    [ ! -L "$WT/$p" ] || { echo "$p is a symlink in the PR; refusing" >&2; false; }
+  done
+  # No name-based refusal of PR skills/commands: frontmatter names, symlinks and nested commands made every such check
+  # partial (review of 4c1720f). The PR's own skills and commands load into the reviewer: a known limit, see SKILL.md.
+  mkdir -p "$WT/.claude/skills"
   # The standards skill comes from origin/main as an untracked copy under its own name, so a PR can neither predate
-  # nor rewrite it, and the PR's tracked files stay exactly as pushed. (CLAUDE.md, settings.json, .mcp.json still
-  # come from the PR: a known limit, see SKILL.md.)
+  # nor rewrite it, and the PR's tracked files stay exactly as pushed. (CLAUDE.md, settings.json, .mcp.json and other
+  # skills still come from the PR: a known limit, see SKILL.md.)
   TRUSTED="$WT/.claude/skills/trusted-standards-spec-review"
   rm -rf "$TRUSTED"; mkdir -p "$TRUSTED"
-  if git -C "$ROOT" cat-file -e origin/main:.claude/skills/standards-spec-review/SKILL.md 2>/dev/null; then
-    git -C "$ROOT" show origin/main:.claude/skills/standards-spec-review/SKILL.md
-  else
-    echo "warning: origin/main has no standards-spec-review yet; using the PR's own copy (bootstrap)" >&2
-    cat "$WT/.claude/skills/standards-spec-review/SKILL.md"
-  fi | sed 's/^name: standards-spec-review$/name: trusted-standards-spec-review/' >"$TRUSTED/SKILL.md"
+  git -C "$ROOT" show origin/main:.claude/skills/standards-spec-review/SKILL.md \
+    | sed 's/^name: standards-spec-review$/name: trusted-standards-spec-review/' >"$TRUSTED/SKILL.md"
   # The reviewer reads author-controlled text. Hooks are off for this session only: the user's RTK hook rewrites
   # commands and auto-allows them, which skips the permission system. Then deny the common ways to change anything;
   # whatever is left goes through auto mode's own checks and the prompt. npm test stays allowed; `gh api` and
@@ -92,7 +100,10 @@ if [ "$s" != working ]; then
     "Bash(git branch:*)" "Bash(git tag:*)" "Bash(git update-ref:*)" "Bash(git config:*)" \
     "Bash(git -C:*)" "Bash(git -c:*)" "Bash(git -P:*)" "Bash(git -p:*)" "Bash(git --paginate:*)" "Bash(git --no-pager:*)" \
     "Bash(git --git-dir:*)" "Bash(git --work-tree:*)" "Bash(/usr/bin/git:*)" \
-    "Bash(env:*)" "Bash(command:*)" "Bash(bash -c:*)" "Bash(sh -c:*)" "Bash(zsh -c:*)" \
+    "Bash(git cherry-pick:*)" "Bash(git revert:*)" "Bash(git am:*)" "Bash(git apply:*)" "Bash(git clean:*)" "Bash(git fetch:*)" \
+    "Bash(git pull:*)" "Bash(git add:*)" "Bash(git rm:*)" "Bash(git mv:*)" "Bash(git notes:*)" \
+    "Bash(env:*)" "Bash(command:*)" "Bash(bash -c:*)" "Bash(sh -c:*)" "Bash(zsh -c:*)" "Bash(xargs:*)" \
+    "Bash(gh pr checkout:*)" "Bash(gh pr create:*)" "Bash(gh secret:*)" "Bash(gh variable:*)" "Bash(gh label:*)" \
     "Bash(gh pr merge:*)" "Bash(gh pr review:*)" "Bash(gh pr edit:*)" "Bash(gh pr close:*)" "Bash(gh pr ready:*)" \
     "Bash(gh pr reopen:*)" "Bash(gh pr update-branch:*)" "Bash(gh api:*)" "Bash(gh release:*)" "Bash(gh workflow:*)" "Bash(gh repo:*)" \
     "Bash(gh issue close:*)" "Bash(gh issue edit:*)" "Bash(gh issue comment:*)" "Bash(gh issue delete:*)" \
@@ -105,6 +116,7 @@ if [ "$s" != working ]; then
   # A new tab's shell may still be starting (agent_pane_busy), so retry briefly.
   for i in 1 2 3 4 5 6; do
     herdr agent start "$NAME" --kind claude --pane "$PANE" -- --permission-mode auto >/dev/null 2>&1 && break
+    case "$(status)" in ""|missing) ;; *) break ;; esac # it did start despite the error: a retry would collide on the name
     [ "$i" -lt 6 ] || { echo "could not start claude in $PANE" >&2; false; }
     sleep 5
   done
@@ -151,7 +163,9 @@ deadline=$((SECONDS + TIMEOUT_S)); gone=0; idle=0
 while [ "$SECONDS" -lt "$deadline" ]; do
   V=$(verdict || true); [ -n "$V" ] && finish "$V"
   s=$(status)
-  [ -z "$s" ] && gone=$((gone + 1)) || gone=0
+  # "missing" (herdr says no such agent, e.g. claude exited and left its shell) counts toward gone; "" (herdr did not
+  # answer) counts toward nothing.
+  [ "$s" = missing ] && gone=$((gone + 1)) || gone=0
   [ "$s" = idle ] || [ "$s" = done ] && idle=$((idle + 1)) || idle=0
   if [ "$s" = blocked ]; then echo "reviewer $NAME is blocked; tab left open. Read: $READ" >&2; exit 1; fi
   if [ "$gone" -ge 3 ]; then echo "reviewer $NAME exited without a verdict; rerun to start a new one" >&2; cleanup; exit 1; fi
