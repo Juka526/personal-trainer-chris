@@ -44,6 +44,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 처리 후 닫기: `... --command "UPDATE inquiries SET status='closed' WHERE id=<번호>"`. 사용자 식별값(`user_id`)은 조회하지 않는다.
 
 ## 음식 영양 DB (`search_food`)
+- `search_food`는 전용 도구다(`tools/list`에 있음, #38). 처음에는 feature였는데, Claude가 도구 목록의 이름과 설명을 보고 웹 검색을 골라서 바꿨다. 이 변경을 반영하려면 커넥터를 한 번 다시 연결해야 한다. `run_feature`로도 계속 실행된다.
 - 출처: 식품의약품안전처 「전국통합식품영양성분정보(음식)표준데이터」, 공공데이터포털 https://www.data.go.kr/data/15100070/standard.do
   - 이용 조건(2026-12-02 확인): 포털 DCAT 메타데이터(`/biz/dcat/metadata/15100070.do`)에서 `dct:rights` "이용허락범위 제한 없음"은 이 데이터의 Open API(DataService) 항목에만 적혀 있다. 우리가 쓰는 파일 데이터셋 항목에는 이용허락 표기가 없고 포털 이용정책 링크만 있다. 같은 기관의 「식품의약품안전처_식품영양성분DB정보」(15127578)도 "제한 없음"이다. 도구 출력에는 출처(`dataset`, 행별 `source`·`source_version`)를 넣는다.
   - 값은 원본 표기대로 100 g 또는 100 ml당이다. 1회 제공량은 `식품중량`이다(단위는 항상 기준량과 같다). '재료량 기반 산출' 항목(급식 전체와 외식 일부, 5,818건)은 밥처럼 고체 음식도 원본이 100 ml로 표기한다. 그래서 `search_food`는 분석값을 먼저 보여 주고, description에서 산출값은 근사치로 안내한다.

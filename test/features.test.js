@@ -44,7 +44,7 @@ test("tools/list: has list_features/run_feature, hides feature entries, keeps ex
     const names = tools.map((t) => t.name);
     // Exact set: a new entry that forgets expose:"feature" would add a tool and force a connector reconnect (#24).
     assert.deepEqual([...names].sort(), ["calc_macros", "delete_body_measurement", "delete_my_data", "get_body_history",
-      "get_health_history", "get_profile", "link_health", "list_features", "log_body_measurement", "run_feature", "set_profile", "submit_inquiry"]);
+      "get_health_history", "get_profile", "link_health", "list_features", "log_body_measurement", "run_feature", "search_food", "set_profile", "submit_inquiry"]);
     assert.ok(!names.includes(ECHO.name));
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));
     assert.deepEqual(by.list_features.annotations, { readOnlyHint: true, openWorldHint: false });

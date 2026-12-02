@@ -111,10 +111,15 @@ test("validation: empty, too-long query and bad limit", async () => {
   assert.match(errText(await search(db, { query: "김치", limit: 21 })), /invalid_limit/);
 });
 
-test("search_food is a read-only feature: in list_features, not in tools/list", async () => {
+// #38: Claude picks tools by their listed name and description, so food lookup is a direct tool (one reconnect),
+// and still runnable via run_feature for clients that have not reconnected.
+test("search_food is a direct read-only tool, preferred over web search, and still runnable via run_feature", async () => {
   const db = await setup();
-  assert.ok(!(await mcp(db, "tools/list", {})).tools.some((t) => t.name === "search_food"));
-  const listed = JSON.parse((await mcp(db, "tools/call", { name: "list_features", arguments: {} })).content[0].text);
-  const f = (listed.features ?? listed).find((x) => x.name === "search_food");
-  assert.equal(f.readOnly, true);
+  const t = (await mcp(db, "tools/list", {})).tools.find((x) => x.name === "search_food");
+  assert.ok(t, "search_food in tools/list");
+  assert.deepEqual(t.annotations, { readOnlyHint: true, openWorldHint: false });
+  assert.match(t.description, /^Use this instead of web search/);
+  const direct = await mcp(db, "tools/call", { name: "search_food", arguments: { query: "김치찌개" } });
+  assert.equal(JSON.parse(direct.content[0].text).results[0].name, "김치찌개");
+  assert.equal((await found(db, { query: "김치찌개" })).results[0].name, "김치찌개");
 });
