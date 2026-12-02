@@ -21,9 +21,10 @@ MARK="<!-- fresh-review:$SHA -->"
 TIMEOUT_S=${REVIEW_TIMEOUT_S:-2700}
 POLL_S=30
 
-# The last comment whose line 1 is MARK and line 2 exactly a verdict -> "url\nVERDICT: X", else nothing.
-# Filtered inside jq: piping gh into grep/head under pipefail can kill gh with SIGPIPE. test/fresh-review.test.js pins it.
-Q='[.comments[] | select((.body | split("\n")) as $l | $l[0] == "@MARK@" and (($l[1] // "") | test("^VERDICT: (APPROVE|REQUEST_CHANGES)$")))] | last | select(. != null) | .url + "\n" + (.body | split("\n")[1])'
+# Comments whose line 1 is MARK and line 2 exactly a verdict; any REQUEST_CHANGES wins, else the last APPROVE
+# -> "url\nVERDICT: X", else nothing. Filtered inside jq: piping gh into grep/head under pipefail can kill gh with
+# SIGPIPE. test/fresh-review.test.js pins it.
+Q='[.comments[] | select((.body | split("\n")) as $l | $l[0] == "@MARK@" and (($l[1] // "") | test("^VERDICT: (APPROVE|REQUEST_CHANGES)$")))] | (map(select(.body | split("\n")[1] == "VERDICT: REQUEST_CHANGES")) | last) // last | select(. != null) | .url + "\n" + (.body | split("\n")[1])'
 verdict() { gh pr view "$PR" --json comments --jq "${Q//@MARK@/$MARK}"; }
 marked() { gh pr view "$PR" --json comments --jq "[.comments[] | select(.body | startswith(\"$MARK\"))] | length" 2>/dev/null || echo 0; }
 status() { herdr agent get "$NAME" 2>/dev/null | jq -r '.result.agent.agent_status // empty' || true; }
@@ -37,6 +38,7 @@ drop() { # close reviewer $1's tab and remove its worktree (also one whose folde
   fi
   git -C "$ROOT" worktree remove --force "$ROOT/.claude/worktrees/$1" >/dev/null 2>&1 || true
   git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
+  rm -rf "$ROOT/.claude/worktrees/$1" # a folder git no longer knows about would block the next worktree add
 }
 cleanup() { drop "$NAME"; }
 finish() {
@@ -53,7 +55,7 @@ for n in $( { tabs | jq -r '.result.tabs[].label' || true; ls "$ROOT/.claude/wor
   drop "$n"
 done
 
-V=$(verdict); [ -n "$V" ] && finish "$V"
+V=$(verdict || true); [ -n "$V" ] && finish "$V" # a brief gh failure must not end in exit 2 with a live reviewer
 
 # Rerun: wait on a reviewer that is still working; one that is idle, done or gone may have skipped steps or never
 # got the prompt, so replace it with a new one instead of nudging it. One empty read is not "gone".
@@ -67,19 +69,23 @@ if [ "$s" != working ]; then
   (cd "$WT" && npm ci --silent --ignore-scripts --no-audit --no-fund)
   TAB=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd "$WT" --label "$NAME" --no-focus)
   PANE=$(jq -r .result.root_pane.pane_id <<<"$TAB")
-  [ ! -L "$WT/.claude" ] || { echo ".claude is a symlink in the PR; refusing" >&2; false; }
-  mkdir -p "$WT/.claude"
+  # Everything written below must land inside $WT: refuse PR-committed symlinks on the way.
+  for p in .claude .claude/skills; do
+    [ ! -L "$WT/$p" ] || { echo "$p is a symlink in the PR; refusing" >&2; false; }
+  done
+  # A PR that adds a skill or command named like the ones the prompt invokes could swap in its own review steps.
+  # (grep without -q: an early exit would SIGPIPE git, and pipefail would turn a match into "no match".)
+  if git -C "$WT" ls-files .claude/skills .claude/commands | grep -E '^\.claude/(skills/(code-review|trusted-[^/]*)/|commands/(code-review|trusted-[^/]*)\.md$)' >/dev/null; then
+    echo "PR adds a code-review or trusted-* skill/command; refusing" >&2; false
+  fi
+  mkdir -p "$WT/.claude/skills"
   # The standards skill comes from origin/main as an untracked copy under its own name, so a PR can neither predate
-  # nor rewrite it, and the PR's tracked files stay exactly as pushed. (CLAUDE.md, settings.json, .mcp.json still
-  # come from the PR: a known limit, see SKILL.md.)
+  # nor rewrite it, and the PR's tracked files stay exactly as pushed. (CLAUDE.md, settings.json, .mcp.json and other
+  # skills still come from the PR: a known limit, see SKILL.md.)
   TRUSTED="$WT/.claude/skills/trusted-standards-spec-review"
   rm -rf "$TRUSTED"; mkdir -p "$TRUSTED"
-  if git -C "$ROOT" cat-file -e origin/main:.claude/skills/standards-spec-review/SKILL.md 2>/dev/null; then
-    git -C "$ROOT" show origin/main:.claude/skills/standards-spec-review/SKILL.md
-  else
-    echo "warning: origin/main has no standards-spec-review yet; using the PR's own copy (bootstrap)" >&2
-    cat "$WT/.claude/skills/standards-spec-review/SKILL.md"
-  fi | sed 's/^name: standards-spec-review$/name: trusted-standards-spec-review/' >"$TRUSTED/SKILL.md"
+  git -C "$ROOT" show origin/main:.claude/skills/standards-spec-review/SKILL.md \
+    | sed 's/^name: standards-spec-review$/name: trusted-standards-spec-review/' >"$TRUSTED/SKILL.md"
   # The reviewer reads author-controlled text. Hooks are off for this session only: the user's RTK hook rewrites
   # commands and auto-allows them, which skips the permission system. Then deny the common ways to change anything;
   # whatever is left goes through auto mode's own checks and the prompt. npm test stays allowed; `gh api` and
@@ -92,7 +98,9 @@ if [ "$s" != working ]; then
     "Bash(git branch:*)" "Bash(git tag:*)" "Bash(git update-ref:*)" "Bash(git config:*)" \
     "Bash(git -C:*)" "Bash(git -c:*)" "Bash(git -P:*)" "Bash(git -p:*)" "Bash(git --paginate:*)" "Bash(git --no-pager:*)" \
     "Bash(git --git-dir:*)" "Bash(git --work-tree:*)" "Bash(/usr/bin/git:*)" \
-    "Bash(env:*)" "Bash(command:*)" "Bash(bash -c:*)" "Bash(sh -c:*)" "Bash(zsh -c:*)" \
+    "Bash(git cherry-pick:*)" "Bash(git revert:*)" "Bash(git am:*)" "Bash(git apply:*)" "Bash(git clean:*)" "Bash(git fetch:*)" \
+    "Bash(env:*)" "Bash(command:*)" "Bash(bash -c:*)" "Bash(sh -c:*)" "Bash(zsh -c:*)" "Bash(xargs:*)" \
+    "Bash(gh pr checkout:*)" "Bash(gh pr create:*)" "Bash(gh secret:*)" "Bash(gh variable:*)" "Bash(gh label:*)" \
     "Bash(gh pr merge:*)" "Bash(gh pr review:*)" "Bash(gh pr edit:*)" "Bash(gh pr close:*)" "Bash(gh pr ready:*)" \
     "Bash(gh pr reopen:*)" "Bash(gh pr update-branch:*)" "Bash(gh api:*)" "Bash(gh release:*)" "Bash(gh workflow:*)" "Bash(gh repo:*)" \
     "Bash(gh issue close:*)" "Bash(gh issue edit:*)" "Bash(gh issue comment:*)" "Bash(gh issue delete:*)" \
@@ -105,6 +113,7 @@ if [ "$s" != working ]; then
   # A new tab's shell may still be starting (agent_pane_busy), so retry briefly.
   for i in 1 2 3 4 5 6; do
     herdr agent start "$NAME" --kind claude --pane "$PANE" -- --permission-mode auto >/dev/null 2>&1 && break
+    [ -z "$(status)" ] || break # it did start despite the error: retrying would only collide on the name
     [ "$i" -lt 6 ] || { echo "could not start claude in $PANE" >&2; false; }
     sleep 5
   done
@@ -154,7 +163,8 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   [ -z "$s" ] && gone=$((gone + 1)) || gone=0
   [ "$s" = idle ] || [ "$s" = done ] && idle=$((idle + 1)) || idle=0
   if [ "$s" = blocked ]; then echo "reviewer $NAME is blocked; tab left open. Read: $READ" >&2; exit 1; fi
-  if [ "$gone" -ge 3 ]; then echo "reviewer $NAME exited without a verdict; rerun to start a new one" >&2; cleanup; exit 1; fi
+  # Gone only if the tab is gone too: an empty status with the tab still there is a herdr hiccup, so keep waiting.
+  if [ "$gone" -ge 3 ] && [ -z "$(tab_of "$NAME")" ]; then echo "reviewer $NAME exited without a verdict; rerun to start a new one" >&2; cleanup; exit 1; fi
   if [ "$idle" -ge 40 ]; then # 20 min idle with no verdict (long background reviews end turns too)
     echo "reviewer $NAME stopped without a valid verdict ($(marked) comment(s) carry the marker but not an exact VERDICT line); tab left open. Read: $READ" >&2
     exit 1
