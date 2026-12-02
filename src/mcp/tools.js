@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateSets, validateSetQuery, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS } from "../lib/validate.js";
 import { calcMacros } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
@@ -455,7 +455,7 @@ export const TOOLS = [
     expose: "feature",
     summary: "save strength sets the user did, from chat; entries: [{exercise, weight_kg, reps, sets?}]",
     description:
-      "Save strength training the user reports in chat, e.g. '오늘 벤치 60kg 10회 3세트, 스쿼트 80kg 5회'. One entry = one exercise at one weight and rep count, done `sets` times (default 1); use separate entries when weight or reps change between sets. weight_kg 0 = bodyweight. date is the user's local date (YYYY-MM-DD, not in the future). Reuse an exercise name already in get_set_history ('벤치프레스' rather than a new spelling) so progress stays in one series. Each call adds rows, so do not resend after a success. Confirm back what you saved. Kept separate from synced workouts (get_workout_history); show them together by date.",
+      "Save strength training the user reports in chat, e.g. '오늘 벤치 60kg 10회 3세트, 스쿼트 80kg 5회'. One entry = one exercise at one weight and rep count, done `sets` times (default 1); use separate entries when weight or reps change between sets. weight_kg 0 = bodyweight. date is the user's local date (YYYY-MM-DD, not in the future). Reuse an exercise name already in get_set_history ('벤치프레스' rather than a new spelling) so progress stays in one series. Each call adds rows, so do not resend after a success; to correct a mistake, delete_sets that exercise and date, then log it again. Confirm back what you saved. Kept separate from synced workouts (get_workout_history); show them together by date.",
     inputSchema: {
       type: "object",
       properties: {
@@ -516,6 +516,28 @@ export const TOOLS = [
       ).bind(userId, since, like, MAX_ROWS + 1).all();
       if (results.length > MAX_ROWS) return text(`too_many_rows: more than ${MAX_ROWS} rows. Use a smaller days or an exercise filter.`, true);
       return text(JSON.stringify(results));
+    },
+  },
+  {
+    name: "delete_sets",
+    scope: "mcp:write",
+    description:
+      "Delete ALL logged strength sets of ONE exercise on ONE date (the exercise name must match get_set_history exactly). To correct a log, delete then call log_sets again with every set of that exercise for that date. Confirm the date, exercise and the rows that will go with the user before calling. Cannot be undone.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "YYYY-MM-DD as shown in get_set_history" },
+        exercise: { type: "string", maxLength: MAX_EXERCISE_CHARS, description: "Exact name from get_set_history" },
+      },
+      required: ["date", "exercise"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateSetDelete(args);
+      if (!v.ok) return text(v.error, true);
+      const r = await env.DB.prepare("DELETE FROM strength_sets WHERE user_id = ? AND date = ? AND exercise = ?").bind(userId, v.value.date, v.value.exercise).run();
+      if (!r.meta.changes) return text("not_found: no sets with that exact exercise name on that date. Check get_set_history.", true);
+      return text(JSON.stringify({ deleted: r.meta.changes, date: v.value.date, exercise: v.value.exercise }));
     },
   },
   {
