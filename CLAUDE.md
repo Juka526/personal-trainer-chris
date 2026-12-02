@@ -12,7 +12,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `migrations/` D1 스키마. 변경은 새 번호 파일로 추가, 기존 파일 수정 금지
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(126개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(127개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 프로필(`profiles`)은 성별·출생연도·키만. 나이 대신 출생연도, 체중은 `body_measurements` 최신 값. `calc_macros`는 빠진 값을 여기서 채운다
 - 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다
@@ -24,10 +24,11 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 
 ## 세션 역할 (herdr 워크스페이스 personal-trainer-chris-app)
 - `plan-build` 탭: 조사·기획 → 이슈 작성 → 이슈마다 새 worktree에서 TDD 구현 → PR 생성. 머지·배포는 하지 않는다
-- `review-merge` 탭(main 체크아웃): PR 리뷰(`/code-review`) → 의견은 PR 코멘트로 → 승인하면 squash 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 코드는 직접 고치지 않는다
+- `review-merge` 탭(main 체크아웃): 리뷰 요청마다 `fresh-review` 스킬(`.claude/skills/fresh-review/run.sh <pr>`)로 **새 탭·새 Claude 리뷰어**를 띄운다. 리뷰어가 PR에 남긴 `VERDICT`가 현재 head SHA의 APPROVE일 때만 `gh pr merge <n> --squash --match-head-commit <run.sh가 출력한 SHA>`로 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 이 탭은 같은 대화에서 계속 리뷰하면 판단이 관대해지므로 직접 리뷰하지 않고, 코드도 고치지 않는다
+- 리뷰어(`review-<pr>-<sha7>` 탭, 1회용): PR head의 detached worktree에서 읽기 전용으로 리뷰하고, 판정 코멘트 1개를 남긴 뒤 스크립트가 탭과 worktree를 지운다. 재리뷰도 매번 새 리뷰어가 한다
 - 주고받기
   - PR을 만들거나 고치면 plan-build가 review-merge에 SendMessage로 PR 번호를 알린다
-  - 수정 요청은 PR 리뷰 코멘트로 남기고 SendMessage로 알린다. plan-build는 `gh pr view <n> --comments`로 가져와 그 PR의 worktree에서 고쳐 push한다
+  - 수정 요청은 1회용 리뷰어가 남긴 VERDICT 코멘트다. review-merge가 그 URL을 SendMessage로 알리면, plan-build는 `gh pr view <n> --comments`로 읽고 그 PR의 worktree에서 고쳐 push한다. 그러면 새 head로 새 리뷰어가 뜬다
   - 머지·배포가 끝나면 review-merge가 알린다. plan-build는 다음 작업을 최신 `origin/main`에서 새 worktree로 시작한다
   - 세션 이름은 탭 이름과 다르다. `ListAgents`로 확인한다. 상대 탭 화면은 `herdr agent read <pane>`로 읽을 수 있다(읽기만)
 

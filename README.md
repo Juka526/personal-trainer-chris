@@ -58,7 +58,7 @@ node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 �
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 86개 (서버 불필요)
+npm test                 # 단위 테스트 127개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787
