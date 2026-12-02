@@ -146,3 +146,46 @@ test("log_sets catalog line shows the entry shape", async () => {
   const { featureCatalog } = await import("../src/mcp/tools.js");
   assert.match(featureCatalog(), /log_sets.*entries: \[\{exercise, weight_kg, reps, sets\?\}\]/);
 });
+
+// #42: delete_sets removes one exercise on one date (then log_sets again to correct). Destructive, so a dedicated tool.
+const del = (db, args, userId = "u1", scopes = ALL) => mcp(db, "tools/call", { name: "delete_sets", arguments: args }, userId, scopes);
+
+test("delete_sets removes only that exercise on that date, for this user; then re-log corrects it", async () => {
+  const db = setup();
+  await log(db, { date: today(), entries: [{ exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 3 }, { exercise: "벤치프레스", weight_kg: 50, reps: 12 }, { exercise: "스쿼트", weight_kg: 80, reps: 5 }] });
+  await log(db, { date: daysAgo(1), entries: [{ exercise: "벤치프레스", weight_kg: 55, reps: 10 }] });
+  await log(db, { date: today(), entries: [{ exercise: "벤치프레스", weight_kg: 70, reps: 5 }] }, "u2");
+  const r = await del(db, { date: today(), exercise: " 벤치프레스 " });
+  assert.deepEqual(JSON.parse(r.content[0].text), { deleted: 2, date: today(), exercise: "벤치프레스" });
+  assert.deepEqual((await history(db)).map((x) => [x.date, x.exercise]), [[daysAgo(1), "벤치프레스"], [today(), "스쿼트"]]);
+  assert.equal((await history(db, {}, "u2")).length, 1);
+  await log(db, { date: today(), entries: [{ exercise: "벤치프레스", weight_kg: 62.5, reps: 10, sets: 3 }] });
+  assert.equal((await history(db, { exercise: "벤치" })).at(-1).weight_kg, 62.5);
+});
+
+test("delete_sets matches the exercise name exactly; nothing matched is not_found", async () => {
+  const db = setup();
+  await log(db, { date: today(), entries: [{ exercise: "벤치프레스", weight_kg: 60, reps: 10 }] });
+  await log(db, { date: today(), entries: [{ exercise: "풀업", weight_kg: 0, reps: 8 }] }, "u2");
+  assert.match(errText(await del(db, { date: today(), exercise: "벤치" })), /not_found/);
+  assert.match(errText(await del(db, { date: today(), exercise: "풀업" })), /not_found/);
+  assert.match(errText(await del(db, { date: daysAgo(1), exercise: "벤치프레스" })), /not_found/);
+  assert.equal((await history(db)).length, 1);
+  assert.equal((await history(db, {}, "u2")).length, 1);
+});
+
+test("delete_sets validation and scope", async () => {
+  const db = setup();
+  await log(db, { date: today(), entries: [{ exercise: "벤치", weight_kg: 60, reps: 10 }] });
+  for (const date of [undefined, "2026-02-30", "x", 20261203]) assert.match(errText(await del(db, { date, exercise: "벤치" })), /invalid_date/);
+  for (const exercise of [undefined, "", "  ", "a\nb", "가".repeat(61), 3]) assert.match(errText(await del(db, { date: today(), exercise })), /invalid_exercise/);
+  assert.match(errText(await del(db, { date: today(), exercise: "벤치" }, "u1", ["mcp:read"])), /insufficient_scope/);
+  assert.equal((await history(db)).length, 1);
+});
+
+test("delete_sets is a destructive dedicated tool, not a feature", async () => {
+  const db = setup();
+  const tool = (await mcp(db, "tools/list", {})).tools.find((t) => t.name === "delete_sets");
+  assert.deepEqual(tool.annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+  assert.match(errText(await feature(db, "delete_sets", { date: today(), exercise: "벤치" })), /destructive_feature_requires_dedicated_tool/);
+});

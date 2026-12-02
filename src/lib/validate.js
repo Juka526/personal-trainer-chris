@@ -189,6 +189,13 @@ export function validateSetQuery(args) {
   return { ok: true, value: { days, exercise: args?.exercise?.trim() ?? undefined } };
 }
 
+// delete_sets input: a real date and the exact exercise name (trimmed). Exact, not a partial match, since it deletes.
+export function validateSetDelete(args) {
+  if (!isRealDate(args?.date)) return { ok: false, error: "invalid_date" };
+  if (!isExercise(args.exercise)) return { ok: false, error: "invalid_exercise" };
+  return { ok: true, value: { date: args.date, exercise: args.exercise.trim() } };
+}
+
 export const MAX_FOOD_QUERY = 50;
 export const MAX_FOOD_RESULTS = 20;
 
