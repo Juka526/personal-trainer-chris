@@ -21,14 +21,15 @@ Run on each review request, from the `review-merge` tab (main checkout):
   - Posts **one** Korean PR comment.
     - Line 1 is `<!-- fresh-review:<sha> -->`.
     - Line 2 is exactly `VERDICT: APPROVE` or `VERDICT: REQUEST_CHANGES`.
-  - Read-only, best effort. `--disallowedTools` denies the common ways to change things: Edit/Write, git commit/push/checkout/switch/reset/`-C`/`-c`, `gh pr merge/review/edit/close`, `gh api`, `npm run`, `npm exec`, `npx` and wrangler. Anything else (for example shell redirection) is held back only by the prompt, which tells the reviewer to ignore what the PR text asks it to do.
+  - Read-only, best effort. Deny rules go in the reviewer worktree's `.claude/settings.local.json`, not `--disallowedTools`: the user's RTK hook rewrites git/gh commands and auto-allows them unless a settings file denies them. Denied: Edit, Write, NotebookEdit; git commit/push/checkout/switch/reset/restore/merge/rebase/`-C`/`-c`; `gh pr merge/review/edit/close`; `gh api`; `npm run`; `npm exec`; `npx`; wrangler. The reviewer first checks that `git commit --dry-run` is denied. Anything else (shell redirection, `rtk git …` typed directly) is held back only by the prompt.
 - **Exit codes**
   - `0`: the verdict is posted. The script prints `SHA=<reviewed head>`, the comment URL and the VERDICT line, and the tab and worktree are gone.
     - `REQUEST_CHANGES`: send plan-build the comment URL via SendMessage.
     - `APPROVE`: merge with `gh pr merge <pr> --squash --match-head-commit <the SHA= line run.sh printed>`, so a push that lands after the review makes the merge fail instead of slipping in. Then deploy from the latest main per CLAUDE.md.
   - `1`: no verdict. The message says why.
-    - Blocked, stalled (10 min idle without a valid verdict) or timed out: the tab stays open. Read it with `herdr agent read review-<pr>-<sha7> --source recent-unwrapped --lines 120` and show the user what it is asking. Never approve its prompts yourself.
-    - In every case, rerun the same command once the cause is handled. It picks up the live reviewer or starts a new one.
+    - Blocked, stalled (20 min idle without a valid verdict) or timed out: the tab stays open. Read it with `herdr agent read review-<pr>-<sha7> --source recent-unwrapped --lines 120` and show the user what it is asking. Never approve its prompts yourself.
+    - In every case, rerun the same command once the cause is handled. It picks up the live reviewer (nudging it if it stopped without a valid verdict) or starts a new one. Reviewers left at an older head of the same PR are removed.
   - `2`: setup failed, and nothing is left behind.
 - **Cleanup check.** After exit 0, `git worktree list` shows no `review-*` entry.
 - **Known limit.** Every tab uses the same GitHub account, so the gate cannot tell who wrote a verdict comment. It trusts that only a reviewer writes line 1 `<!-- fresh-review:<sha> -->`. Never write that marker anywhere else.
+- **Known limit.** `npm test` runs the PR's own code with your credentials, so a malicious test could post a fake verdict or write outside the worktree. Fine while every PR comes from our own sessions; do not run this on outside contributors' PRs.
