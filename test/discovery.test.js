@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
-import { TOOLS } from "../src/mcp/tools.js";
+import { TOOLS, featureCatalog, FEATURE_PREFER } from "../src/mcp/tools.js";
 
 // #35: feature-only entries are invisible in tools/list, and models with web search never feel the need to
 // call list_features. So every feature's name + summary must reach the model in initialize.instructions
@@ -27,5 +27,23 @@ test("initialize instructions name every feature with its summary, and say to pr
 
 test("run_feature's description lists every feature", async () => {
   const rf = (await mcp("tools/list")).tools.find((t) => t.name === "run_feature");
-  for (const f of FEATURES) assert.ok(rf.description.includes(`${f.name}: ${f.summary}`), f.name);
+  for (const f of FEATURES) assert.ok(rf.description.includes(`- ${f.name}(`) && rf.description.includes(f.summary), f.name);
+});
+
+// Review of 4ca7b71: one shared hint, argument names in the catalog, write features marked, citing scoped to search_food.
+test("catalog lines carry argument names (optional ones marked ?) and mark write features", () => {
+  const cat = featureCatalog();
+  assert.match(cat, /^- search_food\(query, limit\?\): /m);
+  assert.match(cat, /^- save_plan\(kind, content\) \[needs mcp:write\]: /m);
+  assert.match(cat, /^- get_current_plan\(kind\?, history\?\): /m);
+});
+
+test("instructions and run_feature share one prefer-over-web-search hint; citing is only for search_food", async () => {
+  const { instructions } = await mcp("initialize");
+  const rf = (await mcp("tools/list")).tools.find((t) => t.name === "run_feature");
+  assert.ok(instructions.includes(FEATURE_PREFER));
+  assert.ok(rf.description.includes(FEATURE_PREFER));
+  assert.match(FEATURE_PREFER, /list_features/);
+  assert.match(FEATURE_PREFER, /cite the source search_food returns/);
+  assert.doesNotMatch(instructions, /cite the source they return/);
 });

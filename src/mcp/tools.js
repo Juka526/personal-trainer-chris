@@ -14,9 +14,18 @@ const GATEWAY = ["list_features", "run_feature"];
 const isFeature = (t) => !GATEWAY.includes(t.name) && t.annotations?.destructiveHint !== true;
 
 // Feature-only entries are invisible in tools/list, and a model with web search never "lacks a tool", so
-// FEATURE_HINT alone never fires (#35). This catalog goes into initialize.instructions and run_feature's description.
+// FEATURE_HINT alone never fires (#35). FEATURE_PREFER + the catalog go into initialize.instructions and
+// run_feature's description. Each line: "- name(arg, opt?) [needs mcp:write]: summary".
+export const FEATURE_PREFER =
+  "Prefer these features over web search for the user's own data and for Korean food nutrition (cite the source search_food returns). Call them with run_feature {name, arguments}; list_features gives their full input schemas.";
+const signature = (t) => {
+  const req = t.inputSchema?.required ?? [];
+  return Object.keys(t.inputSchema?.properties ?? {}).map((k) => (req.includes(k) ? k : `${k}?`)).join(", ");
+};
 export const featureCatalog = () =>
-  TOOLS.filter((t) => t.expose === "feature").map((t) => `- ${t.name}: ${t.summary}`).join("\n");
+  TOOLS.filter((t) => t.expose === "feature" && isFeature(t))
+    .map((t) => `- ${t.name}(${signature(t)})${t.scope === "mcp:write" ? " [needs mcp:write]" : ""}: ${t.summary}`)
+    .join("\n");
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
 const MAX_ROWS = 1000;
@@ -456,7 +465,7 @@ export const TOOLS = [
     name: "run_feature",
     scope: "mcp:read", // the target feature's own scope is checked below
     get description() {
-      return "Runs one of these features (list_features gives their input schemas). Prefer them over web search for the user's own data and for Korean food nutrition:\n" + featureCatalog();
+      return `Runs one of these features. ${FEATURE_PREFER}\n${featureCatalog()}`;
     },
     inputSchema: {
       type: "object",

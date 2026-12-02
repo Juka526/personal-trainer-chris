@@ -15,7 +15,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 
 ## 프로필
 - `set_profile`(`mcp:write`): `sex`·`birth_year`·`height_cm` 중 들어온 필드만 upsert. `get_profile`(`mcp:read`): 저장 값, 나이, 최신 체중·날짜, 빈 필드 `missing`.
-- 처음 대화에서 묻기: `initialize` 응답의 `instructions`와 `get_profile`·`calc_macros` 설명이 모델에게 "`get_profile` 호출 → 빈 값은 물어서 `set_profile`"을 안내한다.
+- 처음 대화에서 묻기: `initialize` 응답의 `instructions`(feature 목록도 함께 실림, 아래 "기능 추가와 도구 목록")와 `get_profile`·`calc_macros` 설명이 모델에게 "`get_profile` 호출 → 빈 값은 물어서 `set_profile`"을 안내한다.
 - `calc_macros`: `sex`·`age`·`height_cm`·`weight_kg`는 선택. 빠진 값은 프로필·최신 체중으로 채우고(`used`에 출처 표시), 명시 값이 우선, 그래도 없으면 `missing_<field>` 에러.
 
 ## 체성분 기록 조회 (`get_body_history`)
@@ -28,6 +28,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `run_feature`(`mcp:read`)는 대상 기능의 scope를 다시 검사한다(`mcp:read` 토큰으로 쓰기 기능 → `insufficient_scope`). 에러: `unknown_feature`, `destructive_feature_requires_dedicated_tool`, `invalid_arguments`, 그 밖에는 대상 기능의 에러 그대로.
 - 파괴적 기능(`destructiveHint: true`)은 반드시 전용 도구(`expose: "tool"`, 기본값)이고 `run_feature`로는 실행되지 않는다(테스트로 강제). 이것을 새로 추가할 때만 재연결이 필요하다.
 - 기존 도구는 모두 `tools/list`에 그대로 있고, 파괴적이지 않으면 `run_feature`로도 실행된다.
+- 모델이 feature를 알게 하는 경로(#35): 웹 검색이 있는 모델은 `list_features`를 스스로 부르지 않는다. 그래서 feature마다 한 줄 `summary`가 필수이고, `featureCatalog()`가 `- 이름(인자, 선택?) [needs mcp:write]: summary` 목록을 만든다. 이 목록은 "웹 검색보다 우선"하라는 문장(`FEATURE_PREFER`)과 함께 `initialize`의 `instructions`(세션마다 전달됨, 주 경로)와 `run_feature` 설명(캐시되므로 재연결 뒤 반영)에 실린다. 도구 이름과 개수는 `test/features.test.js`가 정확히 고정한다.
 
 ## 데이터 보관
 - **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-02-profile-inquiries`). 프로필(성별·출생연도·키)과 보낸 문의 내용도 저장 항목에 적혀 있다.
@@ -58,7 +59,7 @@ node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 �
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 127개 (서버 불필요)
+npm test                 # 단위 테스트 132개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787
