@@ -24,7 +24,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 
 ## 세션 역할 (herdr 워크스페이스 personal-trainer-chris-app)
 - `plan-build` 탭: 조사·기획 → 이슈 작성 → 이슈마다 새 worktree에서 TDD 구현 → PR 생성. 머지·배포는 하지 않는다
-- `review-merge` 탭(main 체크아웃): 리뷰 요청마다 `fresh-review` 스킬(`.claude/skills/fresh-review/run.sh <pr>`)로 **새 탭·새 Claude 리뷰어**를 띄운다. 리뷰어가 PR에 남긴 `VERDICT`가 현재 head SHA의 APPROVE일 때만 squash 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 이 탭은 같은 대화에서 계속 리뷰하면 판단이 관대해지므로 직접 리뷰하지 않고, 코드도 고치지 않는다
+- `review-merge` 탭(main 체크아웃): 리뷰 요청마다 `fresh-review` 스킬(`.claude/skills/fresh-review/run.sh <pr>`)로 **새 탭·새 Claude 리뷰어**를 띄운다. 리뷰어가 PR에 남긴 `VERDICT`가 현재 head SHA의 APPROVE일 때만 `gh pr merge <n> --squash --match-head-commit <run.sh가 출력한 SHA>`로 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 이 탭은 같은 대화에서 계속 리뷰하면 판단이 관대해지므로 직접 리뷰하지 않고, 코드도 고치지 않는다
 - 리뷰어(`review-<pr>-<sha7>` 탭, 1회용): PR head의 detached worktree에서 읽기 전용으로 리뷰하고, 판정 코멘트 1개를 남긴 뒤 스크립트가 탭과 worktree를 지운다. 재리뷰도 매번 새 리뷰어가 한다
 - 주고받기
   - PR을 만들거나 고치면 plan-build가 review-merge에 SendMessage로 PR 번호를 알린다

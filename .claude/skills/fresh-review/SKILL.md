@@ -13,7 +13,7 @@ Run on each review request, from the `review-merge` tab (main checkout):
 
 - **A new reviewer every time.** Each request gets its own run. A push after a review means a new head SHA, so the next run starts a new Claude. The reviewer has none of the author's or the merger's context, which is the point: a long-running tab drifts friendly. The dispatcher does not review.
 - **What the reviewer does** (prompt in `run.sh`): it runs unattended and never asks the user anything.
-  - Reads CLAUDE.md, the PR and its issue. If there is no issue, the PR body is the spec.
+  - Uses review skills copied from `origin/main`, never the PR's own copy. Reads CLAUDE.md, the PR and its issue. Any step it cannot do makes the verdict REQUEST_CHANGES. If there is no issue, the PR body is the spec.
   - Runs `npm test` and verifies the PR body's claims.
   - Runs the built-in `code-review` skill (correctness).
   - Runs `standards-spec-review` (vendored mattpocock/skills, MIT): CLAUDE.md and spec conformance.
@@ -21,7 +21,7 @@ Run on each review request, from the `review-merge` tab (main checkout):
   - Posts **one** Korean PR comment.
     - Line 1 is `<!-- fresh-review:<sha> -->`.
     - Line 2 is exactly `VERDICT: APPROVE` or `VERDICT: REQUEST_CHANGES`.
-  - Read-only, best effort. Deny rules go in the reviewer worktree's `.claude/settings.local.json`, not `--disallowedTools`: the user's RTK hook rewrites git/gh commands and auto-allows them unless a settings file denies them. Denied: Edit, Write, NotebookEdit; git commit/push/checkout/switch/reset/restore/merge/rebase/`-C`/`-c`; `gh pr merge/review/edit/close`; `gh api`; `npm run`; `npm exec`; `npx`; wrangler. The reviewer first checks that `git commit --dry-run` is denied. Anything else (shell redirection, `rtk git …` typed directly) is held back only by the prompt.
+  - Read-only, best effort. run.sh writes the reviewer worktree's `.claude/settings.local.json` with `disableAllHooks: true` (this session only; the user's RTK hook would otherwise auto-allow rewritten commands and skip the permission system) and a deny list: edits; git commit/push/checkout/switch/reset/restore/merge/rebase/stash/worktree/branch/tag/update-ref/config and git global options (`-C`, `-c`, `-P`, `--no-pager`, `--git-dir`, `--work-tree`); `gh pr merge/review/edit/close`; `gh api`; `gh issue` writes; `npm run` and its aliases; `npm exec`; `npx`; wrangler. Anything else goes through auto mode's own checks plus the prompt. `gh pr comment --edit-last` cannot be denied without blocking the verdict comment. The reviewer first checks that commits are denied and that hooks are off.
 - **Exit codes**
   - `0`: the verdict is posted. The script prints `SHA=<reviewed head>`, the comment URL and the VERDICT line, and the tab and worktree are gone.
     - `REQUEST_CHANGES`: send plan-build the comment URL via SendMessage.
