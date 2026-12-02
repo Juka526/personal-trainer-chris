@@ -34,12 +34,12 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 
 ## 미검증 (확인 전까지 가정하지 말 것)
 - Claude 무료 계정에서 커넥터 연결 및 도구 호출
-- 잠금 화면에서의 Apple Shortcut 자동 실행
+- Apple Shortcut 매일 자동 실행(카카오톡 열기 트리거, #18에서 7일 측정). 잠긴 화면에서는 건강 데이터를 못 읽으므로 시각 트리거는 쓰지 않는다
 
 ## 다음 할 일
 작업은 GitHub 이슈(`gh issue view <번호>`)가 기준이다. 이슈 본문의 "결정 필요"는 구현 전에 사용자에게 확인할 것.
 1. #1 M2 검증: Claude 커넥터 연결·도구 4개 호출·무료 계정 지원 여부
-2. #2 M3: `link_health`·`get_health_history` 구현·배포 완료. 남은 것: 실제 iPhone 단축어 실행·잠금 화면 자동 실행 검증(사용자)
+2. #2 M3: `link_health`·`get_health_history` 구현·배포 완료. 실기기 단축어(최근 30일 걸음·체중 일괄 전송) 수동 실행 검증 완료. 남은 것: 다음 날 자동 실행 확인(사용자), 수면 추가
 3. #3 M3: 12개월 비활성 계정 자동 삭제(크론) + `delete_my_data` grant 폐기 완료. 남은 것: 배포 후 `wrangler tail`에서 크론 로그 확인
 4. #4 M4: 운동·식단 플랜 저장·조회(`save_plan`·`get_current_plan`, feature) 완료. #30 근력 세트 기록(`log_sets`·`get_set_history`, feature, workouts와 자동 매칭 없이 날짜로만 함께 봄)
 5. #5 M4: 한국 음식 영양 DB + `search_food`(#38부터 전용 도구) 구현. 데이터는 `scripts/load-foods.mjs`로 원격 D1에 적재(README "음식 영양 DB"). 남은 것: 새 채팅에서 "김치찌개 1인분 칼로리"로 호출 확인(사용자)
