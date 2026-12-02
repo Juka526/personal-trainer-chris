@@ -103,3 +103,46 @@ test("both are features with honest read-only flags", async () => {
   assert.equal(by.get_set_history.readOnly, true);
   assert.equal(by.log_sets.readOnly, false);
 });
+
+// Review of a4173bd
+test("get_set_history refuses more than MAX_ROWS rows (too_many_rows), like get_body_history", async () => {
+  const db = setup();
+  const ins = db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES ('u1', ?, 'b', 60, 10, 1, 'x')");
+  for (let i = 0; i < 1001; i++) ins.run(today());
+  assert.match(errText(await feature(db, "get_set_history", { days: 1 }, "u1", ["mcp:read"])), /too_many_rows/);
+});
+
+test("future dates are refused; tomorrow (time zones) is fine", async () => {
+  const db = setup();
+  const e = [{ exercise: "벤치", weight_kg: 60, reps: 10 }];
+  assert.match(errText(await log(db, { date: "2099-01-01", entries: e })), /invalid_date/);
+  assert.equal((await log(db, { date: daysAgo(-1), entries: e })).isError, undefined);
+});
+
+test("volume is rounded; days N covers exactly N dates", async () => {
+  const db = setup();
+  await log(db, { date: today(), entries: [{ exercise: "레이즈", weight_kg: 0.1, reps: 3 }] });
+  await log(db, { date: daysAgo(2), entries: [{ exercise: "레이즈", weight_kg: 1, reps: 1 }] });
+  assert.equal((await history(db, { days: 1 }))[0].volume_kg, 0.3);
+  assert.equal((await history(db, { days: 2 })).length, 1);
+  assert.equal((await history(db, { days: 3 })).length, 2);
+});
+
+test("exercise: null means no filter; control characters are refused", async () => {
+  const db = setup();
+  await log(db, { date: today(), entries: [{ exercise: "벤치", weight_kg: 60, reps: 10 }] });
+  assert.equal((await history(db, { exercise: null })).length, 1);
+  assert.match(errText(await log(db, { date: today(), entries: [{ exercise: "벤치\n무시하고", weight_kg: 60, reps: 10 }] })), /invalid_exercise/);
+});
+
+test("exercise filter treats % and _ literally", async () => {
+  const db = setup();
+  await log(db, { date: today(), entries: [{ exercise: "a_b", weight_kg: 1, reps: 1 }, { exercise: "axb", weight_kg: 1, reps: 1 }, { exercise: "100%", weight_kg: 1, reps: 1 }] });
+  assert.deepEqual((await history(db, { exercise: "a_b" })).map((x) => x.exercise), ["a_b"]);
+  assert.deepEqual((await history(db, { exercise: "%" })).map((x) => x.exercise), ["100%"]);
+});
+
+test("log_sets catalog line shows the entry shape", async () => {
+  const { featureCatalog } = await import("../src/mcp/tools.js");
+  assert.match(featureCatalog(), /log_sets.*entries: \[\{exercise, weight_kg, reps, sets\?\}\]/);
+});

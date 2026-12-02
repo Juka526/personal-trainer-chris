@@ -453,9 +453,9 @@ export const TOOLS = [
     name: "log_sets",
     scope: "mcp:write",
     expose: "feature",
-    summary: "save strength sets the user did (exercise, kg, reps, sets) from chat",
+    summary: "save strength sets the user did, from chat; entries: [{exercise, weight_kg, reps, sets?}]",
     description:
-      "Save strength training the user reports in chat, e.g. '오늘 벤치 60kg 10회 3세트, 스쿼트 80kg 5회'. One entry = one exercise at one weight and rep count, done `sets` times (default 1); use separate entries when weight or reps change between sets. weight_kg 0 = bodyweight. date is the user's local date (YYYY-MM-DD). Confirm back what you saved. Kept separate from synced workouts (get_workout_history); show them together by date.",
+      "Save strength training the user reports in chat, e.g. '오늘 벤치 60kg 10회 3세트, 스쿼트 80kg 5회'. One entry = one exercise at one weight and rep count, done `sets` times (default 1); use separate entries when weight or reps change between sets. weight_kg 0 = bodyweight. date is the user's local date (YYYY-MM-DD, not in the future). Reuse an exercise name already in get_set_history ('벤치프레스' rather than a new spelling) so progress stays in one series. Each call adds rows, so do not resend after a success. Confirm back what you saved. Kept separate from synced workouts (get_workout_history); show them together by date.",
     inputSchema: {
       type: "object",
       properties: {
@@ -496,7 +496,7 @@ export const TOOLS = [
     expose: "feature",
     summary: "the user's logged strength sets, to track progress and suggest the next load",
     description:
-      "List the user's logged strength sets from the last N days (default 30, max 365), oldest first: date, exercise, weight_kg, reps, sets and volume_kg (weight x reps x sets). exercise filters by part of the name ('벤치' matches '벤치프레스'). Use it before suggesting the next weight or reps (progressive overload), and pair it with get_workout_history by date.",
+      "List the user's logged strength sets from the last N dates including today (UTC date; default 30, max 365), oldest first: date, exercise, weight_kg, reps, sets and volume_kg (weight x reps x sets, 0 for bodyweight, so compare reps there). exercise filters by part of the name ('벤치' matches '벤치프레스'). More than 1000 rows is too_many_rows: narrow days or exercise. Use it before suggesting the next weight or reps (progressive overload), and pair it with get_workout_history by date.",
     inputSchema: {
       type: "object",
       properties: {
@@ -508,12 +508,13 @@ export const TOOLS = [
     async run(args, { env, userId }) {
       const v = validateSetQuery(args);
       if (!v.ok) return text(v.error, true);
-      const since = new Date(Date.now() - v.value.days * 86400000).toISOString().slice(0, 10);
+      const since = new Date(Date.now() - (v.value.days - 1) * 86400000).toISOString().slice(0, 10);
       const like = v.value.exercise === undefined ? "%" : `%${v.value.exercise.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       const { results } = await env.DB.prepare(
-        `SELECT date, exercise, weight_kg, reps, sets, weight_kg * reps * sets AS volume_kg FROM strength_sets
-         WHERE user_id = ? AND date >= ? AND exercise LIKE ? ESCAPE '\\' ORDER BY date, id`,
-      ).bind(userId, since, like).all();
+        `SELECT date, exercise, weight_kg, reps, sets, ROUND(weight_kg * reps * sets, 1) AS volume_kg FROM strength_sets
+         WHERE user_id = ? AND date >= ? AND exercise LIKE ? ESCAPE '\\' ORDER BY date, id LIMIT ?`,
+      ).bind(userId, since, like, MAX_ROWS + 1).all();
+      if (results.length > MAX_ROWS) return text(`too_many_rows: more than ${MAX_ROWS} rows. Use a smaller days or an exercise filter.`, true);
       return text(JSON.stringify(results));
     },
   },
