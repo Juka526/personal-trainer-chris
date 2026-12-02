@@ -1,4 +1,4 @@
-import { TOOLS, FEATURE_HINT } from "./tools.js";
+import { TOOLS, FEATURE_HINT, FEATURE_PREFER, featureCatalog } from "./tools.js";
 
 // MCP has no onboarding hook, so the server tells the model to ask once. Repeated in tool descriptions
 // because clients may ignore this.
@@ -20,7 +20,7 @@ export async function handleMcp(request, { env, userId, scopes }) {
       protocolVersion: params.protocolVersion ?? "2025-06-18",
       capabilities: { tools: {} },
       serverInfo: { name: "personal-trainer-chris", version: "0.2.0" },
-      instructions: INSTRUCTIONS,
+      instructions: `${INSTRUCTIONS}\n${FEATURE_PREFER}\n${featureCatalog()}`,
     });
   }
   if (method === "ping") return reply(id, {});
