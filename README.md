@@ -83,4 +83,7 @@ npm run dev              # http://localhost:8787
 
 ## 아직 안 된 것
 - Google 로그인 end-to-end (실제 Google 자격 증명 필요, 로컬에서는 토큰 교환 단위 테스트만)
-- iPhone 단축어 실기기 검증 (`link_health`로 토큰 발급 → 단축어가 `/ingest/health`로 전송 → `get_health_history` 조회), 잠금 화면 자동 실행 여부
+- iPhone 단축어: 수동 실행은 검증됨(2026-12-03, 이슈 #2). 단축어가 최근 30일 걸음·체중을 `{"days":[...]}` 한 번으로 `/ingest/health`에 보내고, D1 `health_daily`에 31행이 들어온 것까지 확인했다. 남은 것:
+  - Claude 채팅에서 `get_health_history`로 조회되는지 확인(#2에 기록 필요)
+  - 자동 실행 트리거는 잠금 해제 뒤에 여는 앱(카카오톡)이다. iOS는 잠긴 동안 Health 데이터를 보호한다고 알려져 있어서, 정해진 시각 트리거는 시험하지 않았다. 매일 실제로 도는지는 #18에서 측정한다.
+  - 단축어에 수면(`sleep_hours`) 추가. 서버는 이미 받는다.
