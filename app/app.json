@@ -20,7 +20,8 @@
         "@kingstinct/react-native-healthkit",
         {
           "NSHealthShareUsageDescription": "걸음 수, 수면, 체중, 운동 기록을 읽어 PT Chris 트레이너에게 보냅니다.",
-          "NSHealthUpdateUsageDescription": false
+          "NSHealthUpdateUsageDescription": false,
+          "background": false
         }
       ],
       [

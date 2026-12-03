@@ -2,7 +2,7 @@
 // (test/app-payload.test.js checks the result against the server's own validateIngest).
 // Input, the same from Health Connect (health.android.js) and HealthKit (health.ios.js):
 //   steps [{date, count}]  (already summed per local date by the platform, which de-duplicates sources)
-//   sleep [{start, end}]   weights [{time, kg}]   workouts [{id, type, start, end, source?}]
+//   sleep [{start, end, wake?}] (wake: end of the whole night when a night arrives in pieces)   weights [{time, kg}]   workouts [{id, type, start, end, source?}]
 // Limits mirror src/lib/validate.js (the app bundle can't import server code; the test keeps them equal).
 // Out-of-range values are dropped and workouts capped, so one odd record can't fail the whole sync.
 export const LIMITS = {
@@ -15,6 +15,13 @@ const pad = (n) => String(n).padStart(2, "0");
 export const localDate = (t) => {
   const d = new Date(t);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+// Start of a sync window of `days` local dates, today included.
+export const syncStart = (days, now = new Date()) => {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - (days - 1));
+  return d;
 };
 const round2 = (x) => Math.round(x * 100) / 100;
 const inRange = (x, [min, max]) => Number.isFinite(x) && x >= min && x <= max;
@@ -34,7 +41,7 @@ export function buildPayload({ steps = [], sleep = [], weights = [], workouts = 
   const sleepByDate = new Map();
   for (const s of [...sleep].sort((a, b) => ms(a.start) - ms(b.start))) {
     if (!(ms(s.end) > ms(s.start))) continue;
-    const date = localDate(s.end);
+    const date = localDate(s.wake ?? s.end);
     const spans = sleepByDate.get(date) ?? sleepByDate.set(date, []).get(date);
     const last = spans.at(-1);
     if (last && ms(s.start) <= last[1]) last[1] = Math.max(last[1], ms(s.end));

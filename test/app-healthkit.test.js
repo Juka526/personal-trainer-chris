@@ -2,12 +2,13 @@ process.env.TZ = "Asia/Seoul";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fromHealthKit } from "../app/src/healthkit-map.js";
-import { buildPayload } from "../app/src/payload.js";
+import { buildPayload, syncStart } from "../app/src/payload.js";
 import { validateIngest } from "../src/lib/validate.js";
 
 // #19: raw HealthKit results (Date objects, numeric enums) -> the normalized shape payload.js takes.
 const ACTIVITY = { 37: "running", 52: "walking" }; // WorkoutActivityType value -> name, as the library's enum maps it
 const d = (s) => new Date(s);
+const sl = (value, a, b) => ({ value, startDate: d(a), endDate: d(b) });
 
 test("steps: one daily statistic per local date; days without a sum are skipped (not a fake 0)", () => {
   const n = fromHealthKit({
@@ -19,20 +20,50 @@ test("steps: one daily statistic per local date; days without a sum are skipped 
   assert.deepEqual(n.steps, [{ date: "2026-12-02", count: 9000.6 }]);
 });
 
-test("sleep: only asleep stages count; in bed (0) and awake (2) are left out", () => {
-  const s = (value, a, b) => ({ value, startDate: d(a), endDate: d(b) });
+test("sleep: stage samples count; in bed (0) and awake (2) are left out when stages exist", () => {
   const n = fromHealthKit({
     sleepSamples: [
-      s(0, "2026-12-01T14:00:00Z", "2026-12-01T22:30:00Z"), // in bed 23:00-07:30
-      s(3, "2026-12-01T14:30:00Z", "2026-12-01T18:00:00Z"), // core
-      s(2, "2026-12-01T18:00:00Z", "2026-12-01T18:30:00Z"), // awake
-      s(5, "2026-12-01T18:30:00Z", "2026-12-01T22:00:00Z"), // REM
-      s(1, "2026-12-01T14:30:00Z", "2026-12-01T22:00:00Z"), // iPhone's unspecified asleep, same night
+      sl(0, "2026-12-01T14:00:00Z", "2026-12-01T22:30:00Z"), // in bed 23:00-07:30
+      sl(3, "2026-12-01T14:30:00Z", "2026-12-01T18:00:00Z"), // core 23:30-03:00
+      sl(2, "2026-12-01T18:00:00Z", "2026-12-01T18:30:00Z"), // awake
+      sl(5, "2026-12-01T18:30:00Z", "2026-12-01T22:00:00Z"), // REM 03:30-07:00
+      // a third-party app's one-block "asleep" over the same night must not fill the awake gap
+      sl(1, "2026-12-01T14:30:00Z", "2026-12-01T22:00:00Z"),
     ],
   }, ACTIVITY);
-  assert.equal(n.sleep.length, 3);
-  const body = buildPayload(n);
-  assert.deepEqual(body.days, [{ date: "2026-12-02", sleep_hours: 7.5 }]); // merged, awake gap filled by the iPhone sample
+  assert.deepEqual(buildPayload(n).days, [{ date: "2026-12-02", sleep_hours: 7 }]);
+});
+
+test("sleep: a night is one wake date even when its first stages end before midnight", () => {
+  const night = (bed, mid, wake) => [sl(3, bed, mid), sl(4, mid, wake)];
+  const n = fromHealthKit({
+    sleepSamples: [
+      ...night("2026-11-30T14:00:00Z", "2026-11-30T14:50:00Z", "2026-11-30T22:00:00Z"), // 23:00-23:50, 23:50-07:00 KST
+      ...night("2026-12-01T13:00:00Z", "2026-12-01T14:30:00Z", "2026-12-01T22:00:00Z"), // 22:00-23:30, 23:30-07:00 KST
+    ],
+  }, ACTIVITY);
+  assert.deepEqual(buildPayload(n).days, [{ date: "2026-12-01", sleep_hours: 8 }, { date: "2026-12-02", sleep_hours: 9 }]);
+});
+
+test("sleep: nights waking before the sync window are dropped whole, the first night inside is kept whole", () => {
+  const n = fromHealthKit({
+    sleepSamples: [
+      sl(3, "2026-11-29T14:00:00Z", "2026-11-29T22:00:00Z"), // woke 11-30 07:00 KST: before the window
+      sl(3, "2026-11-30T13:30:00Z", "2026-11-30T15:00:00Z"), // 22:30-00:00 KST, same night as below
+      sl(3, "2026-11-30T15:00:00Z", "2026-11-30T21:30:00Z"), // 00:00-06:30 KST 12-01
+    ],
+  }, ACTIVITY, new Date("2026-11-30T15:00:00Z")); // window starts 12-01 00:00 KST
+  assert.deepEqual(buildPayload(n).days, [{ date: "2026-12-01", sleep_hours: 8 }]);
+});
+
+test("sleep: iPhone-only (bedtime tracking writes just 'in bed') falls back to in-bed time", () => {
+  const n = fromHealthKit({ sleepSamples: [sl(0, "2026-12-01T14:00:00Z", "2026-12-01T21:30:00Z")] }, ACTIVITY);
+  assert.deepEqual(buildPayload(n).days, [{ date: "2026-12-02", sleep_hours: 7.5 }]);
+});
+
+test("syncStart: local midnight, days-1 days back", () => {
+  const start = syncStart(7, new Date("2026-12-04T03:00:00Z")); // 12:00 KST 12-04
+  assert.equal(start.toISOString(), "2026-11-27T15:00:00.000Z"); // 00:00 KST 11-28
 });
 
 test("weights and workouts keep HealthKit ids and names; the result passes the server validator", () => {

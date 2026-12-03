@@ -4,13 +4,15 @@ import {
   queryWorkoutSamples, requestAuthorization, WorkoutActivityType,
 } from "@kingstinct/react-native-healthkit";
 import { fromHealthKit } from "./healthkit-map";
+import { syncStart } from "./payload";
 
 const STEPS = "HKQuantityTypeIdentifierStepCount";
 const WEIGHT = "HKQuantityTypeIdentifierBodyMass";
 const SLEEP = "HKCategoryTypeIdentifierSleepAnalysis";
 const WORKOUT = "HKWorkoutTypeIdentifier";
 
-export const SOURCE_HINT = "";
+// iOS never reports a declined read, so the only hint we can give is where to allow it.
+export const SOURCE_HINT = "데이터가 비어 있으면: 설정 → 건강 → 데이터 접근 및 기기 → PT Chris에서 읽기를 허용해 주세요.";
 
 // The last `days` local dates, today included.
 export async function readHealth(days) {
@@ -19,23 +21,16 @@ export async function readHealth(days) {
   // so a declined type just comes back empty.
   await requestAuthorization({ toRead: [STEPS, WEIGHT, SLEEP, WORKOUT] });
 
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - (days - 1));
+  const start = syncStart(days);
   const now = new Date();
   const filter = (from = start) => ({ date: { startDate: from, endDate: now } });
 
   const [stepStats, sleepSamples, weightSamples, workouts] = await Promise.all([
     queryStatisticsCollectionForQuantity(STEPS, ["cumulativeSum"], start, { day: 1 }, { filter: filter(), unit: "count" }),
-    // From a day earlier so the first night is whole; nights ending before the window are dropped below.
+    // From a day earlier so the first night is whole; fromHealthKit drops nights that ended before `start`.
     queryCategorySamples(SLEEP, { limit: 0, filter: filter(new Date(start.getTime() - 86400000)) }),
     queryQuantitySamples(WEIGHT, { limit: 0, unit: "kg", filter: filter() }),
     queryWorkoutSamples({ limit: 0, filter: filter() }),
   ]);
-  return fromHealthKit({
-    stepStats,
-    sleepSamples: sleepSamples.filter((s) => s.endDate >= start),
-    weightSamples,
-    workouts,
-  }, WorkoutActivityType);
+  return fromHealthKit({ stepStats, sleepSamples, weightSamples, workouts }, WorkoutActivityType, start);
 }
