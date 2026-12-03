@@ -1,0 +1,98 @@
+import { useEffect, useState } from "react";
+import { Pressable, SafeAreaView, StyleSheet, Text, TextInput, View } from "react-native";
+import * as SecureStore from "expo-secure-store";
+import { buildPayload } from "./src/payload";
+import { readHealth, SOURCE_HINT } from "./src/health";
+
+const INGEST_URL = "https://personal-trainer-chris.capomatic.workers.dev/ingest/health";
+const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged or shown again
+const SYNC_DAYS = 7;
+
+export default function App() {
+  const [hasToken, setHasToken] = useState(null);
+  const [draft, setDraft] = useState("");
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    SecureStore.getItemAsync(TOKEN_KEY).then((t) => setHasToken(!!t));
+  }, []);
+
+  const saveToken = async () => {
+    const t = draft.trim();
+    if (!t) return;
+    await SecureStore.setItemAsync(TOKEN_KEY, t);
+    setDraft("");
+    setHasToken(true);
+    setStatus("토큰을 저장했습니다.");
+  };
+
+  const forgetToken = async () => {
+    await SecureStore.deleteItemAsync(TOKEN_KEY);
+    setHasToken(false);
+    setStatus("연결을 해제했습니다.");
+  };
+
+  const sync = async () => {
+    setBusy(true);
+    setStatus("건강 데이터를 읽는 중…");
+    try {
+      const token = await SecureStore.getItemAsync(TOKEN_KEY);
+      const body = buildPayload(await readHealth(SYNC_DAYS));
+      if (!body) return setStatus(`최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`);
+      setStatus("보내는 중…");
+      const r = await fetch(INGEST_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401) setStatus("토큰이 맞지 않습니다. 채팅에서 link_health로 새 토큰을 받아 다시 저장해 주세요.");
+      else if (!r.ok) setStatus(`서버가 거절했습니다: ${j.error ?? r.status}`);
+      else setStatus(`보냈습니다: ${j.days}일, 운동 ${j.workouts}개`);
+    } catch (e) {
+      setStatus(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={s.screen}>
+      <Text style={s.title}>PT Chris</Text>
+      {hasToken === false && (
+        <View style={s.card}>
+          <Text style={s.label}>연결 토큰</Text>
+          <Text style={s.hint}>Claude 채팅에서 "건강 데이터 연결해줘"라고 하면 받는 토큰을 붙여 넣으세요.</Text>
+          <TextInput style={s.input} value={draft} onChangeText={setDraft} placeholder="토큰" placeholderTextColor="#666"
+            autoCapitalize="none" autoCorrect={false} secureTextEntry />
+          <Pressable style={s.button} onPress={saveToken}><Text style={s.buttonText}>저장</Text></Pressable>
+        </View>
+      )}
+      {hasToken && (
+        <View style={s.card}>
+          <Pressable style={[s.button, busy && s.disabled]} onPress={sync} disabled={busy}>
+            <Text style={s.buttonText}>지금 동기화 (최근 {SYNC_DAYS}일)</Text>
+          </Pressable>
+          {!!SOURCE_HINT && <Text style={s.hint}>{SOURCE_HINT}</Text>}
+          <Pressable onPress={forgetToken}><Text style={s.link}>연결 해제</Text></Pressable>
+        </View>
+      )}
+      {!!status && <Text style={s.status}>{status}</Text>}
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: "#000", padding: 20, paddingTop: 60 },
+  title: { color: "#fff", fontSize: 34, fontWeight: "700", marginBottom: 24 },
+  card: { backgroundColor: "#1c1c1e", borderRadius: 16, padding: 16, gap: 12 },
+  label: { color: "#fff", fontSize: 17, fontWeight: "600" },
+  hint: { color: "#8e8e93", fontSize: 14 },
+  input: { backgroundColor: "#2c2c2e", color: "#fff", borderRadius: 10, padding: 12, fontSize: 16 },
+  button: { backgroundColor: "#30d158", borderRadius: 12, padding: 14, alignItems: "center" },
+  disabled: { opacity: 0.5 },
+  buttonText: { color: "#000", fontSize: 17, fontWeight: "600" },
+  link: { color: "#ff453a", fontSize: 15, textAlign: "center" },
+  status: { color: "#fff", fontSize: 15, marginTop: 20 },
+});

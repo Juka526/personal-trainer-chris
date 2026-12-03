@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "PT Chris",
+    "slug": "pt-chris",
+    "version": "0.1.0",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "com.ptchris.app",
+      "permissions": [
+        "android.permission.health.READ_STEPS",
+        "android.permission.health.READ_SLEEP",
+        "android.permission.health.READ_WEIGHT",
+        "android.permission.health.READ_EXERCISE"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      "react-native-health-connect",
+      ["expo-build-properties", { "android": { "compileSdkVersion": 36, "targetSdkVersion": 36, "minSdkVersion": 26 } }]
+    ]
+  }
+}
