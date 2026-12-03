@@ -1,0 +1,68 @@
+// Pure: normalized health reads -> one /ingest/health body. No React Native imports, so node:test runs it
+// (test/app-payload.test.js checks the result against the server's own validateIngest).
+// Input, the same from Health Connect (health.android.js) and HealthKit (health.ios.js):
+//   steps [{date, count}]  (already summed per local date by the platform, which de-duplicates sources)
+//   sleep [{start, end}]   weights [{time, kg}]   workouts [{id, type, start, end, source?}]
+// Limits mirror src/lib/validate.js (the app bundle can't import server code; the test keeps them equal).
+// Out-of-range values are dropped and workouts capped, so one odd record can't fail the whole sync.
+export const LIMITS = {
+  ranges: { weight_kg: [20, 300], steps: [0, 100000], sleep_hours: [0, 24] },
+  chars: { external_id: 100, type: 50, source_app: 60 },
+  maxWorkouts: 100,
+};
+
+const pad = (n) => String(n).padStart(2, "0");
+export const localDate = (t) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+const round2 = (x) => Math.round(x * 100) / 100;
+const inRange = (x, [min, max]) => Number.isFinite(x) && x >= min && x <= max;
+const { ranges, chars } = LIMITS;
+const ms = (t) => new Date(t).getTime();
+
+export function buildPayload({ steps = [], sleep = [], weights = [], workouts = [] }) {
+  const days = new Map();
+  const day = (date) => days.get(date) ?? days.set(date, { date }).get(date);
+
+  for (const s of steps) {
+    const n = Math.round(s.count);
+    if (inRange(n, ranges.steps)) day(s.date).steps = n;
+  }
+  // A night counts on the date you wake up. Two apps often write the same night, so overlapping sessions of a
+  // wake date are merged before summing (steps get the same de-duplication from the platform's aggregate).
+  const sleepByDate = new Map();
+  for (const s of [...sleep].sort((a, b) => ms(a.start) - ms(b.start))) {
+    if (!(ms(s.end) > ms(s.start))) continue;
+    const date = localDate(s.end);
+    const spans = sleepByDate.get(date) ?? sleepByDate.set(date, []).get(date);
+    const last = spans.at(-1);
+    if (last && ms(s.start) <= last[1]) last[1] = Math.max(last[1], ms(s.end));
+    else spans.push([ms(s.start), ms(s.end)]);
+  }
+  for (const [date, spans] of sleepByDate) {
+    const h = round2(spans.reduce((t, [a, b]) => t + b - a, 0) / 3600000);
+    if (inRange(h, ranges.sleep_hours)) day(date).sleep_hours = h;
+  }
+  // The last weigh-in of each local date.
+  for (const w of [...weights].sort((a, b) => ms(a.time) - ms(b.time))) {
+    const date = localDate(w.time);
+    if (inRange(w.kg, ranges.weight_kg)) Object.assign(day(date), { weight_kg: round2(w.kg), weight_date: date });
+  }
+
+  const outDays = [...days.values()].filter((d) => Object.keys(d).length > 1).sort((a, b) => a.date.localeCompare(b.date));
+  const outWorkouts = workouts
+    .filter((w) => typeof w.id === "string" && w.id.length >= 1 && w.id.length <= chars.external_id && w.type && ms(w.end) >= ms(w.start))
+    .sort((a, b) => ms(b.start) - ms(a.start))
+    .slice(0, LIMITS.maxWorkouts) // newest kept, older dropped. ponytail: one request; #20 backfill splits requests
+    .map((w) => ({
+      external_id: w.id,
+      type: String(w.type).slice(0, chars.type),
+      start_at: new Date(w.start).toISOString(),
+      end_at: new Date(w.end).toISOString(),
+      ...(w.source ? { source_app: String(w.source).slice(0, chars.source_app) } : {}),
+    }));
+
+  if (!outDays.length && !outWorkouts.length) return null;
+  return { ...(outDays.length ? { days: outDays } : {}), ...(outWorkouts.length ? { workouts: outWorkouts } : {}) };
+}

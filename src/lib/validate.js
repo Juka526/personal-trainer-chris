@@ -21,10 +21,15 @@ function run(body, rules, metricKeys) {
   return { ok: true, value };
 }
 
+// Exported so the app (app/src/payload.js) can mirror them; test/app-payload.test.js checks they stay equal.
+export const HEALTH_RANGES = { weight_kg: [20, 300], steps: [0, 100000], sleep_hours: [0, 24] };
+export const WORKOUT_MAX_CHARS = { external_id: 100, type: 50, source_app: 60 };
+
 export function validateHealth(body) {
+  const r = HEALTH_RANGES;
   return run(
     body,
-    { date: isRealDate, weight_date: isRealDate, weight_kg: num(20, 300), steps: num(0, 100000), sleep_hours: num(0, 24) },
+    { date: isRealDate, weight_date: isRealDate, weight_kg: num(...r.weight_kg), steps: num(...r.steps), sleep_hours: num(...r.sleep_hours) },
     ["weight_kg", "steps", "sleep_hours"],
   );
 }
@@ -76,8 +81,8 @@ const str = (max) => (v) => typeof v === "string" && v.length >= 1 && v.length <
 export function validateWorkout(w) {
   if (w === null || typeof w !== "object" || Array.isArray(w)) return { ok: false, error: "invalid_workouts" };
   const rules = {
-    external_id: str(100), type: str(50), start_at: isoTime, end_at: isoTime,
-    distance_km: num(0, 1000), energy_kcal: num(0, 20000), source_app: str(60),
+    external_id: str(WORKOUT_MAX_CHARS.external_id), type: str(WORKOUT_MAX_CHARS.type), start_at: isoTime, end_at: isoTime,
+    distance_km: num(0, 1000), energy_kcal: num(0, 20000), source_app: str(WORKOUT_MAX_CHARS.source_app),
   };
   const required = ["external_id", "type", "start_at", "end_at"];
   const value = {};
