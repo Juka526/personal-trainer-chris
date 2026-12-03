@@ -1,7 +1,7 @@
 // Health Connect -> the normalized shape payload.js takes. Samsung Health reaches here once the user turns on
 // Health Connect sync inside Samsung Health.
 import {
-  aggregateGroupByPeriod, ExerciseType, getSdkStatus, initialize, readRecords, requestPermission, SdkAvailabilityStatus,
+  aggregateGroupByPeriod, ExerciseType, getGrantedPermissions, getSdkStatus, initialize, readRecords, requestPermission, SdkAvailabilityStatus,
 } from "react-native-health-connect";
 
 const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession"];
@@ -15,20 +15,23 @@ export async function readHealth(days) {
     throw new Error("헬스 커넥트를 쓸 수 없습니다. Play 스토어에서 헬스 커넥트를 설치하거나 업데이트해 주세요.");
   }
   await initialize();
-  const granted = await requestPermission(TYPES.map((recordType) => ({ accessType: "read", recordType })));
+  // Ask only once: a user who declined some types shouldn't see the permission screen on every sync.
+  let granted = await getGrantedPermissions();
   const has = (t) => granted.some((g) => g.accessType === "read" && g.recordType === t);
+  if (!granted.length) granted = await requestPermission(TYPES.map((recordType) => ({ accessType: "read", recordType })));
   if (!TYPES.some(has)) throw new Error("헬스 커넥트 읽기 권한이 없습니다. 권한을 허용한 뒤 다시 눌러 주세요.");
 
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   start.setDate(start.getDate() - (days - 1));
-  const timeRangeFilter = { operator: "between", startTime: start.toISOString(), endTime: new Date().toISOString() };
-  const all = async (recordType) => {
+  const now = new Date().toISOString();
+  const timeRangeFilter = { operator: "between", startTime: start.toISOString(), endTime: now };
+  const all = async (recordType, from = start) => {
     if (!has(recordType)) return [];
     const out = [];
     let pageToken;
     do {
-      const r = await readRecords(recordType, { timeRangeFilter, pageToken });
+      const r = await readRecords(recordType, { timeRangeFilter: { operator: "between", startTime: from.toISOString(), endTime: now }, pageToken });
       out.push(...r.records);
       pageToken = r.pageToken;
     } while (pageToken);
@@ -39,12 +42,17 @@ export async function readHealth(days) {
   // Period groups come back in local time ("2026-12-01T00:00"), so the first 10 characters are the local date.
   const steps = has("Steps")
     ? (await aggregateGroupByPeriod({ recordType: "Steps", timeRangeFilter, timeRangeSlicer: { period: "DAYS", length: 1 } }))
+        .filter((g) => g.result.dataOrigins?.length) // an empty day comes back as 0; send nothing rather than a fake 0
         .map((g) => ({ date: g.startTime.slice(0, 10), count: g.result.COUNT_TOTAL }))
     : [];
-  const [sleep, weights, workouts] = await Promise.all([all("SleepSession"), all("Weight"), all("ExerciseSession")]);
+  // Sleep is read from a day earlier so the first night (started before the window) is whole, then only nights
+  // ending inside the window are kept; otherwise a partial night would overwrite that date's correct value.
+  const [sleep, weights, workouts] = await Promise.all([
+    all("SleepSession", new Date(start.getTime() - 86400000)), all("Weight"), all("ExerciseSession"),
+  ]);
   return {
     steps,
-    sleep: sleep.map((r) => ({ start: r.startTime, end: r.endTime })),
+    sleep: sleep.filter((r) => new Date(r.endTime) >= start).map((r) => ({ start: r.startTime, end: r.endTime })),
     weights: weights.map((r) => ({ time: r.time, kg: r.weight.inKilograms })),
     workouts: workouts.map((r) => ({
       id: r.metadata?.id, type: EXERCISE_NAME[r.exerciseType] ?? "OTHER", start: r.startTime, end: r.endTime, source: r.metadata?.dataOrigin,

@@ -68,13 +68,15 @@ node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 �
 - Android는 헬스 커넥트(`react-native-health-connect`)에서 읽는다(`app/src/health.android.js`). 삼성헬스 기록은 삼성헬스 → 설정 → 헬스 커넥트 동기화를 켜야 넘어온다. iOS(HealthKit)는 #19에서 `health.ios.js`로 추가한다.
 - 걸음은 헬스 커넥트 집계(`aggregateGroupByPeriod`)로 읽는다. 폰과 워치가 같은 걸음을 함께 기록해도 한 번만 센다.
 - 서버로 보낼 본문은 `app/src/payload.js`(순수 함수)가 만든다. 서버 검증 범위를 벗어난 값은 빼고 보낸다. 그래야 값 하나 때문에 동기화 전체가 거절되지 않는다. `test/app-payload.test.js`는 그 결과가 서버의 `validateIngest`를 통과하는지 확인한다.
-- 토큰은 채팅에서 `link_health`로 받아 붙여 넣는다. `expo-secure-store`에만 저장하고 화면이나 로그에 다시 보이지 않는다.
+- 토큰은 채팅에서 `link_health`로 받아 붙여 넣는다. `expo-secure-store`에만 저장하고 화면이나 로그에 다시 보이지 않는다. "이 기기에서 토큰 지우기"는 기기에서만 지운다. 서버 토큰을 끊는 방법은 `link_health`로 새 토큰을 받는 것이다(이전 토큰이 폐기됨). `link_health` 응답은 아직 단축어 안내뿐이다(#47).
+- 수면은 깬 날짜 기준으로 묶고, 두 앱이 같은 밤을 기록해 시간이 겹치면 겹친 구간을 한 번만 센다. 운동은 요청 하나에 최근 100개까지 보낸다.
+- 알려진 한계: 같은 운동을 두 앱이 함께 기록하면(예: 삼성헬스와 Strava) 레코드 id가 달라서 두 행으로 저장된다.
 - Android 빌드: EAS Build 무료 플랜으로 APK를 만든다. `cd app && npx eas-cli build -p android --profile preview`를 실행하고(Expo 계정 로그인 필요), 빌드 링크를 폰에서 열어 설치한다. Expo Go에서는 돌아가지 않는다.
 
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 155개 (서버 불필요)
+npm test                 # 단위 테스트 158개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787

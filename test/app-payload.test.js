@@ -1,8 +1,8 @@
 process.env.TZ = "Asia/Seoul"; // the app runs in the phone's zone; dates must follow it, not UTC
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPayload } from "../app/src/payload.js";
-import { validateIngest } from "../src/lib/validate.js";
+import { buildPayload, LIMITS } from "../app/src/payload.js";
+import { validateIngest, HEALTH_RANGES, WORKOUT_MAX_CHARS, MAX_WORKOUTS } from "../src/lib/validate.js";
 
 // #45/#19: the app turns normalized health reads (same shape from Health Connect and HealthKit) into one
 // /ingest/health body. Whatever it builds must pass the server's own validator, or the whole sync is refused.
@@ -33,8 +33,7 @@ test("merges steps, sleep and weight by local date, oldest first", () => {
 test("values the server would refuse are dropped, not sent: one bad record must not fail the whole sync", () => {
   const body = buildPayload({
     steps: [{ date: "2026-12-01", count: 250000 }, { date: "2026-12-02", count: 0 }],
-    // two apps writing the same night double it past 24h
-    sleep: [{ start: "2026-11-30T00:00:00Z", end: "2026-12-01T01:00:00Z" }],
+    sleep: [{ start: "2026-11-30T00:00:00Z", end: "2026-12-01T01:00:00Z" }], // 25h: a broken record
     weights: [{ time: "2026-12-01T00:00:00Z", kg: 5 }, { time: "2026-12-02T00:00:00Z", kg: 70 }],
   });
   assert.deepEqual(body.days, [
@@ -62,4 +61,29 @@ test("workouts keep the record id so re-syncing updates instead of duplicating",
 test("nothing to send is null", () => {
   assert.equal(buildPayload({}), null);
   assert.equal(buildPayload({ steps: [{ date: "2026-12-01", count: -1 }] }), null);
+});
+
+// Review of add18aa
+test("the same night written by two apps counts once (overlaps are merged per wake date)", () => {
+  const night = { start: "2026-12-01T14:30:00Z", end: "2026-12-01T22:00:00Z" }; // 23:30-07:00 KST
+  const body = buildPayload({
+    sleep: [night, { ...night }, { start: "2026-12-01T21:00:00Z", end: "2026-12-01T23:00:00Z" }, { start: "2026-12-02T04:00:00Z", end: "2026-12-02T04:30:00Z" }],
+  });
+  // 23:30-08:00 merged (8.5h) + a 13:00 nap (0.5h)
+  assert.deepEqual(body.days, [{ date: "2026-12-02", sleep_hours: 9 }]);
+});
+
+test(`at most ${MAX_WORKOUTS} workouts, newest kept, so the server never refuses the whole sync`, () => {
+  const workouts = Array.from({ length: MAX_WORKOUTS + 5 }, (_, i) => ({
+    id: `w${i}`, type: "WALKING", start: new Date(Date.UTC(2026, 10, 1) + i * 3600000).toISOString(), end: new Date(Date.UTC(2026, 10, 1) + i * 3600000 + 600000).toISOString(),
+  }));
+  const body = buildPayload({ workouts: workouts.reverse() });
+  assert.equal(body.workouts.length, MAX_WORKOUTS);
+  assert.ok(!body.workouts.some((w) => ["w0", "w4"].includes(w.external_id)));
+  assert.ok(body.workouts.some((w) => w.external_id === `w${MAX_WORKOUTS + 4}`));
+  accepted(body);
+});
+
+test("the app's limits are the server's (src/lib/validate.js stays the single source)", () => {
+  assert.deepEqual(LIMITS, { ranges: HEALTH_RANGES, chars: WORKOUT_MAX_CHARS, maxWorkouts: MAX_WORKOUTS });
 });

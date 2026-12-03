@@ -10,10 +10,10 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `src/lib/validate.js` 모든 입력 검증의 단일 출처. 에러 이름은 `invalid_<field>`, `invalid_range`, `date_required`, `no_metrics`, `no_fields`, `invalid_json`, `invalid_arguments`(run_feature)
 - `src/auth/` Google OIDC(scope=openid만), 사용자 upsert, 동의 화면
 - `migrations/` D1 스키마. 변경은 새 번호 파일로 추가, 기존 파일 수정 금지
-- `app/` 건강 동기화 Expo 앱(README "건강 동기화 앱"). 플랫폼별 읽기는 `src/health.<platform>.js`, 서버로 보낼 본문은 순수 함수 `src/payload.js`(루트 `npm test`가 서버 검증기와 함께 테스트)
+- `app/` 건강 동기화 Expo 앱(README "건강 동기화 앱"). 플랫폼별 읽기는 `src/health.<platform>.js`, 서버로 보낼 본문은 순수 함수 `src/payload.js`(루트 `npm test`가 서버 검증기와 함께 테스트). 앱 번들은 서버 코드를 import하지 않으므로 `payload.js`의 `LIMITS`는 `validate.js`의 `HEALTH_RANGES`·`WORKOUT_MAX_CHARS`·`MAX_WORKOUTS` 복사본이고, 테스트가 둘이 같은지 확인한다
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(155개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`, `test/sets.test.js`)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(158개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`, `test/sets.test.js`)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 프로필(`profiles`)은 성별·출생연도·키만. 나이 대신 출생연도, 체중은 `body_measurements` 최신 값. `calc_macros`는 빠진 값을 여기서 채운다
 - 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). feature에는 한 줄 `summary`가 필수다. 이 목록이 `initialize`의 instructions와 `run_feature` 설명에 자동으로 실려야 모델이 웹 검색 대신 feature를 쓴다(#35). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다. 예외: `search_food`는 파괴적이지 않지만 전용 도구다(#38). feature로 두니 사용자가 커넥터 이름을 말하지 않으면 모델이 웹 검색을 골랐다. 자주 쓰는 핵심 조회를 도구로 올리는 것은 사용자 결정 사항이고, 재연결이 필요하다

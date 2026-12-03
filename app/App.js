@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pressable, SafeAreaView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
@@ -30,7 +30,7 @@ export default function App() {
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
     setHasToken(false);
-    setStatus("연결을 해제했습니다.");
+    setStatus("이 기기에서 토큰을 지웠습니다. 서버의 토큰까지 끊으려면 채팅에서 link_health로 새 토큰을 받으세요(이전 토큰은 그때 폐기됩니다).");
   };
 
   const sync = async () => {
@@ -58,7 +58,7 @@ export default function App() {
   };
 
   return (
-    <SafeAreaView style={s.screen}>
+    <View style={s.screen}>
       <Text style={s.title}>PT Chris</Text>
       {hasToken === false && (
         <View style={s.card}>
@@ -75,11 +75,11 @@ export default function App() {
             <Text style={s.buttonText}>지금 동기화 (최근 {SYNC_DAYS}일)</Text>
           </Pressable>
           {!!SOURCE_HINT && <Text style={s.hint}>{SOURCE_HINT}</Text>}
-          <Pressable onPress={forgetToken}><Text style={s.link}>연결 해제</Text></Pressable>
+          <Pressable onPress={forgetToken}><Text style={s.link}>이 기기에서 토큰 지우기</Text></Pressable>
         </View>
       )}
       {!!status && <Text style={s.status}>{status}</Text>}
-    </SafeAreaView>
+    </View>
   );
 }
 
