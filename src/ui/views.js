@@ -1,11 +1,12 @@
 // #62: the three MCP Apps views. Each renders the tool's structuredContent; the tools still answer in text for
 // clients without UI. Inline cards: one main figure or chart, at most two actions, no nested scrolling.
 import { page } from "./shell.js";
+import { SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS } from "../lib/validate.js";
 
 const SKELETON = `<div id="skel" class="stack" aria-hidden="true"><div class="skel" style="width:40%"></div><div class="skel" style="width:70%"></div><div class="skel" style="height:96px"></div></div>`;
 
 // get_body_history -> weight trend. Values from different devices are not comparable, so the chart shows the device
-// with the most rows (the response lists devices by count) and says so.
+// with the most weight values (a body-fat-only InBody row doesn't count) and names it when there are several.
 export const weightView = () => page({
   title: "체중 추이",
   css: `
@@ -27,17 +28,22 @@ export const weightView = () => page({
 </main>
 <p id="empty" class="muted" hidden>체중 기록 없음</p>`,
   script: `
+// Scrub handlers are registered once and read the latest chart from here, so a re-sent tool result redraws cleanly.
+let chart = null;
 view.onResult = (d) => {
   $("#skel").hidden = true;
   if (!d) return;
-  const device = d.devices && d.devices.length ? d.devices[0].device : null;
+  const counts = new Map();
+  for (const r of d.rows || []) if (r.weight_kg != null) counts.set(r.device, (counts.get(r.device) || 0) + 1);
+  for (const g of d.groups || []) if (g.avg_weight_kg != null) counts.set(g.device, (counts.get(g.device) || 0) + g.count);
+  const device = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   const byDate = new Map();
   if (d.rows) for (const r of d.rows) if (r.weight_kg != null && r.device === device) byDate.set(r.date, r.weight_kg);
   if (d.groups) for (const g of d.groups) if (g.avg_weight_kg != null && g.device === device) byDate.set(g.period, g.avg_weight_kg);
   const pts = [...byDate].sort((a, b) => a[0].localeCompare(b[0]));
-  if (!pts.length) { $("#empty").hidden = false; return; }
-  $("#main").hidden = false;
-  const vals = pts.map((p) => p[1]), avg = movingAvg(vals, d.groups ? 1 : 7);
+  if (!pts.length) { $("#main").hidden = true; $("#empty").hidden = false; chart = null; return; }
+  $("#main").hidden = false; $("#empty").hidden = true;
+  const vals = pts.map((p) => p[1]), avg = d.groups ? vals : movingAvg(pts.map((p) => p[0]), vals, 7);
   const first = pts[0], last = pts[pts.length - 1];
   const diff = Math.round((last[1] - first[1]) * 10) / 10;
   const label = (k) => d.groups ? k : md(k);
@@ -54,9 +60,11 @@ view.onResult = (d) => {
     }
   };
   head(-1);
-  if (d.devices.length > 1) { $("#device").hidden = false; $("#device").textContent = device || "기기 미지정"; }
+  $("#device").hidden = counts.size < 2;
+  $("#device").textContent = counts.size > 1 ? device || "기기 미지정" : "";
   const W = 320, H = 160, P = 12, lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
   const svg = $("#chart"), ns = "http://www.w3.org/2000/svg";
+  svg.replaceChildren();
   const add = (tag, attrs) => { const n = document.createElementNS(ns, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); svg.appendChild(n); return n; };
   svg.setAttribute("aria-label", "체중 " + fmt(first[1], 1) + "kg에서 " + fmt(last[1], 1) + "kg");
   for (const [v, y] of [[hi, P], [lo, H - P]]) {
@@ -66,25 +74,30 @@ view.onResult = (d) => {
   const plotW = W - 40;
   if (!d.groups) add("path", { class: "raw", d: linePath(vals, plotW, H, P, [lo, hi]) });
   add("path", { class: "avg", d: linePath(avg, plotW, H, P, [lo, hi]) });
-  const lastY = P + ((hi - avg[avg.length - 1]) * (H - 2 * P)) / (hi - lo);
-  add("circle", { class: "dot", cx: pts.length === 1 ? plotW / 2 : plotW - P, cy: lastY, r: 3 });
   const yOf = (v) => P + ((hi - v) * (H - 2 * P)) / (hi - lo);
+  add("circle", { class: "dot", cx: pts.length === 1 ? plotW / 2 : plotW - P, cy: yOf(avg[avg.length - 1]), r: 3 });
   const xOf = (i) => (pts.length === 1 ? plotW / 2 : P + (i * (plotW - 2 * P)) / (pts.length - 1));
   const cross = add("line", { class: "cross", y1: 0, y2: H, visibility: "hidden" });
   const pick = add("circle", { class: "pick", r: 4, visibility: "hidden" });
-  const at = (e) => {
-    const r = svg.getBoundingClientRect();
-    const i = nearestIndex(((e.clientX - r.left) * W) / r.width, pts.length, plotW, P);
-    for (const n of [cross, pick]) n.setAttribute("visibility", "visible");
-    cross.setAttribute("x1", xOf(i)); cross.setAttribute("x2", xOf(i));
-    pick.setAttribute("cx", xOf(i)); pick.setAttribute("cy", yOf(pts[i][1]));
-    head(i);
-  };
-  const off = () => { for (const n of [cross, pick]) n.setAttribute("visibility", "hidden"); head(-1); };
-  svg.addEventListener("pointerdown", at);
-  svg.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || e.buttons || e.pressure) at(e); });
-  for (const t of ["pointerleave", "pointerup", "pointercancel"]) svg.addEventListener(t, off);
+  chart = { pts, W, plotW, P, xOf, yOf, cross, pick, head };
 };
+function scrubAt(e) {
+  if (!chart) return;
+  const c = chart, r = $("#chart").getBoundingClientRect();
+  const i = nearestIndex(((e.clientX - r.left) * c.W) / r.width, c.pts.length, c.plotW, c.P);
+  for (const n of [c.cross, c.pick]) n.setAttribute("visibility", "visible");
+  c.cross.setAttribute("x1", c.xOf(i)); c.cross.setAttribute("x2", c.xOf(i));
+  c.pick.setAttribute("cx", c.xOf(i)); c.pick.setAttribute("cy", c.yOf(c.pts[i][1]));
+  c.head(i);
+}
+function scrubOff() {
+  if (!chart) return;
+  for (const n of [chart.cross, chart.pick]) n.setAttribute("visibility", "hidden");
+  chart.head(-1);
+}
+$("#chart").addEventListener("pointerdown", scrubAt);
+$("#chart").addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || e.buttons || e.pressure) scrubAt(e); });
+for (const t of ["pointerleave", "pointerup", "pointercancel"]) $("#chart").addEventListener(t, scrubOff);
 `,
 });
 
@@ -123,7 +136,7 @@ view.onResult = (d) => {
   const ul = $("#items"); ul.innerHTML = "";
   for (const it of d.saved) {
     const li = el("li"), left = el("div");
-    left.append(el("span", null, it.name + " "), el("span", "cap num", fmt(it.amount) + it.unit));
+    left.append(el("span", null, it.name + " "), el("span", "cap num", fmt(it.amount, it.amount % 1 ? 1 : 0) + it.unit));
     if (it.source === "web" && it.source_url) {
       const a = el("a", "cap src", (() => { try { return new URL(it.source_url).hostname; } catch { return "출처"; } })());
       a.href = it.source_url; a.addEventListener("click", (e) => { e.preventDefault(); openLink(it.source_url); });
@@ -144,7 +157,8 @@ view.onResult = (d) => {
     $("#left").classList.toggle("bad", over);
     for (const [k, label] of [["protein_g", "단백질"], ["carbs_g", "탄수화물"], ["fat_g", "지방"]]) {
       const c = el("div"), b = el("div", "bar"), i = el("i");
-      c.append(el("div", "cap", label), el("div", "num", fmt(d.day_total[k]) + " / " + fmt(d.target[k]) + "g"));
+      const left = d.remaining[k];
+      c.append(el("div", "cap", label), el("div", "num" + (left < 0 ? " bad" : ""), left < 0 ? fmt(-left) + "g 초과" : fmt(left) + "g 남음"));
       i.style.transform = "scaleX(" + Math.min(1, d.day_total[k] / (d.target[k] || 1)) + ")";
       b.classList.toggle("over", d.day_total[k] > d.target[k]);
       b.append(i); c.append(b); macros.append(c);
@@ -174,17 +188,17 @@ export const todayView = () => page({
 .stepper output small { font-size: var(--fs-caption); font-weight: 400; color: var(--text3); margin-left: 2px; }
 .settable { width: 100%; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .settable th { white-space: nowrap; font-size: var(--fs-caption); font-weight: 400; color: var(--text3); text-align: left; padding: 0 8px 4px; }
-.settable td { padding: 0 8px; height: 44px; border-top: 0.5px solid var(--line); }
+.settable td { padding: 0 8px; height: 48px; border-top: 0.5px solid var(--line); }
 .settable td.k { width: 40px; color: var(--text3); }
 .settable td.prev { color: var(--text3); font-size: var(--fs-caption); }
 .settable td.now { font-weight: 500; }
-.settable td.ok { width: 52px; padding: 4px 0; text-align: right; }
+.settable td.ok { width: 52px; padding: 2px 0; text-align: right; }
 .settable tr { cursor: pointer; }
 .settable tr.sel td { background: var(--bg2); }
 .settable tr.sel td:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
 .settable tr.sel td:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
 .settable tr.done td.now, .settable tr.done td.k { color: var(--text2); font-weight: 400; }
-.check { width: 44px; height: 36px; min-height: 36px; padding: 0; display: inline-grid; place-items: center; }
+.check { width: 44px; height: 44px; min-height: 44px; padding: 0; display: inline-grid; place-items: center; }
 .check.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .addset { width: 100%; margin-top: 4px; background: transparent; border: 0; color: var(--text2); }
 .timer { font-variant-numeric: tabular-nums; color: var(--text2); text-align: center; }
@@ -207,15 +221,16 @@ export const todayView = () => page({
 <main id="workout" class="stack" hidden>
   <div id="timer" class="timer" hidden><b id="rest">1:30</b></div>
   <div id="list"></div>
-  <form id="addform" class="add"><input id="newname" placeholder="종목 추가" maxlength="40" autocomplete="off" aria-label="종목 이름"><button aria-label="종목 추가">+</button></form>
+  <form id="addform" class="add"><input id="newname" placeholder="종목 추가" maxlength="${MAX_EXERCISE_CHARS}" autocomplete="off" aria-label="종목 이름"><button aria-label="종목 추가">+</button></form>
   <div class="actions"><button id="back">요약</button><button id="save" class="primary">저장</button></div>
   <p id="status" class="cap" role="status" style="margin-bottom:0"></p>
 </main>`,
   script: `
 const REST_SEC = 90;
+const LIMITS = ${JSON.stringify({ ...SET_LIMITS, entries: MAX_SET_ENTRIES })};
 let today = null, rows = [], restEnd = 0, timerId = 0;
 const store = { // the in-progress workout survives a reload of the card; storage may be blocked in the sandbox
-  key: () => "pt-chris-workout-" + (today && today.date),
+  key: () => "pt-chris-workout-" + seoulToday(),
   load() { try { return JSON.parse(localStorage.getItem(this.key())); } catch { return null; } },
   save() { try { localStorage.setItem(this.key(), JSON.stringify(rows)); } catch {} },
   clear() { try { localStorage.removeItem(this.key()); } catch {} },
@@ -239,7 +254,9 @@ view.onResult = (d) => {
   $("#weight").textContent = w.latest ? fmt(w.latest.weight_kg, 1) + "kg" : "–";
   $("#wchange").textContent = w.change_kg != null ? signed(w.change_kg) : "";
   const saved = store.load();
-  rows = Array.isArray(saved) && saved.every((r) => Array.isArray(r.sets)) ? saved : planRows(d.last_sets && d.last_sets.entries);
+  // Resume only a workout in progress (a set already checked today); otherwise start from the latest last_sets.
+  const resume = Array.isArray(saved) && saved.every((r) => Array.isArray(r.sets)) && saved.some((r) => r.sets.some((x) => x.done));
+  rows = resume ? saved : planRows(d.last_sets && d.last_sets.entries);
   show(rows.some((r) => r.sets.some((x) => x.done)) ? "workout" : "summary");
 };
 function show(which) {
@@ -270,8 +287,8 @@ function renderList() {
     if (cur) {
       const st = el("div", "steppers");
       st.append(
-        stepper("무게", cur.weight_kg ? fmt(cur.weight_kg, cur.weight_kg % 1 ? 1 : 0) : "맨몸", cur.weight_kg ? "kg" : "", (dv) => edit(cur, "weight_kg", stepValue(cur.weight_kg, dv, { min: 0, max: 1000 })), 2.5),
-        stepper("횟수", cur.reps, "회", (dv) => edit(cur, "reps", stepValue(cur.reps, dv, { min: 1, max: 1000 })), 1));
+        stepper("무게", cur.weight_kg ? fmt(cur.weight_kg, cur.weight_kg % 1 ? 1 : 0) : "맨몸", cur.weight_kg ? "kg" : "", (dv) => edit(cur, "weight_kg", stepValue(cur.weight_kg, dv, { min: LIMITS.weight_kg[0], max: LIMITS.weight_kg[1] })), 2.5),
+        stepper("횟수", cur.reps, "회", (dv) => edit(cur, "reps", stepValue(cur.reps, dv, { min: LIMITS.reps[0], max: LIMITS.reps[1] })), 1));
       card.append(st);
     }
     const t = el("table", "settable"), head = el("tr");
@@ -326,23 +343,30 @@ $("#addform").onsubmit = (e) => {
   $("#newname").value = "";
   store.save(); renderList();
 };
+// Saves with today's Korean date at the moment of saving (an old card in the chat history must not write to its own
+// day), in batches log_sets accepts. Each saved batch's sets are unchecked right away, so a failure later never
+// resends them; the card reports failure only when the host answers with an error.
 $("#save").onclick = async () => {
-  const args = setsArgs(today.date, rows.map((r) => ({ exercise: r.exercise, done: r.sets.filter((x) => x.done) })));
-  if (!args) return;
+  const batches = saveBatches(seoulToday(), rows, LIMITS.entries, LIMITS.sets[1]);
+  if (!batches.length) return;
   $("#save").disabled = true;
-  $("#status").textContent = "";
+  $("#status").textContent = "저장 중";
+  const said = [];
   try {
-    const r = await callTool("run_feature", { name: "log_sets", arguments: args });
-    if (r && r.isError) throw new Error(r.content && r.content[0] && r.content[0].text);
-    const said = (r.structuredContent && r.structuredContent.say) || saySets(args.entries);
+    for (const b of batches) {
+      const r = await callTool("run_feature", { name: "log_sets", arguments: b.args });
+      if (!r || r.isError) throw new Error((r && r.content && r.content[0] && r.content[0].text) || "error");
+      for (const [ri, si] of b.sets) rows[ri].sets[si].done = false;
+      store.save();
+      said.push((r.structuredContent && r.structuredContent.say) || saySets(b.args.entries));
+    }
     $("#status").textContent = "저장됨";
-    tellModel("사용자가 운동 카드에서 근력 세트를 저장함: " + said);
-    for (const r of rows) for (const x of r.sets) x.done = false;
-    store.clear(); renderList();
+    store.clear();
   } catch (e) {
-    $("#status").textContent = "저장 실패. 채팅으로 알려 주세요";
-    $("#save").disabled = false;
+    $("#status").textContent = "저장 실패. 남은 세트는 다시 저장할 수 있어요";
   }
+  if (said.length) tellModel("사용자가 운동 카드에서 근력 세트를 저장함: " + said.join(" "));
+  renderList();
 };
 `,
 });

@@ -26,7 +26,8 @@ export async function handleMcp(request, { env, userId, scopes }) {
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
   let msg;
   try { msg = await request.json(); } catch { return fail(null, -32700, "parse_error"); }
-  const { id, method, params = {} } = msg ?? {};
+  const { id, method } = msg ?? {};
+  const params = msg?.params ?? {};
   if (id === undefined) return new Response(null, { status: 202 }); // notification
 
   if (method === "initialize") {
@@ -49,7 +50,7 @@ export async function handleMcp(request, { env, userId, scopes }) {
     return reply(id, { resources: [...UI_RESOURCES].map(([uri, r]) => ({ uri, name: r.name, description: r.description, mimeType: UI_MIME })) });
   }
   if (method === "resources/read") {
-    if (typeof params.uri !== "string") return fail(id, -32602, "invalid_params");
+    if (typeof params.uri !== "string") return fail(id, -32602, "invalid_uri");
     const r = UI_RESOURCES.get(params.uri);
     if (!r) return fail(id, -32002, "resource_not_found");
     return reply(id, { contents: [{ uri: params.uri, mimeType: UI_MIME, text: r.html(), _meta: { ui: { prefersBorder: true } } }] });

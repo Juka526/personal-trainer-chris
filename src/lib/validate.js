@@ -167,6 +167,8 @@ export function validatePlanQuery(args) {
 export const MAX_SET_ENTRIES = 30;
 export const SET_ROWS_PER_DAY = 300;
 export const MAX_EXERCISE_CHARS = 60;
+// [min, max] per log_sets entry field; the workout card's steppers use the same values (#62).
+export const SET_LIMITS = { weight_kg: [0, 1000], reps: [1, 1000], sets: [1, 100] };
 // Control characters would flow back into the model's context verbatim.
 const isExercise = (v) => typeof v === "string" && v.trim().length >= 1 && [...v.trim()].length <= MAX_EXERCISE_CHARS && !/[\u0000-\u001f\u007f]/.test(v);
 const intIn = (min, max) => (v) => Number.isInteger(v) && v >= min && v <= max;
@@ -181,10 +183,10 @@ export function validateSets(args, now = new Date()) {
   const value = [];
   for (const e of args.entries) {
     if (!isExercise(e?.exercise)) return { ok: false, error: "invalid_exercise" };
-    if (!num(0, 1000)(e.weight_kg)) return { ok: false, error: "invalid_weight_kg" };
-    if (!intIn(1, 1000)(e.reps)) return { ok: false, error: "invalid_reps" };
+    if (!num(...SET_LIMITS.weight_kg)(e.weight_kg)) return { ok: false, error: "invalid_weight_kg" };
+    if (!intIn(...SET_LIMITS.reps)(e.reps)) return { ok: false, error: "invalid_reps" };
     const sets = e.sets ?? 1;
-    if (!intIn(1, 100)(sets)) return { ok: false, error: "invalid_sets" };
+    if (!intIn(...SET_LIMITS.sets)(sets)) return { ok: false, error: "invalid_sets" };
     value.push({ exercise: e.exercise.trim(), weight_kg: e.weight_kg, reps: e.reps, sets });
   }
   return { ok: true, value: { date: args.date, entries: value } };

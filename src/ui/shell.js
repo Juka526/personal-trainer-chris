@@ -1,6 +1,6 @@
 // #62: shared page shell for the MCP Apps views: theme tokens, base styles and the ui/* postMessage bridge.
 // No SDK and no network: the whole view is one inline HTML string, so CSP needs no extra domains.
-import { movingAvg, linePath, stepValue, setsArgs, saySets, sayToday, nearestIndex, planRows } from "./logic.js";
+import { movingAvg, linePath, stepValue, saveBatches, seoulToday, saySets, sayToday, nearestIndex, planRows } from "./logic.js";
 
 // Structure colors come from the host (--color-*, Claude and ChatGPT both send them); the fallbacks are used where
 // the host sends none, light by default and dark by prefers-color-scheme or the host theme.
@@ -85,12 +85,14 @@ const view = { onResult: null, context: {} };
 let rpcId = 0;
 const pending = new Map();
 const post = (m) => window.parent.postMessage(Object.assign({ jsonrpc: "2.0" }, m), "*");
-function request(method, params) {
+// timeoutMs 0 waits for the host's answer however long it takes: a write may sit behind a user approval, and giving up
+// early would invite a retry of a call that still succeeds (duplicate sets, PR 63 review).
+function request(method, params, timeoutMs = 20000) {
   const id = ++rpcId;
   post({ id, method, params });
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    setTimeout(() => { if (pending.delete(id)) reject(new Error("timeout")); }, 20000);
+    if (timeoutMs) setTimeout(() => { if (pending.delete(id)) reject(new Error("timeout")); }, timeoutMs);
   });
 }
 const notify = (method, params) => post({ method, params });
@@ -110,6 +112,14 @@ function applyContext(c) {
 }
 function deliver(result) {
   if (!result || !view.onResult) return;
+  if (result.isError) { // too_many_rows, rate_limited, ...: say so instead of leaving an empty card
+    const skel = document.getElementById("skel"); if (skel) skel.hidden = true;
+    for (const m of document.querySelectorAll("main")) m.hidden = true;
+    let p = document.getElementById("tool-error");
+    if (!p) { p = document.createElement("p"); p.id = "tool-error"; p.className = "muted"; document.body.appendChild(p); }
+    p.textContent = "불러오지 못했어요 · " + String((result.content && result.content[0] && result.content[0].text) || "").split(":")[0];
+    return;
+  }
   let data = result.structuredContent;
   if (!data) { try { data = JSON.parse(result.content[0].text); } catch { data = null; } }
   view.onResult(data, result);
@@ -126,7 +136,7 @@ window.addEventListener("message", (e) => {
   if (m.method === "ui/notifications/host-context-changed") return applyContext(m.params);
   if (m.method === "ui/resource-teardown" || m.method === "ping") return post({ id: m.id, result: {} });
 });
-const callTool = (name, args) => request("tools/call", { name, arguments: args });
+const callTool = (name, args) => request("tools/call", { name, arguments: args }, 0);
 const openLink = (url) => request("ui/open-link", { url }).catch(() => {});
 const tellModel = (text) => request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
 new ResizeObserver(() => notify("ui/notifications/size-changed", { height: Math.ceil(document.body.getBoundingClientRect().height) }))
@@ -144,7 +154,7 @@ const md = (iso) => Number(iso.slice(5, 7)) + "월 " + Number(iso.slice(8, 10)) 
 `;
 
 // Inlined copies of the pure functions the server also uses (tested in test/ui.test.js).
-const LOGIC = [movingAvg, linePath, stepValue, setsArgs, saySets, sayToday, nearestIndex, planRows].map((f) => f.toString()).join("\n");
+const LOGIC = [movingAvg, linePath, stepValue, saveBatches, seoulToday, saySets, sayToday, nearestIndex, planRows].map((f) => f.toString()).join("\n");
 
 export const page = ({ title, css = "", body, script }) => `<!doctype html>
 <html lang="ko">

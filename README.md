@@ -71,6 +71,12 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `get_set_history`(feature, 읽기 전용): 오늘을 포함한 최근 N일(UTC 날짜 기준, 기본 30, 최대 365)의 기록을 오래된 순으로 돌려주고 `volume_kg`(무게×횟수×세트)를 함께 준다. `exercise`는 이름 일부로 거르고 `%`·`_`는 문자 그대로 찾는다. 1000행을 넘으면 `too_many_rows`다.
 - 워치나 건강 앱의 운동 기록(`workouts`, #16)과는 자동으로 매칭하지 않는다. 같은 날짜면 모델이 함께 보여 준다. 계정을 삭제하면 같이 지워진다.
 
+## 채팅 안 UI 카드 (MCP Apps, #62)
+- `get_body_history`·`log_meal`·`get_today`가 `tools/list`의 `_meta.ui.resourceUri`로 카드(`ui://pt-chris/{weight,meal,today}.html`)를 가리킨다. 호스트는 `resources/read`로 HTML을 받아 채팅 안에 그린다. 지원: Claude 웹·데스크톱·모바일, ChatGPT. UI를 못 그리는 클라이언트는 기존 텍스트 응답을 그대로 쓴다
+- 기존 도구에 `_meta`만 붙었으므로, 배포 후 카드가 안 보이면 커넥터를 다시 연결한다
+- 운동 카드(`get_today`)는 세트 표로 기록하고, 저장할 때 `run_feature log_sets`를 부른다. 날짜는 저장 순간의 한국 날짜, 30줄이 넘으면 나눠 보낸다
+- Apple Watch Claude 앱은 카드 렌더가 확인되지 않아 `get_today`·`log_sets`의 `say` 한 줄로 음성 응답한다
+
 ## 음식 영양 DB (`search_food`)
 - `search_food`는 전용 도구다(`tools/list`에 있음, #38). 처음에는 feature였는데, Claude가 도구 목록의 이름과 설명을 보고 웹 검색을 골라서 바꿨다. 이 변경을 반영하려면 커넥터를 한 번 다시 연결해야 한다. `run_feature`로도 계속 실행된다.
 - 출처: 식품의약품안전처 「전국통합식품영양성분정보(음식)표준데이터」, 공공데이터포털 https://www.data.go.kr/data/15100070/standard.do

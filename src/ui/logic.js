@@ -1,11 +1,13 @@
-// #62: pure view logic. The server imports it (say lines) and src/ui/index.js inlines the same functions into the
-// MCP Apps views with Function#toString, so keep every function self-contained: no imports, no outer references.
+// #62: pure view logic. The server imports it (say lines) and src/ui/shell.js (LOGIC) inlines the same functions into
+// the MCP Apps views with Function#toString, so keep every function self-contained: no imports, no outer references.
 
-// Trailing average over up to n points, rounded to 0.1.
-export function movingAvg(values, n) {
+// Trailing average over the last n calendar days for each point (dates YYYY-MM-DD, sorted), rounded to 0.1.
+export function movingAvg(dates, values, n) {
   return values.map((_, i) => {
-    const w = values.slice(Math.max(0, i - n + 1), i + 1);
-    return Math.round((w.reduce((s, x) => s + x, 0) / w.length) * 10) / 10;
+    const end = Date.parse(dates[i]);
+    let sum = 0, count = 0;
+    for (let j = i; j >= 0 && end - Date.parse(dates[j]) < n * 86400000; j--) { sum += values[j]; count++; }
+    return Math.round((sum / count) * 10) / 10;
   });
 }
 
@@ -25,20 +27,33 @@ export function stepValue(value, delta, { min, max }) {
   return Math.min(max, Math.max(min, Math.round((value + delta) * 100) / 100));
 }
 
-// Workout card rows [{exercise, done: [{weight_kg, reps}]}] -> log_sets arguments, or null when nothing was done.
-// Each set keeps the weight and reps it was done with; consecutive equal sets merge into one entry with `sets`.
-export function setsArgs(date, rows) {
-  const entries = [];
-  for (const r of rows) {
+// Set table rows [{exercise, sets: [{weight_kg, reps, done}]}] -> log_sets calls. Each done set keeps its own weight and
+// reps; consecutive equal sets merge into one entry (at most maxSets each). Batches hold at most `max` entries, and
+// each lists the [row, set] positions it saves so the card can clear exactly those after a success.
+export function saveBatches(date, rows, max, maxSets = 100) {
+  const batches = [];
+  let cur = null;
+  rows.forEach((r, ri) => {
     const exercise = String(r.exercise ?? "").trim();
-    if (!exercise) continue;
-    for (const s of r.done ?? []) {
-      const prev = entries[entries.length - 1];
-      if (prev && prev.exercise === exercise && prev.weight_kg === s.weight_kg && prev.reps === s.reps) prev.sets += 1;
-      else entries.push({ exercise, weight_kg: s.weight_kg, reps: s.reps, sets: 1 });
-    }
-  }
-  return entries.length ? { date, entries } : null;
+    if (!exercise) return;
+    let prev = null;
+    (r.sets ?? []).forEach((s, si) => {
+      if (!s.done) return;
+      if (!(prev && prev.weight_kg === s.weight_kg && prev.reps === s.reps && prev.sets < maxSets)) {
+        if (!cur || cur.args.entries.length >= max) { cur = { args: { date, entries: [] }, sets: [] }; batches.push(cur); }
+        prev = { exercise, weight_kg: s.weight_kg, reps: s.reps, sets: 0 };
+        cur.args.entries.push(prev);
+      }
+      prev.sets += 1;
+      cur.sets.push([ri, si]);
+    });
+  });
+  return batches;
+}
+
+// Today's date in Korea (UTC+9), the same rule as the server's seoulDate, computed when the user saves.
+export function seoulToday(now = new Date()) {
+  return new Date(now.getTime() + 9 * 3600000).toISOString().slice(0, 10);
 }
 
 // get_today last_sets.entries -> the workout card's set table: one card per exercise (first-seen order), one row

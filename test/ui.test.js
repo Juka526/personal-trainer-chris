@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
 import { UI_MIME, UI_RESOURCES } from "../src/ui/index.js";
-import { movingAvg, linePath, stepValue, setsArgs, sayToday, saySets, nearestIndex, planRows } from "../src/ui/logic.js";
-import { seoulDate } from "../src/lib/validate.js";
+import { movingAvg, linePath, stepValue, saveBatches, sayToday, saySets, nearestIndex, planRows, seoulToday } from "../src/ui/logic.js";
+import { seoulDate, validateSets, SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS } from "../src/lib/validate.js";
 import { d1 } from "./d1.js";
 
 // #62: MCP Apps. UI resources linked from tools, structuredContent next to the unchanged text, voice `say` lines.
@@ -124,10 +124,11 @@ test("log_sets answers with a short spoken line for voice clients (Apple Watch)"
 });
 
 // --- pure view logic, shared by the server and the inlined view script ---
-test("movingAvg: trailing average over up to n points, rounded to 0.1", () => {
-  assert.deepEqual(movingAvg([], 7), []);
-  assert.deepEqual(movingAvg([80, 81, 82], 2), [80, 80.5, 81.5]);
-  assert.deepEqual(movingAvg([80, 80.1, 80.3], 7), [80, 80.1, 80.1]);
+test("movingAvg: trailing average over the last n calendar days (not n measurements), rounded to 0.1", () => {
+  assert.deepEqual(movingAvg([], [], 7), []);
+  assert.deepEqual(movingAvg(["2026-12-01", "2026-12-02", "2026-12-03"], [80, 81, 82], 2), [80, 80.5, 81.5]);
+  // a sparse logger: 11-01 falls outside the 7-day window of 11-20
+  assert.deepEqual(movingAvg(["2026-11-01", "2026-11-15", "2026-11-20"], [84, 80, 81], 7), [84, 80, 80.5]);
 });
 
 test("linePath: SVG path inside the box, higher values drawn higher, flat and single series stay centered", () => {
@@ -153,17 +154,63 @@ test("stepValue: plate steps, clamped, no float drift", () => {
   assert.equal(stepValue(1, -1, { min: 1, max: 1000 }), 1);
 });
 
-test("setsArgs: each done set keeps its own weight and reps; consecutive equal sets merge into one entry", () => {
-  assert.deepEqual(setsArgs("2026-12-04", [
-    { exercise: " 벤치프레스 ", done: [{ weight_kg: 60, reps: 10 }, { weight_kg: 60, reps: 10 }, { weight_kg: 62.5, reps: 8 }, { weight_kg: 60, reps: 10 }] },
-    { exercise: "스쿼트", done: [] },
-    { exercise: "", done: [{ weight_kg: 20, reps: 10 }] },
-  ]), { date: "2026-12-04", entries: [
+const row = (exercise, ...done) => ({ exercise, sets: done.map(([weight_kg, reps, ok = true]) => ({ weight_kg, reps, done: ok })) });
+
+test("saveBatches: each done set keeps its own weight and reps; consecutive equal sets merge; each batch knows its sets", () => {
+  const batches = saveBatches("2026-12-04", [
+    row(" 벤치프레스 ", [60, 10], [60, 10], [62.5, 8], [62.5, 8, false], [60, 10]),
+    row("스쿼트", [80, 5, false]),
+    row("", [20, 10]),
+  ], 30);
+  assert.deepEqual(batches, [{ args: { date: "2026-12-04", entries: [
     { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 },
     { exercise: "벤치프레스", weight_kg: 62.5, reps: 8, sets: 1 },
-    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 1 }] });
-  assert.equal(setsArgs("2026-12-04", []), null);
-  assert.equal(setsArgs("2026-12-04", [{ exercise: "스쿼트", done: [] }]), null);
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 1 }] }, sets: [[0, 0], [0, 1], [0, 2], [0, 4]] }]);
+  assert.deepEqual(saveBatches("2026-12-04", [], 30), []);
+  assert.deepEqual(saveBatches("2026-12-04", [row("스쿼트", [80, 5, false])], 30), []);
+});
+
+test("saveBatches: more entries than log_sets takes in one call split into batches that each pass validateSets", () => {
+  // 7 exercises x 5 sets of a pyramid = 35 entries, over MAX_SET_ENTRIES (review on PR 63)
+  const rows = Array.from({ length: 7 }, (_, i) => row("종목" + i, [60, 10], [62.5, 9], [65, 8], [67.5, 8], [70, 7]));
+  const batches = saveBatches("2026-12-04", rows, MAX_SET_ENTRIES);
+  assert.deepEqual(batches.map((b) => b.args.entries.length), [30, 5]);
+  for (const b of batches) assert.equal(validateSets(b.args, new Date("2026-12-04T03:00:00Z")).ok, true);
+  assert.equal(batches.flatMap((b) => b.sets).length, 35);
+  // a run of equal sets never exceeds the per-entry sets limit
+  const many = saveBatches("2026-12-04", [row("플랭크", ...Array(150).fill([0, 1]))], MAX_SET_ENTRIES);
+  assert.deepEqual(many[0].args.entries.map((e) => e.sets), [SET_LIMITS.sets[1], 50]);
+});
+
+test("seoulToday: the view's own copy of the Korean date matches the server's seoulDate", () => {
+  for (const t of ["2026-12-04T14:59:59Z", "2026-12-04T15:00:00Z", "2026-12-31T20:00:00Z", "2026-03-01T00:00:00Z"]) {
+    assert.equal(seoulToday(new Date(t)), seoulDate(new Date(t)));
+  }
+});
+
+test("today view saves with the date at save time, never the card's date, and only fails on a host error", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /saveBatches\(seoulToday\(\)/);
+  assert.doesNotMatch(html, /setsArgs\(today\.date/);
+  assert.match(html, /callTool = \(name, args\) => request\("tools\/call", \{ name, arguments: args \}, 0\)/);
+});
+
+test("view input limits come from validate.js, not hand copies", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, new RegExp(`maxlength="${MAX_EXERCISE_CHARS}"`));
+  assert.ok(html.includes(`const LIMITS = ${JSON.stringify({ ...SET_LIMITS, entries: MAX_SET_ENTRIES })};`));
+  assert.match(html, /\.check \{[^}]*height: 44px/);
+});
+
+test("a tool error shows a short message instead of an empty card", () => {
+  for (const uri of Object.values(URIS)) assert.match(UI_RESOURCES.get(uri).html(), /result\.isError/);
+});
+
+test("resources/read with params: null is invalid_uri, not a crash", async () => {
+  const r = await (await handleMcp(new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: null }) }),
+    { env: { DB: setup() }, userId: "u1", scopes: ALL })).json();
+  assert.equal(r.error.code, -32602);
+  assert.equal(r.error.message, "invalid_uri");
 });
 
 test("planRows: last session's entries become one row per set, grouped by exercise, with last time's values shown", () => {
