@@ -2,12 +2,13 @@
 // (test/app-payload.test.js checks the result against the server's own validateIngest).
 // Input, the same from Health Connect (health.android.js) and HealthKit (health.ios.js):
 //   steps [{date, count}]  (already summed per local date by the platform, which de-duplicates sources)
-//   sleep [{start, end}]   weights [{time, kg}]   workouts [{id, type, start, end, source?}]
+//   sleep [{start, end}]   weights [{time, kg}]   workouts [{id, type, start, end, source?, distance_km?, energy_kcal?}]
 // Limits mirror src/lib/validate.js (the app bundle can't import server code; the test keeps them equal).
 // Out-of-range values are dropped and workouts capped, so one odd record can't fail the whole sync.
 export const LIMITS = {
   ranges: { weight_kg: [20, 300], steps: [0, 100000], sleep_hours: [0, 24] },
   chars: { external_id: 100, type: 50, source_app: 60 },
+  workoutRanges: { distance_km: [0, 1000], energy_kcal: [0, 20000] },
   maxWorkouts: 100,
 };
 
@@ -41,7 +42,10 @@ const EVENING_SHIFT_MS = 6 * 3600000;
 export const sleepDay = (end) => localDate(new Date(end).getTime() + EVENING_SHIFT_MS);
 const round2 = (x) => Math.round(x * 100) / 100;
 const inRange = (x, [min, max]) => Number.isFinite(x) && x >= min && x <= max;
-const { ranges, chars } = LIMITS;
+const { ranges, chars, workoutRanges } = LIMITS;
+// Distance and calories are optional: an odd value drops only that field, never the workout.
+const totals = (w) => Object.fromEntries(Object.entries(workoutRanges)
+  .filter(([key, range]) => inRange(w[key], range)).map(([key]) => [key, round2(w[key])]));
 const ms = (t) => new Date(t).getTime();
 
 export function buildPayload({ steps = [], sleep = [], weights = [], workouts = [] }) {
@@ -83,6 +87,7 @@ export function buildPayload({ steps = [], sleep = [], weights = [], workouts = 
       type: workoutType(w.type).slice(0, chars.type),
       start_at: new Date(w.start).toISOString(),
       end_at: new Date(w.end).toISOString(),
+      ...totals(w),
       ...(w.source ? { source_app: String(w.source).slice(0, chars.source_app) } : {}),
     }));
 
