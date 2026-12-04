@@ -27,13 +27,19 @@ function run(body, rules, metricKeys) {
 export const HEALTH_RANGES = { weight_kg: [20, 300], steps: [0, 100000], sleep_hours: [0, 24] };
 export const WORKOUT_MAX_CHARS = { external_id: 100, type: 50, source_app: 60 };
 
-export function validateHealth(body) {
+// Dates are the user's local date, so up to tomorrow in UTC; later is a mistaken year (e.g. a Shortcut "YYYY"
+// week-year in late December) that would otherwise be the latest weight forever (review #54, same rule as validateSets).
+export function validateHealth(body, now = new Date()) {
   const r = HEALTH_RANGES;
-  return run(
+  const latest = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
+  const day = (v) => isRealDate(v) && v <= latest;
+  const v = run(
     body,
-    { date: isRealDate, weight_date: isRealDate, weight_kg: num(...r.weight_kg), steps: num(...r.steps), sleep_hours: num(...r.sleep_hours) },
+    { date: day, weight_date: day, weight_kg: num(...r.weight_kg), steps: num(...r.steps), sleep_hours: num(...r.sleep_hours) },
     ["weight_kg", "steps", "sleep_hours"],
   );
+  if (v.ok && v.value.weight_date > v.value.date) return { ok: false, error: "invalid_weight_date" };
+  return v;
 }
 
 // Profile card and set_profile / log_body_measurement share these (#73): age bounds the birth year, kg is a weight.

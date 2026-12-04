@@ -179,6 +179,16 @@ test("get_profile: health sync weight dated by weight_date, not the row date (#5
   assert.equal(q.weight_date, "2026-12-05");
 });
 
+test("get_profile: a stored future-dated synced weight is ignored (review #54)", async () => {
+  const db = setup();
+  weigh(db, "u1", "2026-12-02", 80);
+  synced(db, "u1", "2099-12-28", 90, "2099-12-28"); // stored before the ingest date check existed
+  synced(db, "u1", "2026-12-01", 81, "2099-12-28");
+  const p = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(p.weight_kg, 80);
+  assert.equal(p.weight_source, "body_measurement");
+});
+
 test("get_profile: other users' synced weight is not used (#52)", async () => {
   const db = setup();
   synced(db, "u2", "2026-12-03", 60);

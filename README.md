@@ -60,7 +60,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 `tools/call` 한 번마다 D1 `usage_events`에 도구 이름과 시각만 1행 남긴다(인자·결과·건강 수치는 남기지 않음). `run_feature`는 실행한 feature 이름으로 남고, 거부된 이름(파괴적 기능, gateway, 없는 이름)은 `run_feature`로 남는다. 성공·실패 모두 남고, 알 수 없는 도구 이름은 남기지 않는다. 기록이 실패해도 도구 호출은 그대로 진행된다. 계정 삭제 시 함께 지워진다. 조회(사용자 식별값은 세기만 하고 보지 않는다):
 ```
 # 주간 활성 사용자(최근 8주, 월요일 시작 UTC)
-./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT date(created_at, '-6 days', 'weekday 1') AS week, COUNT(DISTINCT user_id) AS wau FROM usage_events WHERE created_at >= date('now', '-56 days') GROUP BY week ORDER BY week"
+./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT date(created_at, '-6 days', 'weekday 1') AS week, COUNT(DISTINCT user_id) AS wau FROM usage_events WHERE created_at >= date('now', '-6 days', 'weekday 1', '-49 days') GROUP BY week ORDER BY week"
 # 최근 7일 도구별 호출 수와 사용자 수
 ./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT tool_name, COUNT(*) AS calls, COUNT(DISTINCT user_id) AS users FROM usage_events WHERE created_at >= date('now', '-7 days') GROUP BY tool_name ORDER BY calls DESC"
 ```

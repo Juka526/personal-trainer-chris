@@ -81,7 +81,7 @@ function summarize(rows, group) {
 
 // Stored profile + age (current year - birth year) + latest weight. Weight comes from whichever is newer:
 // body_measurements (typed or read from a screenshot in chat) or health_daily (Apple Health / Health Connect
-// sync, dated by weight_date when the sync sent one). Same date: body_measurements wins, the user confirmed it (#52).
+// sync, dated by weight_date when the sync sent one; dates past tomorrow are ignored). Same date: body_measurements wins, the user confirmed it (#52).
 async function loadProfile(db, userId) {
   const p = await db.prepare("SELECT sex, birth_year, height_cm, activity, goal FROM profiles WHERE user_id = ?").bind(userId).first();
   const m = await db.prepare(
@@ -90,6 +90,7 @@ async function loadProfile(db, userId) {
   ).bind(userId).first();
   const h = await db.prepare(
     `SELECT weight_kg, COALESCE(weight_date, date) AS date FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
+       AND COALESCE(weight_date, date) <= date('now', '+1 day')
      ORDER BY COALESCE(weight_date, date) DESC, date DESC LIMIT 1`,
   ).bind(userId).first();
   const w = h && (!m || h.date > m.date) ? { ...h, source: "health_sync" } : m ? { ...m, source: "body_measurement" } : null;
