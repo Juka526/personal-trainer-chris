@@ -28,7 +28,7 @@ export async function readHealth(days) {
 
   const [stepStats, sleepSamples, weightSamples, workouts] = await Promise.all([
     queryStatisticsCollectionForQuantity(STEPS, ["cumulativeSum"], start, { day: 1 }, { filter: filter(), unit: "count" }),
-    // From a day earlier so the first night is whole; fromHealthKit drops nights that ended before `start`.
+    // From a day earlier so the first night is whole; fromHealthKit drops sleep days before `start`.
     queryCategorySamples(SLEEP, { limit: 0, filter: filter(new Date(start.getTime() - DAY_MS)) }),
     queryQuantitySamples(WEIGHT, { limit: 0, unit: "kg", filter: filter() }),
     queryWorkoutSamples({ limit: 0, filter: filter() }),

@@ -2,7 +2,7 @@
 // (test/app-payload.test.js checks the result against the server's own validateIngest).
 // Input, the same from Health Connect (health.android.js) and HealthKit (health.ios.js):
 //   steps [{date, count}]  (already summed per local date by the platform, which de-duplicates sources)
-//   sleep [{start, end, wake?}] (wake: end of the whole night when a night arrives in pieces)   weights [{time, kg}]   workouts [{id, type, start, end, source?}]
+//   sleep [{start, end}]   weights [{time, kg}]   workouts [{id, type, start, end, source?}]
 // Limits mirror src/lib/validate.js (the app bundle can't import server code; the test keeps them equal).
 // Out-of-range values are dropped and workouts capped, so one odd record can't fail the whole sync.
 export const LIMITS = {
@@ -34,6 +34,11 @@ export const workoutType = (name) => {
   const snake = String(name).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
   return WORKOUT_ALIASES[snake] ?? snake;
 };
+// The "sleep day" a sleep sample counts toward: the local date of its end, except that anything ending after
+// 18:00 counts toward the next day (the night you are going into). No night-grouping guesswork: a night broken by
+// a long awake stretch, or split into stages around midnight, still lands on the date you wake up.
+const EVENING_SHIFT_MS = 6 * 3600000;
+export const sleepDay = (end) => localDate(new Date(end).getTime() + EVENING_SHIFT_MS);
 const round2 = (x) => Math.round(x * 100) / 100;
 const inRange = (x, [min, max]) => Number.isFinite(x) && x >= min && x <= max;
 const { ranges, chars } = LIMITS;
@@ -47,12 +52,12 @@ export function buildPayload({ steps = [], sleep = [], weights = [], workouts = 
     const n = Math.round(s.count);
     if (inRange(n, ranges.steps)) day(s.date).steps = n;
   }
-  // A night counts on the date you wake up. Two apps often write the same night, so overlapping sessions of a
-  // wake date are merged before summing (steps get the same de-duplication from the platform's aggregate).
+  // Two apps often write the same night, so overlapping sleep of a sleep day is merged before summing
+  // (steps get the same de-duplication from the platform's aggregate).
   const sleepByDate = new Map();
   for (const s of [...sleep].sort((a, b) => ms(a.start) - ms(b.start))) {
     if (!(ms(s.end) > ms(s.start))) continue;
-    const date = localDate(s.wake ?? s.end);
+    const date = sleepDay(s.end);
     const spans = sleepByDate.get(date) ?? sleepByDate.set(date, []).get(date);
     const last = spans.at(-1);
     if (last && ms(s.start) <= last[1]) last[1] = Math.max(last[1], ms(s.end));

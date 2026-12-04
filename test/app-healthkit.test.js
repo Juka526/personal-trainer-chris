@@ -102,15 +102,40 @@ test("workout types: iOS and Android names for the same sport become one name", 
   assert.equal(body.workouts[0].type, "strength_training");
 });
 
-test("sleep: a separate nap is not joined to the night through an 'in bed' sample", () => {
+// Review of fed412a: no night-grouping heuristics. A sleep sample belongs to the "sleep day" of its end time, where
+// anything ending after 18:00 counts toward the next day (the night you are going into).
+test("sleep day: a night broken by a long awake stretch still lands on one date", () => {
   const n = fromHealthKit({
     sleepSamples: [
-      sl(3, "2026-12-01T11:00:00Z", "2026-12-01T12:00:00Z"), // watch nap 20:00-21:00 KST 12-01
-      sl(0, "2026-12-01T12:30:00Z", "2026-12-01T23:00:00Z"), // iPhone in bed 21:30-08:00
-      sl(3, "2026-12-01T14:30:00Z", "2026-12-01T22:00:00Z"), // night 23:30-07:00
+      sl(3, "2026-11-30T14:00:00Z", "2026-11-30T22:00:00Z"), // 23:00-07:00 KST
+      sl(3, "2026-12-01T13:00:00Z", "2026-12-01T14:30:00Z"), // 22:00-23:30
+      sl(2, "2026-12-01T14:30:00Z", "2026-12-01T16:00:00Z"), // awake 23:30-01:00
+      sl(4, "2026-12-01T16:00:00Z", "2026-12-01T22:00:00Z"), // 01:00-07:00
     ],
   }, ACTIVITY);
-  assert.deepEqual(buildPayload(n).days, [{ date: "2026-12-01", sleep_hours: 1 }, { date: "2026-12-02", sleep_hours: 7.5 }]);
+  assert.deepEqual(buildPayload(n).days, [{ date: "2026-12-01", sleep_hours: 8 }, { date: "2026-12-02", sleep_hours: 7.5 }]);
+});
+
+test("sleep day: an afternoon nap stays on its day; a lone 'in bed' can't move it", () => {
+  const n = fromHealthKit({
+    sleepSamples: [
+      sl(3, "2026-12-01T05:00:00Z", "2026-12-01T06:00:00Z"), // nap 14:00-15:00 KST 12-01
+      sl(0, "2026-12-01T12:30:00Z", "2026-12-01T13:20:00Z"), // in bed 21:30-22:20, no asleep overlap
+      sl(3, "2026-12-01T14:00:00Z", "2026-12-01T22:00:00Z"), // night 23:00-07:00
+    ],
+  }, ACTIVITY);
+  // stages exist for 12-02, so its lone in-bed sample is not counted
+  assert.deepEqual(buildPayload(n).days, [{ date: "2026-12-01", sleep_hours: 1 }, { date: "2026-12-02", sleep_hours: 8 }]);
+});
+
+test("steps: statistics before the sync window are dropped (they would overwrite a full day with a sliver)", () => {
+  const n = fromHealthKit({
+    stepStats: [
+      { startDate: d("2026-11-29T15:00:00Z"), sumQuantity: { unit: "count", quantity: 30 } }, // 11-30 KST: day before the window
+      { startDate: d("2026-11-30T15:00:00Z"), sumQuantity: { unit: "count", quantity: 9000 } },
+    ],
+  }, ACTIVITY, d("2026-11-30T15:00:00Z"));
+  assert.deepEqual(n.steps, [{ date: "2026-12-01", count: 9000 }]);
 });
 
 test("steps: a statistic without startDate is skipped instead of failing the whole sync", () => {

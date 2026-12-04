@@ -3,7 +3,7 @@
 import {
   aggregateGroupByPeriod, ExerciseType, getGrantedPermissions, getSdkStatus, initialize, readRecords, requestPermission, SdkAvailabilityStatus,
 } from "react-native-health-connect";
-import { syncStart } from "./payload";
+import { localDate, sleepDay, syncStart } from "./payload";
 
 const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession"];
 const EXERCISE_NAME = Object.fromEntries(Object.entries(ExerciseType).map(([name, n]) => [n, name]));
@@ -51,7 +51,7 @@ export async function readHealth(days) {
   ]);
   return {
     steps,
-    sleep: sleep.filter((r) => new Date(r.endTime) >= start).map((r) => ({ start: r.startTime, end: r.endTime })),
+    sleep: sleep.filter((r) => sleepDay(r.endTime) >= localDate(start)).map((r) => ({ start: r.startTime, end: r.endTime })),
     weights: weights.map((r) => ({ time: r.time, kg: r.weight.inKilograms })),
     workouts: workouts.map((r) => ({
       id: r.metadata?.id, type: EXERCISE_NAME[r.exerciseType] ?? "OTHER_WORKOUT" /* payload.js workoutType() unifies names with iOS */, start: r.startTime, end: r.endTime, source: r.metadata?.dataOrigin,
