@@ -430,3 +430,17 @@ test("coach card asks through ui/message, shows the sentence when refused, and r
   assert.match(html, /coachPrompt\(/);
   for (const t of ["0.8", "1.3", "1.5"]) assert.ok(html.includes(">" + t + "<"), t);
 });
+
+test("topLifts: the card's strength rows are the biggest moves first, then the rest, at most n (review #84)", async () => {
+  const { topLifts } = await import("../src/ui/logic.js");
+  const ex = [
+    { exercise: "a", best_e1rm_14d: 50, change_pct: 1, last_date: "2026-12-05" },
+    { exercise: "b", best_e1rm_14d: 80, change_pct: -9, last_date: "2026-12-01" },
+    { exercise: "c", best_e1rm_14d: 60, change_pct: null, last_date: "2026-12-04" },
+    { exercise: "d", best_reps_14d: 20, best_reps_prev_14d: null, last_date: "2026-12-05" },
+    { exercise: "e", best_e1rm_14d: 70, change_pct: 5, last_date: "2026-11-30" },
+  ];
+  assert.deepEqual(topLifts(ex, 3).map((x) => x.exercise), ["b", "e", "a"]);
+  assert.deepEqual(topLifts(ex, 9).map((x) => x.exercise), ["b", "e", "a", "c"]);
+  assert.deepEqual(topLifts(undefined, 3), []);
+});

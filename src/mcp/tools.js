@@ -1,11 +1,11 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, validateCoachQuery, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
 import { coachingStatus } from "./coaching.js";
-import { COACH_IDS, pickCoach, coachView } from "./coaches.js";
+import { COACH_IDS, pickCoach, coachReport } from "./coaches.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -749,14 +749,15 @@ export const TOOLS = [
     // A direct tool, not a feature (#93, user decision): the coach card is MCP Apps UI, and only tools/list entries
     // carry _meta.ui; a feature answered through run_feature would show no card.
     description:
-      "The user's coach, for '요즘 내 운동 어때?', '코치 불러줘', '이번 주 더 해도 돼?', '정체기야?' or before changing a plan. The saved goal picks the coach (cut = 감량 코치, maintain = 건강·체력 코치, bulk = 근성장 코치; no goal = 건강·체력 코치 and a goal_missing signal); pass `coach` only when the user asks for a different one. Computed from the user's own data: load (workout minutes last 7 days vs weekly average of 28 days = acwr, flag low/ok/high/spike/no_data), strength (best estimated 1RM per exercise, last 14 days vs the 14 before; best reps for bodyweight), recovery (days since last session, active days, 7-day sleep if synced), body (14-day weight change, weekly rate as % of body weight), nutrition (last 7 logged days vs target). `signals` are already ranked by this coach, each with a Korean message and level (warn/good/info): base advice on them in that order, do not contradict them, and say which data is missing instead of guessing. Speak as the coach: follow `coach.brief`, start from its mission. Pass on the disclaimer when giving training or diet changes.",
+      "The user's coach, for '요즘 내 운동 어때?', '코치 불러줘', '이번 주 더 해도 돼?', '정체기야?' or before changing a plan. The saved goal picks the coach (cut = 감량 코치, maintain = 건강·체력 코치, bulk = 근성장 코치; no goal = 건강·체력 코치 and a goal_missing signal); pass `coach` only when the user asks for a different one. Computed from the user's own data: load (workout minutes last 7 days vs weekly average of 28 days = acwr, flag low/ok/high/spike/no_data), strength (best estimated 1RM per exercise, last 14 days vs the 14 before; best reps for bodyweight), recovery (days since last session, active days, 7-day sleep if synced), body (14-day weight change, weekly rate as % of body weight), nutrition (average of the logged days among the last 7 finished days, today excluded, vs target); load needs 28 days of workout history, weight signals need weights at least 7 days apart. `signals` are already ranked by this coach, each with a Korean message and level (warn/good/info): base advice on them in that order, do not contradict them, and say which data is missing instead of guessing. Speak as the coach: follow `coach.brief`, start from its mission. Pass on the disclaimer when giving training or diet changes.",
     inputSchema: {
       type: "object",
       properties: { coach: { type: "string", enum: COACH_IDS, description: "Only when the user asks for a coach other than their goal's" } },
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
-      if (args.coach !== undefined && !COACH_IDS.includes(args.coach)) return text(`invalid_coach: one of ${COACH_IDS.join(", ")}`, true);
+      const v = validateCoachQuery(args);
+      if (!v.ok) return text(v.error, true);
       const db = env.DB, now = new Date(), today = seoulDate(now);
       const from = seoulDate(new Date(now.getTime() - 27 * 86400000));
       // Workouts are UTC instants; the user's local date is UTC+9 (seoulDate).
@@ -765,13 +766,16 @@ export const TOOLS = [
          FROM workouts WHERE user_id = ? AND date(start_at, '+9 hours') >= ? ORDER BY start_at`,
       ).bind(userId, from).all();
       const { results: sets } = await db.prepare(
-        "SELECT date, exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date >= ? ORDER BY date, id LIMIT ?",
+        "SELECT date, exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date >= ? ORDER BY date DESC, id DESC LIMIT ?",
       ).bind(userId, from, MAX_ROWS).all();
       // The last session may be older than the window: needed for days_since_last_session.
       const last = await db.prepare(
-        `SELECT MAX(d) AS d FROM (SELECT MAX(date(start_at, '+9 hours')) AS d FROM workouts WHERE user_id = ?1
-         UNION ALL SELECT MAX(date) FROM strength_sets WHERE user_id = ?1)`,
-      ).bind(userId).first();
+        `SELECT MAX(d) AS d FROM (SELECT MAX(date(start_at, '+9 hours')) AS d FROM workouts WHERE user_id = ?1 AND date(start_at, '+9 hours') <= ?2
+         UNION ALL SELECT MAX(date) FROM strength_sets WHERE user_id = ?1 AND date <= ?2)`,
+      ).bind(userId, today).first();
+      // The oldest workout tells whether there are 28 days of history for the load ratio.
+      const first = await db.prepare("SELECT MIN(date(start_at, '+9 hours')) AS d FROM workouts WHERE user_id = ? AND date(start_at, '+9 hours') <= ?")
+        .bind(userId, today).first();
       const { results: sleep } = await db.prepare("SELECT date, sleep_hours FROM health_daily WHERE user_id = ? AND date >= ? AND sleep_hours IS NOT NULL")
         .bind(userId, from).all();
       const { results: meals } = await db.prepare(
@@ -779,11 +783,14 @@ export const TOOLS = [
       ).bind(userId, from).all();
       const weights = await weightPoints(db, userId, from, today);
       const m = await macroInput(db, userId);
+      const coach = pickCoach(m.input.goal ?? null, v.value.coach);
+      // A requested coach judges by its own goal: weight direction and the calorie target follow it.
+      const goal = coach.chosen_by === "request" ? coach.id : coach.saved_goal;
       let target = null;
-      if (!m.missing.length) try { target = calcMacros(m.input); } catch {}
-      const goal = m.input.goal ?? null;
-      const status = coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target, last_session_date: last?.d ?? null });
-      return json(coachView(status, pickCoach(goal, args.coach)));
+      if (!m.missing.length) try { target = calcMacros({ ...m.input, goal: goal ?? m.input.goal }); } catch {}
+      const status = coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target,
+        last_session_date: last?.d ?? null, first_workout_date: first?.d ?? null });
+      return json(coachReport(status, coach));
     },
   },
   {

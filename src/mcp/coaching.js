@@ -27,13 +27,17 @@ const MESSAGES = {
 };
 
 // last_session_date: newest session date overall (may be older than the given rows).
-export function coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target, last_session_date = null }) {
+// first_workout_date: oldest workout date overall; without 28 days of history the load ratio is not judged.
+export function coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target, last_session_date = null, first_workout_date = null }) {
   // --- load: minutes of synced workouts. Strength sets have no duration, so they count as sessions only.
   const w28 = workouts.filter((w) => within(today, w.date, 0, 27));
   const w7 = w28.filter((w) => within(today, w.date, 0, 6));
   const sum = (ws) => ws.reduce((t, w) => t + (w.duration_min ?? 0), 0);
   const last7 = sum(w7), weekly = sum(w28) / 4;
-  const acwr = weekly > 0 ? round2(last7 / weekly) : null;
+  const first = [...workouts.map((w) => w.date), ...(first_workout_date ? [first_workout_date] : [])]
+    .filter((d) => age(today, d) >= 0).sort()[0] ?? null;
+  const history = first !== null && age(today, first) >= 27;
+  const acwr = history && weekly > 0 ? round2(last7 / weekly) : null;
   const byType = new Map();
   for (const w of w7) {
     const t = byType.get(w.type) ?? { type: w.type, minutes: 0, count: 0 };
@@ -53,7 +57,7 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
     const x = per.get(s.exercise) ?? { exercise: s.exercise, last_date: s.date };
     const when = a <= 13 ? "recent" : "prev";
     if (s.weight_kg === 0) bump(x, `${when}_reps`, s.reps);
-    else bump(x, `${when}_e1rm`, s.reps === 1 ? s.weight_kg : s.weight_kg * (1 + s.reps / 30));
+    else bump(x, `${when}_e1rm`, e1rm(s.weight_kg, s.reps));
     if (s.date > x.last_date) x.last_date = s.date;
     per.set(s.exercise, x);
   }
@@ -84,9 +88,10 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
   const latest = w14.at(-1)?.weight_kg ?? null;
   // weekly rate as % of body weight, from the 14-day change (needs points at least 7 days apart)
   const span = w14.length >= 2 ? age(w14.at(-1).date, w14[0].date) : 0;
-  const body = { goal, weight_latest_kg: latest, weight_change_14d_kg: change14,
+  const body = { goal, weight_latest_kg: latest, weight_change_14d_kg: change14, weight_span_days: w14.length >= 2 ? span : null,
     weekly_rate_pct: span >= 7 ? round1(((change14 / span) * 7 / latest) * 100) : null };
-  const m7 = meals.filter((m) => within(today, m.date, 0, 6));
+  // finished days only: today's meals so far would pull the average down
+  const m7 = meals.filter((m) => within(today, m.date, 1, 7));
   const mavg = (k) => (m7.length ? round1(m7.reduce((t, m) => t + (m[k] ?? 0), 0) / m7.length) : null);
   const nutrition = { days_logged_7d: m7.length, avg_kcal: mavg("kcal"), avg_protein_g: mavg("protein_g"),
     target_kcal: target?.kcal ?? null, target_protein_g: target?.protein_g ?? null };
@@ -101,7 +106,7 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
   if (recovery.sleep_nights_7d >= 3 && recovery.sleep_avg_7d_h < 6) sig.push("short_sleep");
   if (exercises.some((x) => x.change_pct > 0)) sig.push("strength_progress");
   const dw = body.weight_change_14d_kg;
-  if (dw !== null && ((goal === "cut" && dw >= 0.5) || (goal === "bulk" && dw <= -0.5))) sig.push("weight_off_goal");
+  if (dw !== null && span >= 7 && ((goal === "cut" && dw >= 0.5) || (goal === "bulk" && dw <= -0.5))) sig.push("weight_off_goal");
   if (nutrition.days_logged_7d >= 3 && nutrition.target_protein_g && nutrition.avg_protein_g < 0.8 * nutrition.target_protein_g) sig.push("low_protein");
 
   return {

@@ -140,3 +140,10 @@ export function loadPos(acwr) {
 export function coachPrompt(coach) {
   return `${coach?.name ?? "코치"}, 내 데이터로 이번 주 계획을 짜 줘.`;
 }
+
+// #93 coach card: at most n weighted lifts, the biggest change first (either way), then those with no change yet.
+export function topLifts(exercises, n) {
+  const w = (exercises || []).filter((x) => x.best_e1rm_14d != null || x.change_pct != null);
+  const moved = w.filter((x) => x.change_pct != null).sort((a, b) => Math.abs(b.change_pct) - Math.abs(a.change_pct));
+  return [...moved, ...w.filter((x) => x.change_pct == null)].slice(0, n);
+}

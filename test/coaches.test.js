@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COACHES, COACH_IDS, pickCoach, coachSignals, coachView } from "../src/mcp/coaches.js";
+import { COACHES, COACH_IDS, pickCoach, coachSignals, coachReport } from "../src/mcp/coaches.js";
 import { coachingStatus } from "../src/mcp/coaching.js";
 import { handleMcp } from "../src/mcp/server.js";
 import { d1 } from "./d1.js";
@@ -10,7 +10,7 @@ const TODAY = "2026-12-05";
 const ago = (n) => new Date(Date.parse(TODAY + "T00:00:00Z") - n * 86400000).toISOString().slice(0, 10);
 const base = { today: TODAY, workouts: [], sets: [], sleep: [], weights: [], meals: [], goal: null, target: null };
 const codes = (v) => v.signals.map((s) => s.code);
-const view = (input, coach) => coachView(coachingStatus(input), pickCoach(input.goal, coach));
+const view = (input, coach) => coachReport(coachingStatus(input), pickCoach(input.goal, coach));
 
 test("the saved goal picks the coach; a request wins; no goal is the health coach with goal_missing", () => {
   assert.deepEqual(COACH_IDS, ["cut", "maintain", "bulk"]);
@@ -76,11 +76,13 @@ test("bulk coach: stalled weight, under calories, no lift going up", () => {
 });
 
 test("maintain coach: under 150 minutes and weight drift; no workouts at all is not 'under 150'", () => {
-  const w = [run(ago(20), 60), run(ago(2), 60)];
+  const w = [run(ago(27), 30), run(ago(2), 60)];
   assert.ok(codes(view({ ...base, goal: "maintain", workouts: w })).includes("below_150min"));
   assert.ok(!codes(view({ ...base, goal: "maintain" })).includes("below_150min"));
   const drift = view({ ...base, goal: "maintain", weights: [{ date: ago(13), weight_kg: 70 }, { date: ago(0), weight_kg: 71.6 }] });
   assert.ok(codes(drift).includes("weight_drift"));
+  const oneDay = view({ ...base, goal: "maintain", weights: [{ date: ago(1), weight_kg: 70 }, { date: ago(0), weight_kg: 71.6 }] });
+  assert.ok(!codes(oneDay).includes("weight_drift"), "a day apart is water or a different scale");
 });
 function run(date, min) { return { type: "running", date, duration_min: min }; }
 
@@ -94,7 +96,7 @@ test("signals are ranked by the coach and carry a level; the card gets coach inf
   assert.equal(v.signals.find((s) => s.code === "strength_progress").level, "good");
   assert.equal(v.signals.find((s) => s.code === "cut_too_fast").level, "warn");
   assert.equal(new Set(c).size, c.length);
-  assert.deepEqual(Object.keys(v.coach).sort(), ["brief", "chosen_by", "id", "mission", "name", "weekly_rate_target_pct"]);
+  assert.deepEqual(Object.keys(v.coach).sort(), ["brief", "chosen_by", "id", "mission", "name", "saved_goal", "weekly_rate_alert_pct"]);
 });
 
 // --- through MCP ---
@@ -113,4 +115,27 @@ test("get_coaching_status uses the saved goal, takes a coach override, and rejec
   const bad = await call(db, { coach: "yoga" });
   assert.equal(bad.isError, true);
   assert.match(bad.content[0].text, /^invalid_coach/);
+});
+
+test("a requested coach judges by its own goal: saved cut + coach bulk uses bulk for direction and the target (review #84)", async () => {
+  const db = d1();
+  db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES ('u1', 'google', 's', 'x')").run();
+  db.s.prepare("INSERT INTO profiles (user_id, sex, birth_year, height_cm, activity, goal, updated_at) VALUES ('u1', 'male', 1995, 175, 'moderate', 'cut', 'x')").run();
+  const d = (n) => { const t = new Date(Date.now() + 9 * 3600000 - n * 86400000); return t.toISOString().slice(0, 10); };
+  db.s.prepare("INSERT INTO body_measurements (user_id, date, weight_kg, source, created_at) VALUES ('u1', ?, 70, 'chat_text', 'x')").run(d(13));
+  db.s.prepare("INSERT INTO body_measurements (user_id, date, weight_kg, source, created_at) VALUES ('u1', ?, 70.6, 'chat_text', 'x')").run(d(0));
+  const cut = (await call(db, {})).structuredContent;
+  assert.ok(codes(cut).includes("weight_off_goal"));
+  const bulk = (await call(db, { coach: "bulk" })).structuredContent;
+  assert.equal(bulk.coach.id, "bulk");
+  assert.equal(bulk.coach.saved_goal, "cut");
+  assert.equal(bulk.body.goal, "bulk");
+  assert.ok(!codes(bulk).includes("weight_off_goal"));
+  assert.ok(bulk.nutrition.target_kcal > cut.nutrition.target_kcal, "bulk target, not the cut deficit");
+});
+
+test("weekly_rate_alert_pct is the alert band, the mission states the aim", () => {
+  assert.deepEqual(pickCoach("cut").weekly_rate_alert_pct, [-1, -0.25]);
+  assert.deepEqual(pickCoach("bulk").weekly_rate_alert_pct, [0.1, 0.5]);
+  assert.equal(pickCoach("maintain").weekly_rate_alert_pct, null);
 });

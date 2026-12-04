@@ -674,7 +674,7 @@ view.onResult = (d) => {
     const li = el("li", s.level); li.append(el("span", "dot"), el("span", null, s.message)); ul.append(li);
   }
   $("#nosig").hidden = (d.signals || []).length > 0;
-  const lifts = (d.strength?.exercises || []).filter((x) => x.change_pct != null || x.best_e1rm_14d != null).slice(0, 4);
+  const lifts = topLifts(d.strength?.exercises, 4);
   const lu = $("#lifts"); lu.replaceChildren();
   for (const x of lifts) {
     const li = el("li"), v = el("span", "num" + (x.change_pct > 0 ? " good" : x.change_pct < 0 ? " bad" : ""));

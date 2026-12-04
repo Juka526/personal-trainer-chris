@@ -209,6 +209,13 @@ export function validateSetQuery(args) {
   return { ok: true, value: { days, exercise: args?.exercise?.trim() ?? undefined } };
 }
 
+// get_coaching_status input: an optional coach id (the goals: cut / maintain / bulk).
+export function validateCoachQuery(args) {
+  if (args?.coach === undefined) return { ok: true, value: {} };
+  if (!GOALS.includes(args.coach)) return { ok: false, error: `invalid_coach: one of ${GOALS.join(", ")}` };
+  return { ok: true, value: { coach: args.coach } };
+}
+
 // delete_sets input: a real date and the exact exercise name (trimmed). Exact, not a partial match, since it deletes.
 export function validateSetDelete(args) {
   if (!isRealDate(args?.date)) return { ok: false, error: "invalid_date" };

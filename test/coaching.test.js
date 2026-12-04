@@ -37,12 +37,12 @@ test("no data: no_data load, no signals except inactive is not claimed without a
 });
 
 test("load: acute 7 days vs weekly average of 28 days; a spike is flagged", () => {
-  // 3 weeks before: 60 min per week. Last 7 days: 200 min.
-  const workouts = [run(ago(20), 60), run(ago(14), 60), run(ago(9), 60), run(ago(1), 100), run(ago(0), 100)];
+  // 3 weeks before: 60, 60, 60 (+20 on day 27). Last 7 days: 200 min.
+  const workouts = [run(ago(27), 20), run(ago(20), 60), run(ago(14), 60), run(ago(9), 60), run(ago(1), 100), run(ago(0), 100)];
   const s = coachingStatus({ ...empty, workouts });
   assert.equal(s.load.last_7d_min, 200);
-  assert.equal(s.load.weekly_avg_28d_min, 95); // 380 / 4
-  assert.equal(s.load.acwr, 2.11);
+  assert.equal(s.load.weekly_avg_28d_min, 100); // 400 / 4
+  assert.equal(s.load.acwr, 2);
   assert.equal(s.load.flag, "spike");
   assert.equal(s.load.sessions_7d, 2);
   assert.deepEqual(s.load.by_type_7d, [{ type: "running", minutes: 200, count: 2 }]);
@@ -50,7 +50,7 @@ test("load: acute 7 days vs weekly average of 28 days; a spike is flagged", () =
 });
 
 test("load: steady weeks are ok, no load signal", () => {
-  const workouts = [0, 7, 14, 21].flatMap((w) => [run(ago(w + 1), 50), run(ago(w + 3), 50)]);
+  const workouts = [0, 7, 14, 21].flatMap((w) => [run(ago(w + 1), 50), run(ago(w + 6), 50)]);
   const s = coachingStatus({ ...empty, workouts });
   assert.equal(s.load.flag, "ok");
   assert.ok(!codes(s).some((c) => c.startsWith("load_")));
@@ -121,7 +121,7 @@ const call = async (db, userId) => {
   return JSON.parse(r.content[0].text);
 };
 
-test("get_coaching_status is a read-only feature and only sees the caller's data", async () => {
+test("get_coaching_status is read-only and only sees the caller's data", async () => {
   const db = d1();
   for (const id of ["u1", "u2"]) db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES (?, 'google', ?, 'x')").run(id, `s-${id}`);
   const start = new Date(Date.now() - 3600000).toISOString(), end = new Date().toISOString();
@@ -143,4 +143,34 @@ test("last_session_date older than the rows still gives days since last session"
   const s = coachingStatus({ ...empty, last_session_date: ago(40) });
   assert.equal(s.recovery.days_since_last_session, 40);
   assert.ok(codes(s).includes("inactive_7d"));
+});
+
+test("load needs 28 days of history: a new user with 7 or 14 days is no_data, not a spike (review #84)", () => {
+  const week = [run(ago(1), 30), run(ago(3), 30), run(ago(5), 30)];
+  const s7 = coachingStatus({ ...empty, workouts: week });
+  assert.equal(s7.load.flag, "no_data");
+  assert.equal(s7.load.acwr, null);
+  assert.equal(s7.load.last_7d_min, 90);
+  assert.ok(!codes(s7).some((c) => c.startsWith("load_")));
+  const twoWeeks = [...week, run(ago(10), 30), run(ago(13), 30)];
+  assert.equal(coachingStatus({ ...empty, workouts: twoWeeks }).load.flag, "no_data");
+  // an older workout outside the rows counts as history (first_workout_date from the DB)
+  assert.equal(coachingStatus({ ...empty, workouts: twoWeeks, first_workout_date: ago(60) }).load.flag, "spike");
+});
+
+test("weight signals need two weights at least 7 days apart (review #84)", () => {
+  const close = [{ date: ago(1), weight_kg: 80 }, { date: ago(0), weight_kg: 80.5 }];
+  const s = coachingStatus({ ...empty, weights: close, goal: "cut" });
+  assert.equal(s.body.weight_change_14d_kg, 0.5);
+  assert.equal(s.body.weight_span_days, 1);
+  assert.ok(!codes(s).includes("weight_off_goal"));
+});
+
+test("nutrition averages finished days only: today's meals so far are left out (review #84)", () => {
+  const meals = [{ date: ago(0), kcal: 400, protein_g: 20 }, ...[1, 2].map((d) => ({ date: ago(d), kcal: 3000, protein_g: 150 })),
+    { date: ago(8), kcal: 100, protein_g: 1 }];
+  const s = coachingStatus({ ...empty, meals, target: { kcal: 3000, protein_g: 150 } });
+  assert.equal(s.nutrition.days_logged_7d, 2);
+  assert.equal(s.nutrition.avg_kcal, 3000);
+  assert.equal(s.nutrition.avg_protein_g, 150);
 });

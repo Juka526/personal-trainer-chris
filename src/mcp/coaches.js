@@ -53,10 +53,13 @@ const MESSAGES = {
 };
 
 // The coach for a saved goal, or the one the user asked for. chosen_by tells the model why.
+// saved_goal is the profile goal, which a requested coach does not change.
 export function pickCoach(goal, requested) {
-  if (requested && COACHES[requested]) return { ...COACHES[requested], chosen_by: "request" };
-  if (goal && COACHES[goal]) return { ...COACHES[goal], chosen_by: "goal" };
-  return { ...COACHES.maintain, chosen_by: "default" };
+  const saved_goal = goal ?? null;
+  const pick = (id, chosen_by) => { const { rate_pct, ...c } = COACHES[id]; return { ...c, weekly_rate_alert_pct: rate_pct, chosen_by, saved_goal }; };
+  if (requested && COACHES[requested]) return pick(requested, "request");
+  if (goal && COACHES[goal]) return pick(goal, "goal");
+  return pick("maintain", "default");
 }
 
 // status (coachingStatus output) + coach -> extra signals for that coach.
@@ -68,20 +71,20 @@ export function coachSignals(status, coach) {
   const enoughMeals = n.days_logged_7d >= 3 && n.target_kcal;
   if (coach.chosen_by === "default") out.push("goal_missing");
   if (coach.id === "cut") {
-    if (rate !== null && rate < coach.rate_pct[0]) out.push("cut_too_fast");
-    else if (rate !== null && rate > coach.rate_pct[1] && !offGoal) out.push("cut_stalled");
+    if (rate !== null && rate < coach.weekly_rate_alert_pct[0]) out.push("cut_too_fast");
+    else if (rate !== null && rate > coach.weekly_rate_alert_pct[1] && !offGoal) out.push("cut_stalled");
     if (enoughMeals && n.avg_kcal > 1.1 * n.target_kcal) out.push("kcal_over");
     if (ex.some((x) => x.change_pct <= -5)) out.push("strength_drop");
   }
   if (coach.id === "bulk") {
-    if (rate !== null && rate > coach.rate_pct[1]) out.push("bulk_too_fast");
-    else if (rate !== null && rate < coach.rate_pct[0] && !offGoal) out.push("bulk_stalled");
+    if (rate !== null && rate > coach.weekly_rate_alert_pct[1]) out.push("bulk_too_fast");
+    else if (rate !== null && rate < coach.weekly_rate_alert_pct[0] && !offGoal) out.push("bulk_stalled");
     if (enoughMeals && n.avg_kcal < 0.9 * n.target_kcal) out.push("kcal_under");
     if (ex.length && !ex.some((x) => x.change_pct > 0)) out.push("strength_stall");
   }
   if (coach.id === "maintain") {
     if (status.load.flag !== "no_data" && status.load.last_7d_min < 150) out.push("below_150min");
-    if (status.body.weight_change_14d_kg !== null && Math.abs(status.body.weight_change_14d_kg) >= 1.5) out.push("weight_drift");
+    if (status.body.weight_change_14d_kg !== null && status.body.weight_span_days >= 7 && Math.abs(status.body.weight_change_14d_kg) >= 1.5) out.push("weight_drift");
   }
   return out.map((code) => ({ code, message: MESSAGES[code] }));
 }
@@ -89,14 +92,14 @@ export function coachSignals(status, coach) {
 const GOOD = new Set(["strength_progress"]);
 const INFO = new Set(["goal_missing"]);
 
-// Status + the coach's own signals, ranked by the coach's priority, each with a level for the card.
-export function coachView(status, coach) {
+// The data the tool returns: status + the coach's own signals, ranked by the coach's priority, each with a level for the card.
+export function coachReport(status, coach) {
   const all = [...status.signals, ...coachSignals(status, coach)];
   const rank = (c) => { const i = coach.priority.indexOf(c); return i < 0 ? coach.priority.length : i; };
   const signals = all
     .filter((s, i) => all.findIndex((t) => t.code === s.code) === i)
     .sort((a, b) => rank(a.code) - rank(b.code))
     .map((s) => ({ ...s, level: GOOD.has(s.code) ? "good" : INFO.has(s.code) ? "info" : "warn" }));
-  const { priority, rate_pct, ...c } = coach;
-  return { ...status, coach: { ...c, weekly_rate_target_pct: rate_pct }, signals };
+  const { priority, ...c } = coach;
+  return { ...status, coach: c, signals };
 }
