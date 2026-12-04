@@ -23,6 +23,17 @@ export const syncStart = (days, now = new Date()) => {
   d.setDate(d.getDate() - (days - 1));
   return d;
 };
+// One name per sport across platforms: iOS gives camelCase (traditionalStrengthTraining), Android UPPER_SNAKE
+// (STRENGTH_TRAINING). Both become snake_case, then the common sports with different names are folded together.
+const WORKOUT_ALIASES = {
+  traditional_strength_training: "strength_training", functional_strength_training: "strength_training", weightlifting: "strength_training",
+  biking: "cycling", biking_stationary: "cycling", running_treadmill: "running",
+  swimming_pool: "swimming", swimming_open_water: "swimming", other_workout: "other",
+};
+export const workoutType = (name) => {
+  const snake = String(name).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  return WORKOUT_ALIASES[snake] ?? snake;
+};
 const round2 = (x) => Math.round(x * 100) / 100;
 const inRange = (x, [min, max]) => Number.isFinite(x) && x >= min && x <= max;
 const { ranges, chars } = LIMITS;
@@ -64,7 +75,7 @@ export function buildPayload({ steps = [], sleep = [], weights = [], workouts = 
     .slice(0, LIMITS.maxWorkouts) // newest kept, older dropped. ponytail: one request; #20 backfill splits requests
     .map((w) => ({
       external_id: w.id,
-      type: String(w.type).slice(0, chars.type),
+      type: workoutType(w.type).slice(0, chars.type),
       start_at: new Date(w.start).toISOString(),
       end_at: new Date(w.end).toISOString(),
       ...(w.source ? { source_app: String(w.source).slice(0, chars.source_app) } : {}),

@@ -65,7 +65,7 @@ node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 �
 
 ## 건강 동기화 앱 (`app/`, #45·#19)
 - Expo(React Native) 앱이다. 걸음·수면·체중·운동 기록을 기기에서 읽어 `/ingest/health`로 보낸다. 지금은 버튼을 눌러 최근 7일을 보내는 수동 동기화만 있다. 백그라운드 동기화와 백필은 #20에서 한다.
-- Android는 헬스 커넥트(`react-native-health-connect`)에서 읽는다(`app/src/health.android.js`). 삼성헬스 기록은 삼성헬스 → 설정 → 헬스 커넥트 동기화를 켜야 넘어온다. iOS는 HealthKit(`@kingstinct/react-native-healthkit`)에서 읽는다(`app/src/health.ios.js`, #19). 날 값 변환은 순수 함수 `app/src/healthkit-map.js`가 한다. 걸음은 HealthKit의 일별 통계(아이폰과 워치를 한 번만 셈)로 읽고, 수면은 단계 기록을 먼저 밤 단위로 묶는다(1시간 넘게 끊기면 다른 밤으로 봄). 그래서 자정 전에 잠들어도 밤 전체가 깬 날짜에 들어간다. 밤마다 워치의 단계(코어, 깊은 수면, REM)를 우선 쓰고, 없으면 한 덩어리 '잠듦', 그것도 없으면 iPhone만 쓸 때 기록되는 '침대에 있음' 시간을 쓴다. 운동 종류 이름은 두 플랫폼 모두 소문자다(`running`). iOS에서는 거절한 권한을 알 수 없어서, 거절한 항목은 빈 값으로 온다.
+- Android는 헬스 커넥트(`react-native-health-connect`)에서 읽는다(`app/src/health.android.js`). 삼성헬스 기록은 삼성헬스 → 설정 → 헬스 커넥트 동기화를 켜야 넘어온다. iOS는 HealthKit(`@kingstinct/react-native-healthkit`)에서 읽는다(`app/src/health.ios.js`, #19). 날 값 변환은 순수 함수 `app/src/healthkit-map.js`가 한다. 걸음은 HealthKit의 일별 통계(아이폰과 워치를 한 번만 셈)로 읽고, 수면은 단계 기록을 먼저 밤 단위로 묶는다(1시간 넘게 끊기면 다른 밤으로 봄). 그래서 자정 전에 잠들어도 밤 전체가 깬 날짜에 들어간다. 밤마다 워치의 단계(코어, 깊은 수면, REM)를 우선 쓰고, 없으면 한 덩어리 '잠듦', 그것도 없으면 iPhone만 쓸 때 기록되는 '침대에 있음' 시간을 쓴다. 운동 종류 이름은 `payload.js`의 `workoutType()`이 플랫폼 공통 snake_case로 바꾼다(예: iOS `traditionalStrengthTraining`과 Android `STRENGTH_TRAINING`은 둘 다 `strength_training`). 이름이 다른 주요 종목(근력, 자전거, 수영, 러닝머신, 기타)만 묶었고, 그 밖의 종목은 플랫폼 이름을 snake_case로만 바꾼다. iOS에서는 거절한 권한을 알 수 없어서, 거절한 항목은 빈 값으로 온다.
 - 걸음은 헬스 커넥트 집계(`aggregateGroupByPeriod`)로 읽는다. 폰과 워치가 같은 걸음을 함께 기록해도 한 번만 센다.
 - 서버로 보낼 본문은 `app/src/payload.js`(순수 함수)가 만든다. 서버 검증 범위를 벗어난 값은 빼고 보낸다. 그래야 값 하나 때문에 동기화 전체가 거절되지 않는다. `test/app-payload.test.js`는 그 결과가 서버의 `validateIngest`를 통과하는지 확인한다.
 - 토큰은 채팅에서 `link_health`로 받아 붙여 넣는다. `expo-secure-store`에만 저장하고 화면이나 로그에 다시 보이지 않는다. "이 기기에서 토큰 지우기"는 기기에서만 지운다. 서버 토큰을 끊는 방법은 `link_health`로 새 토큰을 받는 것이다(이전 토큰이 폐기됨). `link_health` 응답은 아직 단축어 안내뿐이다(#47).
@@ -77,7 +77,7 @@ node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 �
 ## 개발
 ```
 npm install
-npm test                 # 단위 테스트 166개 (서버 불필요)
+npm test                 # 단위 테스트 169개 (서버 불필요)
 npm run db:local         # 로컬 D1 마이그레이션
 printf 'GOOGLE_CLIENT_ID=x\nGOOGLE_CLIENT_SECRET=y\n' > .dev.vars
 npm run dev              # http://localhost:8787

@@ -10,6 +10,7 @@ const STEPS = "HKQuantityTypeIdentifierStepCount";
 const WEIGHT = "HKQuantityTypeIdentifierBodyMass";
 const SLEEP = "HKCategoryTypeIdentifierSleepAnalysis";
 const WORKOUT = "HKWorkoutTypeIdentifier";
+const DAY_MS = 86400000;
 
 // iOS never reports a declined read, so the only hint we can give is where to allow it.
 export const SOURCE_HINT = "데이터가 비어 있으면: 설정 → 건강 → 데이터 접근 및 기기 → PT Chris에서 읽기를 허용해 주세요.";
@@ -28,7 +29,7 @@ export async function readHealth(days) {
   const [stepStats, sleepSamples, weightSamples, workouts] = await Promise.all([
     queryStatisticsCollectionForQuantity(STEPS, ["cumulativeSum"], start, { day: 1 }, { filter: filter(), unit: "count" }),
     // From a day earlier so the first night is whole; fromHealthKit drops nights that ended before `start`.
-    queryCategorySamples(SLEEP, { limit: 0, filter: filter(new Date(start.getTime() - 86400000)) }),
+    queryCategorySamples(SLEEP, { limit: 0, filter: filter(new Date(start.getTime() - DAY_MS)) }),
     queryQuantitySamples(WEIGHT, { limit: 0, unit: "kg", filter: filter() }),
     queryWorkoutSamples({ limit: 0, filter: filter() }),
   ]);

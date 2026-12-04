@@ -2,7 +2,7 @@ process.env.TZ = "Asia/Seoul";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fromHealthKit } from "../app/src/healthkit-map.js";
-import { buildPayload, syncStart } from "../app/src/payload.js";
+import { buildPayload, syncStart, workoutType } from "../app/src/payload.js";
 import { validateIngest } from "../src/lib/validate.js";
 
 // #19: raw HealthKit results (Date objects, numeric enums) -> the normalized shape payload.js takes.
@@ -83,4 +83,37 @@ test("weights and workouts keep HealthKit ids and names; the result passes the s
 
 test("nothing read is empty lists", () => {
   assert.deepEqual(fromHealthKit({}, ACTIVITY), { steps: [], sleep: [], weights: [], workouts: [] });
+});
+
+// Review of 00f4a3f
+test("workout types: iOS and Android names for the same sport become one name", () => {
+  const same = [
+    ["traditionalStrengthTraining", "STRENGTH_TRAINING", "strength_training"],
+    ["functionalStrengthTraining", "WEIGHTLIFTING", "strength_training"],
+    ["cycling", "BIKING", "cycling"],
+    ["cycling", "BIKING_STATIONARY", "cycling"],
+    ["swimming", "SWIMMING_POOL", "swimming"],
+    ["running", "RUNNING_TREADMILL", "running"],
+    ["highIntensityIntervalTraining", "HIGH_INTENSITY_INTERVAL_TRAINING", "high_intensity_interval_training"],
+    ["other", "OTHER_WORKOUT", "other"],
+  ];
+  for (const [ios, android, want] of same) assert.deepEqual([workoutType(ios), workoutType(android)], [want, want], `${ios} / ${android}`);
+  const body = buildPayload({ workouts: [{ id: "x", type: "traditionalStrengthTraining", start: "2026-12-02T10:00:00Z", end: "2026-12-02T11:00:00Z" }] });
+  assert.equal(body.workouts[0].type, "strength_training");
+});
+
+test("sleep: a separate nap is not joined to the night through an 'in bed' sample", () => {
+  const n = fromHealthKit({
+    sleepSamples: [
+      sl(3, "2026-12-01T11:00:00Z", "2026-12-01T12:00:00Z"), // watch nap 20:00-21:00 KST 12-01
+      sl(0, "2026-12-01T12:30:00Z", "2026-12-01T23:00:00Z"), // iPhone in bed 21:30-08:00
+      sl(3, "2026-12-01T14:30:00Z", "2026-12-01T22:00:00Z"), // night 23:30-07:00
+    ],
+  }, ACTIVITY);
+  assert.deepEqual(buildPayload(n).days, [{ date: "2026-12-01", sleep_hours: 1 }, { date: "2026-12-02", sleep_hours: 7.5 }]);
+});
+
+test("steps: a statistic without startDate is skipped instead of failing the whole sync", () => {
+  const n = fromHealthKit({ stepStats: [{ sumQuantity: { unit: "count", quantity: 10 } }] }, ACTIVITY);
+  assert.deepEqual(n.steps, []);
 });

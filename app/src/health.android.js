@@ -54,7 +54,7 @@ export async function readHealth(days) {
     sleep: sleep.filter((r) => new Date(r.endTime) >= start).map((r) => ({ start: r.startTime, end: r.endTime })),
     weights: weights.map((r) => ({ time: r.time, kg: r.weight.inKilograms })),
     workouts: workouts.map((r) => ({
-      id: r.metadata?.id, type: (EXERCISE_NAME[r.exerciseType] ?? "other").toLowerCase() /* same spelling as iOS */, start: r.startTime, end: r.endTime, source: r.metadata?.dataOrigin,
+      id: r.metadata?.id, type: EXERCISE_NAME[r.exerciseType] ?? "OTHER_WORKOUT" /* payload.js workoutType() unifies names with iOS */, start: r.startTime, end: r.endTime, source: r.metadata?.dataOrigin,
     })),
   };
 }
