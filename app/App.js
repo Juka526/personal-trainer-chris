@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
+import { cleanToken, tokenHint } from "./src/token";
 
 const INGEST_URL = "https://personal-trainer-chris.capomatic.workers.dev/ingest/health";
 const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged or shown again
@@ -10,26 +11,32 @@ const SYNC_DAYS = 7;
 
 export default function App() {
   const [hasToken, setHasToken] = useState(null);
+  const [hint, setHint] = useState("");
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    SecureStore.getItemAsync(TOKEN_KEY).then((t) => setHasToken(!!t));
+    SecureStore.getItemAsync(TOKEN_KEY).then((t) => {
+      setHasToken(!!t);
+      setHint(t ? tokenHint(t) : "");
+    });
   }, []);
 
   const saveToken = async () => {
-    const t = draft.trim();
+    const t = cleanToken(draft);
     if (!t) return;
     await SecureStore.setItemAsync(TOKEN_KEY, t);
     setDraft("");
     setHasToken(true);
+    setHint(tokenHint(t));
     setStatus("토큰을 저장했습니다.");
   };
 
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
     setHasToken(false);
+    setHint("");
     setStatus("이 기기에서 토큰을 지웠습니다. 서버의 토큰까지 끊으려면 채팅에서 link_health로 새 토큰을 받으세요(이전 토큰은 그때 폐기됩니다).");
   };
 
@@ -75,6 +82,7 @@ export default function App() {
             <Text style={s.buttonText}>지금 동기화 (최근 {SYNC_DAYS}일)</Text>
           </Pressable>
           {!!SOURCE_HINT && <Text style={s.hint}>{SOURCE_HINT}</Text>}
+          {!!hint && <Text style={s.hint}>저장된 토큰: {hint}</Text>}
           <Pressable onPress={forgetToken}><Text style={s.link}>이 기기에서 토큰 지우기</Text></Pressable>
         </View>
       )}
