@@ -2,6 +2,7 @@
 // clients without UI. Inline cards: one main figure or chart, at most two actions, no nested scrolling.
 import { page } from "./shell.js";
 import { SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS, PROFILE_LIMITS } from "../lib/validate.js";
+import { GUIDE } from "./guide.js";
 
 const SKELETON = `<div id="skel" class="stack" aria-hidden="true"><div class="skel" style="width:40%"></div><div class="skel" style="width:70%"></div><div class="skel" style="height:96px"></div></div>`;
 
@@ -541,5 +542,70 @@ $("#save").addEventListener("click", async () => {
     status.classList.add("bad"); status.textContent = "저장하지 못했어요 · " + e.message;
   }
 });
+`,
+});
+
+// #81: list_features -> guidebook. Static content (guide.js), so it does not wait for the tool result. "써보기" sends
+// the example sentence to the chat as the user (ui/message); the model then calls the tool. If the host refuses,
+// the sentence is shown to type instead.
+export const guideView = () => page({
+  title: "pt-chris 가이드",
+  css: `
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { min-height: 36px; min-width: 0; padding: 0 12px; border-radius: 18px; color: var(--text2); }
+.chips button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 0.5px solid var(--line); }
+.item:last-child { border-bottom: 0; }
+.item > div { flex: 1; min-width: 0; }
+.item .what { margin-top: 2px; }
+.item .ex { margin-top: 4px; }
+.item button { flex: none; padding: 0 14px; }
+`,
+  body: `<main class="stack">
+  <div><h1>pt-chris로 할 수 있는 것</h1><p class="cap" style="margin:4px 0 0">써보기를 누르면 예시 문장을 채팅으로 보내요.</p></div>
+  <div id="chips" class="chips" role="group" aria-label="묶음"></div>
+  <div id="list"></div>
+  <p id="status" class="cap" hidden></p>
+</main>`,
+  script: `
+const GUIDE = ${JSON.stringify(GUIDE.map(({ group, items }) => ({ group, items: items.map(({ title, what, try: t }) => ({ title, what, try: t })) })))};
+let current = 0;
+view.onResult = () => {}; // static: the tool result only triggers the card
+
+function renderChips() {
+  const c = $("#chips"); c.replaceChildren();
+  GUIDE.forEach((g, i) => {
+    const b = el("button", null, g.group); b.setAttribute("aria-pressed", String(i === current));
+    b.addEventListener("click", () => { current = i; renderChips(); renderList(); });
+    c.append(b);
+  });
+}
+function renderList() {
+  const list = $("#list"); list.replaceChildren();
+  for (const it of GUIDE[current].items) {
+    const row = el("div", "item"), text = el("div");
+    text.append(el("div", null, it.title), el("div", "what muted", it.what));
+    if (it.try) text.append(el("div", "ex cap", "“" + it.try + "”"));
+    row.append(text);
+    if (it.try) {
+      const b = el("button", null, "써보기"); b.setAttribute("aria-label", it.title + " 써보기");
+      b.addEventListener("click", () => send(it.try, b));
+      row.append(b);
+    }
+    list.append(row);
+  }
+}
+async function send(text, b) {
+  const status = $("#status");
+  b.disabled = true;
+  try {
+    const r = await request("ui/message", { role: "user", content: [{ type: "text", text }] });
+    if (r && r.isError) throw new Error("rejected");
+    status.hidden = false; status.textContent = "보냈어요 · “" + text + "”";
+  } catch {
+    status.hidden = false; status.textContent = "채팅에 이렇게 입력해 보세요 · “" + text + "”";
+  } finally { b.disabled = false; }
+}
+renderChips(); renderList();
 `,
 });

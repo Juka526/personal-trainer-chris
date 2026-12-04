@@ -762,9 +762,10 @@ export const TOOLS = [
   {
     name: "list_features",
     scope: "mcp:read",
-    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). " + FEATURE_HINT,
+    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). Also call it when the user asks what pt-chris can do, how to use it, or for a guide: clients that render its card show a guidebook with a try button per feature, so keep your answer short. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
+    ui: "guide",
     async run() {
       return text(JSON.stringify(TOOLS.filter(isFeature).map((t) => ({
         name: t.name, description: t.description, inputSchema: t.inputSchema, scope: t.scope, readOnly: t.annotations?.readOnlyHint === true,

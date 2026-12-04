@@ -24,7 +24,7 @@ function setup() {
   return db;
 }
 const URIS = { get_body_history: "ui://pt-chris/weight.html", log_meal: "ui://pt-chris/meal.html", get_today: "ui://pt-chris/today.html",
-  get_profile: "ui://pt-chris/profile.html" };
+  get_profile: "ui://pt-chris/profile.html", list_features: "ui://pt-chris/guide.html" };
 
 // --- server wiring ---
 test("initialize advertises resources next to tools", async () => {
