@@ -1,3 +1,5 @@
+import { ACTIVITIES, GOALS } from "../mcp/macros.js";
+
 export function isRealDate(v) {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const d = new Date(v + "T00:00:00Z");
@@ -60,6 +62,8 @@ export function validateProfile(body, year = new Date().getUTCFullYear()) {
     sex: (v) => v === "male" || v === "female",
     birth_year: (v) => Number.isInteger(v) && v >= year - 100 && v <= year - 14,
     height_cm: num(100, 250),
+    activity: (v) => ACTIVITIES.includes(v),
+    goal: (v) => GOALS.includes(v),
   };
   const value = {};
   for (const [key, check] of Object.entries(rules)) {
@@ -245,3 +249,59 @@ export const validateId =(v) => (Number.isSafeInteger(v) && v > 0 ? { ok: true, 
 // run_feature arguments: omitted or a plain object.
 export const validateFeatureArgs = (v = {}) =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? { ok: true, value: v } : { ok: false, error: "invalid_arguments" };
+
+// The user's local date. Users are in Korea (UTC+9, no DST), so "today" for meals and get_today is this, not UTC.
+export const seoulDate = (now = new Date()) => new Date(now.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+
+export const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"];
+export const MAX_MEAL_ITEMS = 20;
+export const MEAL_ROWS_PER_DAY = 200;
+export const MAX_FOOD_NAME_CHARS = 60;
+const isHttpsUrl = (v) => {
+  if (typeof v !== "string" || v.length > 500) return false;
+  try { return new URL(v).protocol === "https:"; } catch { return false; }
+};
+
+// log_meal input. date: the user's local date (default today in Seoul, not in the future). Each item is either
+// a DB food ({name, amount, unit?, food_code}: the server computes the values) or a web-sourced food
+// ({name, amount, unit?, kcal, protein_g?, carbs_g?, fat_g?, source_url}: values for `amount`). All or nothing.
+export function validateMeal(args, now = new Date()) {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return { ok: false, error: "invalid_json" };
+  if (!MEAL_TYPES.includes(args.meal_type)) return { ok: false, error: "invalid_meal_type" };
+  const today = seoulDate(now);
+  const date = args.date ?? today;
+  if (!isRealDate(date) || date > today) return { ok: false, error: "invalid_date" };
+  if (!Array.isArray(args.items) || args.items.length < 1 || args.items.length > MAX_MEAL_ITEMS) return { ok: false, error: "invalid_items" };
+  const items = [];
+  for (const it of args.items) {
+    if (it === null || typeof it !== "object" || Array.isArray(it)) return { ok: false, error: "invalid_items" };
+    const name = typeof it.name === "string" ? it.name.trim() : "";
+    if (name.length < 1 || [...name].length > MAX_FOOD_NAME_CHARS || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, error: "invalid_name" };
+    if (!(typeof it.amount === "number" && Number.isFinite(it.amount) && it.amount > 0 && it.amount <= 5000)) return { ok: false, error: "invalid_amount" };
+    // null counts as omitted, as clients may fill optional fields with null.
+    if (it.unit != null && it.unit !== "g" && it.unit !== "ml") return { ok: false, error: "invalid_unit" };
+    if (it.food_code != null) {
+      if (!str(40)(it.food_code)) return { ok: false, error: "invalid_food_code" };
+      items.push({ name, amount: it.amount, unit: it.unit ?? undefined, food_code: it.food_code, source: "food_db" });
+      continue;
+    }
+    if (!num(0, 10000)(it.kcal)) return { ok: false, error: "invalid_kcal" };
+    for (const k of ["protein_g", "carbs_g", "fat_g"]) if (it[k] != null && !num(0, 1000)(it[k])) return { ok: false, error: `invalid_${k}` };
+    if (!isHttpsUrl(it.source_url)) return { ok: false, error: "invalid_source_url" };
+    items.push({ name, amount: it.amount, unit: it.unit ?? "g", kcal: it.kcal, protein_g: it.protein_g ?? null, carbs_g: it.carbs_g ?? null,
+      fat_g: it.fat_g ?? null, source: "web", source_url: it.source_url });
+  }
+  return { ok: true, value: { date, meal_type: args.meal_type, items } };
+}
+
+// get_meal_log input: the last `days` local dates including today (1..90, default 7), or from/to (inclusive, wins).
+export function validateMealQuery(args, now = new Date()) {
+  const { days = 7, from, to } = args ?? {};
+  if (!intIn(1, 90)(days)) return { ok: false, error: "invalid_days" };
+  if (from !== undefined && !isRealDate(from)) return { ok: false, error: "invalid_from" };
+  if (to !== undefined && !isRealDate(to)) return { ok: false, error: "invalid_to" };
+  if (from && to && from > to) return { ok: false, error: "invalid_range" };
+  const today = seoulDate(now);
+  if (from !== undefined || to !== undefined) return { ok: true, value: { from: from ?? "0000-01-01", to: to ?? today } };
+  return { ok: true, value: { from: seoulDate(new Date(now.getTime() - (days - 1) * 86400000)), to: today } };
+}

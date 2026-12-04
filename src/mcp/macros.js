@@ -1,3 +1,5 @@
+export const ACTIVITIES = ["sedentary", "light", "moderate", "high", "athlete"];
+export const GOALS = ["cut", "maintain", "bulk"];
 // Mifflin-St Jeor BMR x activity factor, then goal adjustment. A rough estimate, not medical advice.
 const ACTIVITY = { sedentary: 1.2, light: 1.375, moderate: 1.55, high: 1.725, athlete: 1.9 };
 const GOAL = { cut: 0.8, maintain: 1.0, bulk: 1.1 };
