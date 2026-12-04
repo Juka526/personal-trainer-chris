@@ -1,0 +1,226 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { handleMcp } from "../src/mcp/server.js";
+import { handleWatchWorkouts, handleWatchAck } from "../src/ingest.js";
+import { validateWatchWorkout, seoulDate, WATCH_WORKOUTS_PER_DAY, WATCH_LIMITS } from "../src/lib/validate.js";
+import { sha256Hex } from "../src/lib/token.js";
+import { d1 } from "./d1.js";
+
+// #64: structured workouts sent from chat to the user's watch. The server stores them as pending; the iOS app
+// fetches them (GET /ingest/watch-workouts), schedules them with WorkoutKit and reports back (POST .../ack).
+const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+const ALL = ["mcp:read", "mcp:write"];
+const mcp = async (db, method, params, userId = "u1", scopes = ALL) =>
+  (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId, scopes })).json()).result;
+const feature = (db, name, args, userId = "u1", scopes = ALL) =>
+  mcp(db, "tools/call", { name: "run_feature", arguments: { name, arguments: args } }, userId, scopes);
+const ok = (r) => { assert.equal(r.isError, undefined, r.content[0].text); return JSON.parse(r.content[0].text); };
+const errText = (r) => { assert.equal(r.isError, true, r.content[0].text); return r.content[0].text; };
+
+const NOW = new Date("2026-12-04T03:00:00Z"); // 12:00 in Seoul
+const day = (n, now = new Date()) => seoulDate(new Date(now.getTime() + n * 86400000));
+
+// 10 min warm-up, 5 x (400 m at 4:30-5:00/km, 90 s recovery), open cool-down.
+const intervals = (over = {}) => ({
+  sport: "running",
+  title: "400m 인터벌",
+  date: day(1),
+  warmup: { goal: { type: "time", seconds: 600 } },
+  blocks: [{
+    repeat: 5,
+    steps: [
+      { purpose: "work", goal: { type: "distance", meters: 400 }, alert: { type: "pace", min_sec_per_km: 270, max_sec_per_km: 300 } },
+      { purpose: "recovery", goal: { type: "time", seconds: 90 } },
+    ],
+  }],
+  cooldown: {},
+  ...over,
+});
+
+const v = (w, now = NOW) => validateWatchWorkout(w, now);
+const err = (w, now = NOW) => { const r = v(w, now); assert.equal(r.ok, false, JSON.stringify(r)); return r.error; };
+
+test("validate: a full interval workout is normalized with defaults", () => {
+  const r = v(intervals({ date: day(1, NOW), time: "06:30" }));
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.value, {
+    target: "apple_watch", sport: "running", location: "outdoor", title: "400m 인터벌", date: day(1, NOW), time: "06:30",
+    warmup: { goal: { type: "time", seconds: 600 } },
+    blocks: [{ repeat: 5, steps: [
+      { purpose: "work", goal: { type: "distance", meters: 400 }, alert: { type: "pace", min_sec_per_km: 270, max_sec_per_km: 300 } },
+      { purpose: "recovery", goal: { type: "time", seconds: 90 } },
+    ] }],
+    cooldown: { goal: { type: "open" } },
+  });
+});
+
+test("validate: unknown keys are dropped, title trimmed, repeat defaults to 1", () => {
+  const r = v({ sport: "cycling", location: "indoor", title: "  템포 ", date: day(0, NOW), extra: 1,
+    blocks: [{ steps: [{ purpose: "work", goal: { type: "time", seconds: 1200 }, alert: { type: "heart_rate", min_bpm: 140, max_bpm: 155 }, x: 1 }] }] });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.value.title, "템포");
+  assert.equal(r.value.extra, undefined);
+  assert.deepEqual(r.value.blocks, [{ repeat: 1, steps: [{ purpose: "work", goal: { type: "time", seconds: 1200 }, alert: { type: "heart_rate", min_bpm: 140, max_bpm: 155 } }] }]);
+  assert.equal(r.value.warmup, undefined);
+});
+
+test("validate: every alert type", () => {
+  for (const alert of [
+    { type: "pace", min_sec_per_km: 240, max_sec_per_km: 240 },
+    { type: "heart_rate", min_bpm: 120, max_bpm: 150 },
+    { type: "heart_rate_zone", zone: 2 },
+    { type: "power", min_watts: 200, max_watts: 250 },
+    { type: "cadence", min_rpm: 85, max_rpm: 95 },
+  ]) {
+    const r = v(intervals({ date: day(1, NOW), blocks: [{ steps: [{ purpose: "work", alert }] }] }));
+    assert.equal(r.ok, true, `${alert.type}: ${r.error}`);
+    assert.deepEqual(r.value.blocks[0].steps[0].alert, alert);
+  }
+});
+
+test("validate: error names", () => {
+  const d = day(1, NOW);
+  const step = (s) => intervals({ date: d, blocks: [{ steps: [{ purpose: "work", ...s }] }] });
+  assert.equal(err(null), "invalid_json");
+  assert.equal(err(intervals({ date: d, target: "garmin" })), "invalid_target"); // not yet (#60)
+  assert.equal(err(intervals({ date: d, sport: "golf" })), "invalid_sport");
+  assert.equal(err(intervals({ date: d, location: "space" })), "invalid_location");
+  assert.equal(err(intervals({ date: d, title: " " })), "invalid_title");
+  assert.equal(err(intervals({ date: d, title: "x".repeat(WATCH_LIMITS.title + 1) })), "invalid_title");
+  assert.equal(err(intervals({ date: d, title: "a\nb" })), "invalid_title");
+  assert.equal(err(intervals({ date: "2026-13-01" })), "invalid_date");
+  assert.equal(err(intervals({ date: day(-2, NOW) })), "invalid_date"); // past (one day of slack for time zones)
+  assert.equal(err(intervals({ date: day(WATCH_LIMITS.days_ahead + 1, NOW) })), "invalid_date");
+  assert.equal(err(intervals({ date: d, time: "24:00" })), "invalid_time");
+  assert.equal(err(intervals({ date: d, time: "6:30" })), "invalid_time");
+  assert.equal(err(intervals({ date: d, blocks: [] })), "invalid_blocks");
+  assert.equal(err(intervals({ date: d, blocks: Array(WATCH_LIMITS.blocks + 1).fill({ steps: [{ purpose: "work" }] }) })), "invalid_blocks");
+  assert.equal(err(intervals({ date: d, blocks: [{ repeat: 0, steps: [{ purpose: "work" }] }] })), "invalid_repeat");
+  assert.equal(err(intervals({ date: d, blocks: [{ repeat: WATCH_LIMITS.repeat + 1, steps: [{ purpose: "work" }] }] })), "invalid_repeat");
+  assert.equal(err(intervals({ date: d, blocks: [{ steps: [] }] })), "invalid_steps");
+  assert.equal(err(intervals({ date: d, blocks: [{ steps: Array(WATCH_LIMITS.steps + 1).fill({ purpose: "work" }) }] })), "invalid_steps");
+  assert.equal(err(step({ purpose: "rest" })), "invalid_purpose");
+  assert.equal(err(step({ goal: { type: "time", seconds: 0 } })), "invalid_goal");
+  assert.equal(err(step({ goal: { type: "distance", meters: 1e7 } })), "invalid_goal");
+  assert.equal(err(step({ goal: { type: "laps" } })), "invalid_goal");
+  assert.equal(err(step({ alert: { type: "pace", min_sec_per_km: 300, max_sec_per_km: 270 } })), "invalid_alert"); // min > max
+  assert.equal(err(step({ alert: { type: "pace", min_sec_per_km: 10, max_sec_per_km: 20 } })), "invalid_alert");
+  assert.equal(err(step({ alert: { type: "heart_rate", min_bpm: 120 } })), "invalid_alert");
+  assert.equal(err(step({ alert: { type: "heart_rate_zone", zone: 6 } })), "invalid_alert");
+  assert.equal(err(step({ alert: { type: "speed" } })), "invalid_alert");
+  assert.equal(err(intervals({ date: d, warmup: { goal: { type: "time", seconds: -1 } } })), "invalid_goal");
+  assert.equal(err(intervals({ date: d, cooldown: "x" })), "invalid_cooldown");
+});
+
+test("send_workout_to_watch -> get_watch_workouts round trip, per user", async () => {
+  const db = setup();
+  const r = ok(await feature(db, "send_workout_to_watch", intervals()));
+  assert.equal(r.status, "pending");
+  assert.equal(r.target, "apple_watch");
+  assert.equal(r.app_linked, false); // no ingest token yet: the model should send the user to link_health
+  assert.ok(Number.isInteger(r.id));
+  const list = ok(await feature(db, "get_watch_workouts", {}, "u1", ["mcp:read"]));
+  assert.deepEqual(list.map((w) => [w.id, w.title, w.date, w.status, w.error]), [[r.id, "400m 인터벌", day(1), "pending", null]]);
+  assert.deepEqual(ok(await feature(db, "get_watch_workouts", {}, "u2", ["mcp:read"])), []);
+});
+
+test("send_workout_to_watch: app_linked when the user has a live ingest token", async () => {
+  const db = setup();
+  await token(db, "u1");
+  assert.equal(ok(await feature(db, "send_workout_to_watch", intervals())).app_linked, true);
+});
+
+test("send_workout_to_watch: needs mcp:write, validation errors by name, daily limit", async () => {
+  const db = setup();
+  assert.match(errText(await feature(db, "send_workout_to_watch", intervals(), "u1", ["mcp:read"])), /insufficient_scope/);
+  assert.equal(errText(await feature(db, "send_workout_to_watch", intervals({ sport: "golf" }))), "invalid_sport");
+  for (let i = 0; i < WATCH_WORKOUTS_PER_DAY; i++) {
+    db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES ('u1', 'apple_watch', ?, 't', '{}', ?)").run(day(1), new Date().toISOString());
+  }
+  assert.equal(errText(await feature(db, "send_workout_to_watch", intervals())), "rate_limited");
+});
+
+test("get_watch_workouts: newest first, limit", async () => {
+  const db = setup();
+  for (const t of ["a", "b", "c"]) ok(await feature(db, "send_workout_to_watch", intervals({ title: t })));
+  assert.deepEqual(ok(await feature(db, "get_watch_workouts", { limit: 2 })).map((w) => w.title), ["c", "b"]);
+  assert.equal(errText(await feature(db, "get_watch_workouts", { limit: 0 })), "invalid_limit");
+});
+
+// --- the app side: GET pending, POST ack ---
+
+async function token(db, userId) {
+  const t = `tok-${userId}`;
+  db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, ?, 'x')").run(await sha256Hex(t), userId);
+  return t;
+}
+const get = async (db, t, target = "apple_watch") => {
+  const res = await handleWatchWorkouts(new Request(`https://x/ingest/watch-workouts?target=${target}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} }), { DB: db });
+  return { status: res.status, json: await res.json() };
+};
+const ack = async (db, t, body, raw) => {
+  const res = await handleWatchAck(new Request("https://x/ingest/watch-workouts/ack", {
+    method: "POST", headers: { Authorization: `Bearer ${t}` }, body: raw ?? JSON.stringify(body) }), { DB: db });
+  return { status: res.status, json: await res.json() };
+};
+
+function setup() {
+  const db = d1();
+  for (const id of ["u1", "u2"]) db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES (?, 'google', ?, 'x')").run(id, `s-${id}`);
+  return db;
+}
+
+test("GET pending: only this user's pending workouts, with the full workout and id", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  const a = ok(await feature(db, "send_workout_to_watch", intervals()));
+  ok(await feature(db, "send_workout_to_watch", intervals({ title: "u2" }), "u2"));
+  const r = await get(db, t1);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.workouts.length, 1);
+  const w = r.json.workouts[0];
+  assert.equal(w.id, a.id);
+  assert.equal(w.title, "400m 인터벌");
+  assert.equal(w.blocks[0].repeat, 5);
+  assert.equal(w.blocks[0].steps[0].alert.max_sec_per_km, 300);
+});
+
+test("GET pending: skips stale dates, 401 without a valid token, 400 for an unknown target, 405 for POST", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES ('u1', 'apple_watch', '2020-01-01', 'old', '{}', 'x')").run();
+  assert.deepEqual((await get(db, t1)).json.workouts, []);
+  assert.equal((await get(db, undefined)).status, 401);
+  assert.equal((await get(db, "nope")).status, 401);
+  assert.equal((await get(db, t1, "fitbit")).json.error, "invalid_target");
+  const post = await handleWatchWorkouts(new Request("https://x/ingest/watch-workouts?target=apple_watch", { method: "POST", headers: { Authorization: `Bearer ${t1}` } }), { DB: db });
+  assert.equal(post.status, 405);
+});
+
+test("ack: scheduled and failed update only this user's pending rows; then GET no longer returns them", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  const a = ok(await feature(db, "send_workout_to_watch", intervals({ title: "a" })));
+  const b = ok(await feature(db, "send_workout_to_watch", intervals({ title: "b" })));
+  const other = ok(await feature(db, "send_workout_to_watch", intervals({ title: "other" }), "u2"));
+  const r = await ack(db, t1, { results: [{ id: a.id, ok: true }, { id: b.id, ok: false, error: "unsupported_alert" }, { id: other.id, ok: true }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { ok: true, updated: 2 });
+  assert.deepEqual((await get(db, t1)).json.workouts, []);
+  const list = ok(await feature(db, "get_watch_workouts", {}));
+  assert.deepEqual(list.map((w) => [w.title, w.status, w.error]), [["b", "failed", "unsupported_alert"], ["a", "scheduled", null]]);
+  assert.equal(ok(await feature(db, "get_watch_workouts", {}, "u2"))[0].status, "pending");
+  // A second ack of the same id changes nothing (already not pending).
+  assert.deepEqual((await ack(db, t1, { results: [{ id: a.id, ok: false, error: "x" }] })).json, { ok: true, updated: 0 });
+});
+
+test("ack: validation", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  assert.equal((await ack(db, t1, null, "{broken")).json.error, "invalid_json");
+  assert.equal((await ack(db, t1, { results: [] })).json.error, "invalid_results");
+  assert.equal((await ack(db, t1, { results: [{ id: "1", ok: true }] })).json.error, "invalid_id");
+  assert.equal((await ack(db, t1, { results: [{ id: 1, ok: "yes" }] })).json.error, "invalid_ok");
+  assert.equal((await ack(db, t1, { results: [{ id: 1, ok: false, error: "x".repeat(101) }] })).json.error, "invalid_error");
+  assert.equal((await ack(db, "nope", { results: [{ id: 1, ok: true }] })).status, 401);
+});

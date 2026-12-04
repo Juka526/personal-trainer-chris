@@ -1,5 +1,5 @@
 import { OAuthProvider, authorizationErrorRedirect, getOAuthApi } from "@cloudflare/workers-oauth-provider";
-import { handleIngest } from "./ingest.js";
+import { handleIngest, handleWatchWorkouts, handleWatchAck } from "./ingest.js";
 import { googleAuthorizeUrl, exchangeGoogleCode } from "./auth/google.js";
 import { upsertUser } from "./auth/users.js";
 import { handleMcp } from "./mcp/server.js";
@@ -26,6 +26,8 @@ const defaultHandler = {
 
     if (url.pathname === "/") return Response.json({ ok: true, service: "personal-trainer-chris" });
     if (url.pathname === "/ingest/health") return handleIngest(request, env);
+    if (url.pathname === "/ingest/watch-workouts") return handleWatchWorkouts(request, env);
+    if (url.pathname === "/ingest/watch-workouts/ack") return handleWatchAck(request, env);
 
     if (url.pathname === "/authorize") {
       if (request.method === "GET") {

@@ -305,3 +305,115 @@ export function validateMealQuery(args, now = new Date()) {
   if (from !== undefined || to !== undefined) return { ok: true, value: { from: from ?? "0000-01-01", to: to ?? today } };
   return { ok: true, value: { from: seoulDate(new Date(now.getTime() - (days - 1) * 86400000)), to: today } };
 }
+
+// --- #64 workouts sent to the watch ---
+// Device-neutral structure that maps onto Apple WorkoutKit's CustomWorkout (warmup, repeated blocks of work /
+// recovery steps, cooldown; each step has a goal and an optional target alert). Garmin's Training API and Health
+// Connect training plans have the same shape, so later targets only add a converter.
+export const WATCH_TARGETS = ["apple_watch"]; // garmin (#60) and galaxy_watch come later
+export const WATCH_SPORTS = ["running", "cycling", "walking", "hiking", "rowing", "elliptical", "hiit", "strength_training"];
+export const WATCH_LIMITS = { title: 40, blocks: 10, steps: 10, repeat: 50, days_ahead: 60, list: 50 };
+export const WATCH_WORKOUTS_PER_DAY = 20;
+const isTitle = (v) => typeof v === "string" && v.trim().length >= 1 && [...v.trim()].length <= WATCH_LIMITS.title && !/[\u0000-\u001f\u007f]/.test(v);
+const range = (a, lo, hi, min, max, int = false) =>
+  (int ? Number.isInteger : Number.isFinite)(a[lo]) && (int ? Number.isInteger : Number.isFinite)(a[hi]) && a[lo] >= min && a[hi] <= max && a[lo] <= a[hi];
+const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+function watchGoal(g) {
+  if (g === undefined || g?.type === "open") return { type: "open" };
+  if (g?.type === "time" && num(1, 86400)(g.seconds)) return { type: "time", seconds: g.seconds };
+  if (g?.type === "distance" && num(1, 500000)(g.meters)) return { type: "distance", meters: g.meters };
+  return null;
+}
+// Pace is seconds per km (60..1800 = 1:00 to 30:00 /km). min is the faster end. Ranges are inclusive.
+function watchAlert(a) {
+  switch (a?.type) {
+    case "pace": return range(a, "min_sec_per_km", "max_sec_per_km", 60, 1800) ? { type: "pace", min_sec_per_km: a.min_sec_per_km, max_sec_per_km: a.max_sec_per_km } : null;
+    case "heart_rate": return range(a, "min_bpm", "max_bpm", 30, 230, true) ? { type: "heart_rate", min_bpm: a.min_bpm, max_bpm: a.max_bpm } : null;
+    case "heart_rate_zone": return intIn(1, 5)(a.zone) ? { type: "heart_rate_zone", zone: a.zone } : null;
+    case "power": return range(a, "min_watts", "max_watts", 1, 2000, true) ? { type: "power", min_watts: a.min_watts, max_watts: a.max_watts } : null;
+    case "cadence": return range(a, "min_rpm", "max_rpm", 1, 300, true) ? { type: "cadence", min_rpm: a.min_rpm, max_rpm: a.max_rpm } : null;
+    default: return null;
+  }
+}
+function watchStep(s, withPurpose) {
+  const out = {};
+  if (withPurpose) {
+    if (s.purpose !== "work" && s.purpose !== "recovery") return { error: "invalid_purpose" };
+    out.purpose = s.purpose;
+  }
+  out.goal = watchGoal(s.goal);
+  if (!out.goal) return { error: "invalid_goal" };
+  if (s.alert !== undefined) {
+    out.alert = watchAlert(s.alert);
+    if (!out.alert) return { error: "invalid_alert" };
+  }
+  return { value: out };
+}
+
+// send_workout_to_watch input. date: the user's local date to do it (yesterday in Seoul .. 60 days ahead; one day of
+// slack for users west of Korea); time optional "HH:MM" local. Unknown keys are dropped. All or nothing.
+export function validateWatchWorkout(args, now = new Date()) {
+  if (!plain(args)) return { ok: false, error: "invalid_json" };
+  const target = args.target ?? "apple_watch";
+  if (!WATCH_TARGETS.includes(target)) return { ok: false, error: "invalid_target" };
+  if (!WATCH_SPORTS.includes(args.sport)) return { ok: false, error: "invalid_sport" };
+  const location = args.location ?? "outdoor";
+  if (location !== "outdoor" && location !== "indoor") return { ok: false, error: "invalid_location" };
+  if (!isTitle(args.title)) return { ok: false, error: "invalid_title" };
+  const first = seoulDate(new Date(now.getTime() - 86400000));
+  const last = seoulDate(new Date(now.getTime() + WATCH_LIMITS.days_ahead * 86400000));
+  if (!isRealDate(args.date) || args.date < first || args.date > last) return { ok: false, error: "invalid_date" };
+  if (args.time !== undefined && !(typeof args.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(args.time))) return { ok: false, error: "invalid_time" };
+  const value = { target, sport: args.sport, location, title: args.title.trim(), date: args.date };
+  if (args.time !== undefined) value.time = args.time;
+  if (args.warmup !== undefined) {
+    if (!plain(args.warmup)) return { ok: false, error: "invalid_warmup" };
+    const s = watchStep(args.warmup, false);
+    if (s.error) return { ok: false, error: s.error };
+    value.warmup = s.value;
+  }
+  if (!Array.isArray(args.blocks) || args.blocks.length < 1 || args.blocks.length > WATCH_LIMITS.blocks) return { ok: false, error: "invalid_blocks" };
+  value.blocks = [];
+  for (const b of args.blocks) {
+    if (!plain(b)) return { ok: false, error: "invalid_blocks" };
+    const repeat = b.repeat ?? 1;
+    if (!intIn(1, WATCH_LIMITS.repeat)(repeat)) return { ok: false, error: "invalid_repeat" };
+    if (!Array.isArray(b.steps) || b.steps.length < 1 || b.steps.length > WATCH_LIMITS.steps) return { ok: false, error: "invalid_steps" };
+    const steps = [];
+    for (const st of b.steps) {
+      if (!plain(st)) return { ok: false, error: "invalid_steps" };
+      const s = watchStep(st, true);
+      if (s.error) return { ok: false, error: s.error };
+      steps.push(s.value);
+    }
+    value.blocks.push({ repeat, steps });
+  }
+  if (args.cooldown !== undefined) {
+    if (!plain(args.cooldown)) return { ok: false, error: "invalid_cooldown" };
+    const s = watchStep(args.cooldown, false);
+    if (s.error) return { ok: false, error: s.error };
+    value.cooldown = s.value;
+  }
+  return { ok: true, value };
+}
+
+// get_watch_workouts input: how many, newest first (1..50, default 20).
+export function validateWatchQuery(args) {
+  const limit = args?.limit ?? 20;
+  return intIn(1, WATCH_LIMITS.list)(limit) ? { ok: true, value: { limit } } : { ok: false, error: "invalid_limit" };
+}
+
+// POST /ingest/watch-workouts/ack body: {results: [{id, ok, error?}]} (1..50). error: a short code from the app.
+export function validateWatchAck(body) {
+  if (!plain(body)) return { ok: false, error: "invalid_json" };
+  if (!Array.isArray(body.results) || body.results.length < 1 || body.results.length > WATCH_LIMITS.list) return { ok: false, error: "invalid_results" };
+  const value = [];
+  for (const r of body.results) {
+    if (!plain(r) || !Number.isSafeInteger(r.id) || r.id < 1) return { ok: false, error: "invalid_id" };
+    if (typeof r.ok !== "boolean") return { ok: false, error: "invalid_ok" };
+    if (r.error !== undefined && !(str(100)(r.error) && !/[\u0000-\u001f\u007f]/.test(r.error))) return { ok: false, error: "invalid_error" };
+    value.push({ id: r.id, ok: r.ok, error: r.ok ? null : (r.error ?? "unknown") });
+  }
+  return { ok: true, value };
+}
