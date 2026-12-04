@@ -55,9 +55,11 @@ enum PtWatchScheduler {
     // oldest first, and only when the watch is full. Nothing else on the watch is touched.
     let cal = Calendar.current
     let today = cal.startOfDay(for: Date())
+    // Plans in this batch are never cleared: one already on the watch is acked ok just below (review of e8ea9c3).
+    let batch = Set(plans.compactMap { UUID(uuidString: $0["uuid"] as? String ?? "") })
     var stale = scheduled
       .compactMap { s -> (ScheduledWorkoutPlan, Date)? in
-        guard let d = cal.date(from: s.date), d < today else { return nil }
+        guard !batch.contains(s.plan.id), let d = cal.date(from: s.date), d < today else { return nil }
         return (s, d)
       }
       .sorted { $0.1 < $1.1 }
@@ -88,7 +90,7 @@ enum PtWatchScheduler {
   }
 
   static func remove(_ uuids: [String]) async -> [String] {
-    let wanted = Dictionary(uniqueKeysWithValues: uuids.compactMap { u in UUID(uuidString: u).map { ($0, u) } })
+    let wanted = Dictionary(uuids.compactMap { u in UUID(uuidString: u).map { ($0, u) } }, uniquingKeysWith: { a, _ in a })
     for s in await WorkoutScheduler.shared.scheduledWorkouts where wanted[s.plan.id] != nil {
       await WorkoutScheduler.shared.remove(s.plan, at: s.date)
     }

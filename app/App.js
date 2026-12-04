@@ -21,12 +21,15 @@ const TOKEN_ERRORS = {
 // #64: workouts sent from chat ("워치로 보내줘") wait on the server until the app schedules them on the Apple Watch.
 // Runs on launch and after each sync. Returns a status line, or "" when there was nothing to do.
 async function syncWatch(token) {
-  if (!PtWatch || !token || !(await PtWatch.isSupported())) return "";
+  if (!PtWatch || !token) return ""; // Android, or a build made before the watch module
   const auth = { Authorization: `Bearer ${token}` };
   const r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
   if (!r.ok) return "";
   const { workouts = [], cancel = [] } = await r.json();
   if (!workouts.length && !cancel.length) return "";
+  if (!(await PtWatch.isSupported())) {
+    return `워치로 보낼 운동이 ${workouts.length}개 있지만 이 iPhone에서는 예약할 수 없습니다. iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 필요합니다.`;
+  }
   const access = await PtWatch.requestAuthorization();
   if (access !== "authorized") {
     return `워치로 보낼(또는 지울) 운동이 있습니다. 운동 예약 권한을 허용해 주세요. 거절했다면 iPhone 설정 > PT Chris에서 허용한 뒤 앱을 다시 열어 주세요.`;
@@ -36,17 +39,21 @@ async function syncWatch(token) {
   const canceled = cancel.filter((id) => removedUuids.includes(planUuid(id)));
   const results = workouts.length ? await PtWatch.schedule(workouts.map(toNativePlan)) : [];
   const body = ackBody(results, canceled);
-  if (body) {
-    const a = await fetch(`${ORIGIN}/ingest/watch-workouts/ack`, {
-      method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body),
-    });
-    // Not fatal: unacked workouts stay pending and the plan UUID check skips ones already on the watch next time.
-    if (!a.ok) return `워치에 예약했지만 서버에 결과를 알리지 못했습니다(${(await a.json().catch(() => ({}))).error ?? a.status}). 앱을 다시 열면 다시 알립니다.`;
-  }
   const codes = results.filter((x) => !x.ok).map((x) => errorCode(x.error));
   const done = results.length - codes.length;
   const full = codes.filter((c) => RETRY_ERRORS.includes(c)).length;
   const failed = codes.filter((c) => !RETRY_ERRORS.includes(c));
+  if (body) {
+    const a = await fetch(`${ORIGIN}/ingest/watch-workouts/ack`, {
+      method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    // Not fatal: unacked rows stay as they were and come back next run (the plan UUID check skips ones already on
+    // the watch; removing one that is already gone just confirms it).
+    if (!a.ok) {
+      const did = [done ? `예약 ${done}개` : "", canceled.length ? `취소 ${canceled.length}개` : "", failed.length ? `실패 ${failed.length}개` : ""].filter(Boolean).join(", ");
+      return `워치 처리(${did})를 서버에 알리지 못했습니다(${(await a.json().catch(() => ({}))).error ?? a.status}). 앱을 다시 열면 다시 알립니다.`;
+    }
+  }
   return [
     canceled.length ? `취소한 운동 ${canceled.length}개를 워치에서 지웠습니다.` : "",
     done ? `워치에 운동 ${done}개를 예약했습니다. Apple Watch '운동' 앱에서 확인하세요.` : "",

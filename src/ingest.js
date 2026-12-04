@@ -1,4 +1,4 @@
-import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulDate } from "./lib/validate.js";
+import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday } from "./lib/validate.js";
 import { sha256Hex } from "./lib/token.js";
 import { touchActive } from "./lib/account.js";
 
@@ -67,7 +67,7 @@ export async function handleWatchWorkouts(request, env) {
   if (!row) return json({ error: "unauthorized" }, 401);
   const t = validateWatchTarget(new URL(request.url).searchParams.get("target"));
   if (!t.ok) return json({ error: t.error }, 400);
-  const since = seoulDate(new Date(Date.now() - 86400000));
+  const since = seoulYesterday();
   const pending = await env.DB.prepare(
     `SELECT id, workout FROM watch_workouts WHERE user_id = ? AND target = ? AND status = 'pending' AND date >= ?
      ORDER BY date, id LIMIT ?`,
@@ -78,8 +78,8 @@ export async function handleWatchWorkouts(request, env) {
 }
 
 // POST /ingest/watch-workouts/ack (#64): the app reports which pending workouts it scheduled or failed to, and which
-// canceled ones it removed from the watch. Only this user's rows in the expected state change, so a repeated or
-// foreign id is a no-op. A workout scheduled after it was canceled from chat goes back to canceling (removed next run).
+// canceling ones are now off the watch. Only this user's rows in the expected state change, so a repeated, late
+// or foreign id is a no-op (a late ok for a workout canceled meanwhile leaves it canceling: removed next run).
 export async function handleWatchAck(request, env) {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   const row = await authUser(request, env);
@@ -95,16 +95,10 @@ export async function handleWatchAck(request, env) {
   const update = env.DB.prepare(
     "UPDATE watch_workouts SET status = ?, error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
   );
-  const raced = env.DB.prepare("UPDATE watch_workouts SET status = 'canceling', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'canceled'");
   const removed = env.DB.prepare("UPDATE watch_workouts SET status = 'canceled', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'canceling'");
-  const stmts = [
+  const res = await env.DB.batch([
     ...v.value.results.map((r) => update.bind(r.ok ? "scheduled" : "failed", r.error, now, r.id, u)),
-    ...v.value.results.filter((r) => r.ok).map((r) => raced.bind(now, r.id, u)),
     ...v.value.canceled.map((id) => removed.bind(now, id, u)),
-  ];
-  const res = await env.DB.batch(stmts);
-  const n = v.value.results.length;
-  // updated counts results and canceled rows; the raced re-marks are bookkeeping, not counted.
-  const changed = (rs) => rs.reduce((a, r) => a + (r.meta?.changes ?? 0), 0);
-  return json({ ok: true, updated: changed(res.slice(0, n)) + changed(res.slice(n + v.value.results.filter((r) => r.ok).length)) });
+  ]);
+  return json({ ok: true, updated: res.reduce((n, r) => n + (r.meta?.changes ?? 0), 0) });
 }

@@ -263,6 +263,8 @@ export const validateFeatureArgs = (v = {}) =>
 
 // The user's local date. Users are in Korea (UTC+9, no DST), so "today" for meals and get_today is this, not UTC.
 export const seoulDate = (now = new Date()) => new Date(now.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+// Watch workouts (#64) accept dates from yesterday in Seoul, for users west of Korea; older pending ones are stale.
+export const seoulYesterday = (now = new Date()) => seoulDate(new Date(now.getTime() - 86400000));
 
 export const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"];
 export const MAX_MEAL_ITEMS = 20;
@@ -377,7 +379,7 @@ export function validateWatchWorkout(args, now = new Date()) {
   const location = args.location ?? "outdoor";
   if (location !== "outdoor" && location !== "indoor") return { ok: false, error: "invalid_location" };
   if (!isTitle(args.title)) return { ok: false, error: "invalid_title" };
-  const first = seoulDate(new Date(now.getTime() - 86400000));
+  const first = seoulYesterday(now);
   const last = seoulDate(new Date(now.getTime() + WATCH_LIMITS.days_ahead * 86400000));
   if (!isRealDate(args.date) || args.date < first || args.date > last) return { ok: false, error: "invalid_date" };
   if (args.time !== undefined && !(typeof args.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(args.time))) return { ok: false, error: "invalid_time" };

@@ -258,14 +258,33 @@ test("cancel_watch_workout: destructive dedicated tool, not a feature", async ()
   assert.match(errText(await feature(db, "cancel_watch_workout", { id: 1 })), /destructive_feature_requires_dedicated_tool/);
 });
 
-test("cancel: a pending workout is canceled at once and never handed to the app", async () => {
+test("cancel: a pending workout is no longer handed out; the app confirms it is off the watch, then canceled", async () => {
   const db = setup();
   const t1 = await token(db, "u1");
   const a = ok(await feature(db, "send_workout_to_watch", intervals()));
-  assert.deepEqual(ok(await cancel(db, { id: a.id })), { id: a.id, status: "canceled" });
-  const g = await get(db, t1);
-  assert.deepEqual(g.json, { workouts: [], cancel: [] });
+  assert.deepEqual(ok(await cancel(db, { id: a.id })), { id: a.id, status: "canceling" });
+  assert.deepEqual((await get(db, t1)).json, { workouts: [], cancel: [a.id] });
+  assert.deepEqual((await ack(db, t1, { canceled: [a.id] })).json, { ok: true, updated: 1 });
   assert.equal(ok(await feature(db, "get_watch_workouts", {}))[0].status, "canceled");
+});
+
+// Review of e8ea9c3: the app scheduled it but its ack was lost, so the row still says pending. Canceling must still
+// send the id to the app (it removes it from the watch, or confirms it isn't there), never mark it canceled blind.
+test("cancel: a workout on the watch whose ack was lost is still removed by the app", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  const a = ok(await feature(db, "send_workout_to_watch", intervals()));
+  await get(db, t1); // scheduled on the watch; the ack never arrives
+  ok(await cancel(db, { id: a.id }));
+  assert.deepEqual((await get(db, t1)).json.cancel, [a.id]);
+  assert.equal(statusOf(db, a.id), "canceling");
+});
+
+test("cancel: an expired (date passed while pending) workout can be canceled too", async () => {
+  const db = setup();
+  db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES ('u1', 'apple_watch', '2020-01-01', 'old', '{}', 'x')").run();
+  const id = db.s.prepare("SELECT id FROM watch_workouts").get().id;
+  assert.deepEqual(ok(await cancel(db, { id })), { id, status: "canceling" });
 });
 
 test("cancel: a scheduled workout becomes canceling; the app removes it from the watch and acks canceled", async () => {
@@ -280,13 +299,13 @@ test("cancel: a scheduled workout becomes canceling; the app removes it from the
   assert.deepEqual((await get(db, t1)).json.cancel, []);
 });
 
-test("cancel: a workout the app scheduled after it was canceled goes back to canceling, so it is removed next time", async () => {
+test("cancel: a late ok ack for a workout being canceled leaves it canceling, so it is removed next time", async () => {
   const db = setup();
   const t1 = await token(db, "u1");
   const a = ok(await feature(db, "send_workout_to_watch", intervals()));
   await get(db, t1); // the app has the pending list in hand
   ok(await cancel(db, { id: a.id })); // canceled while the app is scheduling it
-  await ack(db, t1, { results: [{ id: a.id, ok: true }] });
+  assert.deepEqual((await ack(db, t1, { results: [{ id: a.id, ok: true }] })).json, { ok: true, updated: 0 });
   assert.equal(statusOf(db, a.id), "canceling");
   assert.deepEqual((await get(db, t1)).json.cancel, [a.id]);
 });
@@ -302,7 +321,9 @@ test("cancel: other users' ids and finished rows are not_found / not_cancelable;
   assert.equal(errText(await cancel(db, { id: "1" })), "invalid_id");
   await ack(db, t1, { results: [{ id: mine.id, ok: false, error: "unsupported_alert" }] });
   assert.match(errText(await cancel(db, { id: mine.id })), /^not_cancelable/);
-  ok(await cancel(db, { id: (ok(await feature(db, "send_workout_to_watch", intervals()))).id }));
+  const c = ok(await feature(db, "send_workout_to_watch", intervals()));
+  ok(await cancel(db, { id: c.id }));
+  assert.match(errText(await cancel(db, { id: c.id })), /^not_cancelable/); // already canceling
 });
 
 test("ack: canceled ids only change this user's canceling rows; validation", async () => {

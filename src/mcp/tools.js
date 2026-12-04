@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY, WATCH_RANGES } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY, WATCH_RANGES, seoulYesterday } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
@@ -830,7 +830,7 @@ export const TOOLS = [
     expose: "feature",
     summary: "workouts sent to the user's watch and whether each reached it (pending / scheduled / failed / expired)",
     description:
-      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full of upcoming workouts; past PT Chris workouts are cleared from the watch automatically to make room); scheduled = it is on the watch; failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed before the app picked it up (send it again with a new date if the user still wants it); canceling / canceled = cancel_watch_workout was called (canceling: removed from the watch the next time the app opens).",
+      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full of upcoming workouts; past PT Chris workouts are cleared from the watch automatically to make room); scheduled = it was put on the watch (a past-dated one may since have been cleared from a full watch to make room); failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed before the app picked it up (send it again with a new date if the user still wants it); canceling / canceled = cancel_watch_workout was called (canceling: removed from the watch the next time the app opens).",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: WATCH_LIMITS.list } } },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
@@ -839,7 +839,7 @@ export const TOOLS = [
       const { results } = await env.DB.prepare(
         `SELECT id, target, date, title, CASE WHEN status = 'pending' AND date < ? THEN 'expired' ELSE status END AS status, error, created_at
          FROM watch_workouts WHERE user_id = ? ORDER BY id DESC LIMIT ?`,
-      ).bind(seoulDate(new Date(Date.now() - 86400000)), userId, v.value.limit).all();
+      ).bind(seoulYesterday(), userId, v.value.limit).all();
       return text(JSON.stringify(results));
     },
   },
@@ -847,7 +847,7 @@ export const TOOLS = [
     name: "cancel_watch_workout",
     scope: "mcp:write",
     description:
-      "Cancel ONE workout sent with send_workout_to_watch (id from get_watch_workouts or the send response). pending: canceled at once, it never reaches the watch. scheduled: it is removed from the Apple Watch the next time the user opens the PT Chris iPhone app (status canceling, then canceled). failed, expired or already canceled workouts are not_cancelable. To change a workout, cancel it and send the corrected one. Confirm the title and date with the user before calling. Cannot be undone.",
+      "Cancel ONE workout sent with send_workout_to_watch (id from get_watch_workouts or the send response). Pending, expired or scheduled workouts become canceling: they are no longer sent, and the next time the user opens the PT Chris iPhone app it removes them from the Apple Watch (or confirms they are not there) and they become canceled. failed, canceling or canceled workouts are not_cancelable. To change a workout, cancel it and send the corrected one. Confirm the title and date with the user before calling. Cannot be undone.",
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 } }, required: ["id"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
@@ -855,7 +855,9 @@ export const TOOLS = [
       if (!v.ok) return text(v.error, true);
       const row = await env.DB.prepare("SELECT status, date FROM watch_workouts WHERE id = ? AND user_id = ?").bind(v.value, userId).first();
       if (!row) return text("not_found: no workout with that id. Check get_watch_workouts.", true);
-      const next = row.status === "pending" ? "canceled" : row.status === "scheduled" ? "canceling" : null;
+      // Pending goes through the app too: it may already be on the watch with its ack lost (review of e8ea9c3).
+      // The app removes it, or confirms it isn't there, then acks canceled.
+      const next = row.status === "pending" || row.status === "scheduled" ? "canceling" : null;
       if (!next) return text(`not_cancelable: the workout is ${row.status}.`, true);
       // Guarded on the status just read, so an app ack landing in between can't be overwritten.
       const r = await env.DB.prepare("UPDATE watch_workouts SET status = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = ?")
