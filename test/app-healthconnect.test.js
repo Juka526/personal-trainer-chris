@@ -1,7 +1,8 @@
 process.env.TZ = "Asia/Seoul";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TYPES, toRequest, workoutTotals } from "../app/src/healthconnect-map.js";
+import { readFileSync } from "node:fs";
+import { canSync, parseAsked, TYPES, toRequest, workoutTotals } from "../app/src/healthconnect-map.js";
 import { buildPayload } from "../app/src/payload.js";
 import { validateIngest } from "../src/lib/validate.js";
 
@@ -54,4 +55,27 @@ test("a Galaxy workout with totals passes the server validator", () => {
   const v = validateIngest(body);
   assert.equal(v.ok, true, v.error);
   assert.deepEqual([v.value.workouts[0].distance_km, v.value.workouts[0].energy_kcal], [3.27, 124]);
+});
+
+// Review of 6d6706c
+test("permissions: with nothing granted the screen comes back on the next sync (back button / deny all)", () => {
+  assert.deepEqual(toRequest([], TYPES), TYPES);
+});
+
+test("a broken stored list counts as nothing recorded, so a sync never throws on it", () => {
+  for (const raw of [null, "", "{", "\"Steps\"", "{\"a\":1}"]) assert.equal(parseAsked(raw), null, String(raw));
+  assert.deepEqual(parseAsked('["Steps","Distance"]'), ["Steps", "Distance"]);
+});
+
+test("syncing needs one of the four core types; distance or calories alone is not enough", () => {
+  assert.equal(canSync([g("TotalCaloriesBurned"), g("Distance")]), false);
+  assert.equal(canSync([g("Weight")]), true);
+  assert.equal(canSync([{ accessType: "write", recordType: "Steps" }]), false);
+});
+
+test("app.json declares exactly the read permissions the app asks for", () => {
+  const app = JSON.parse(readFileSync(new URL("../app/app.json", import.meta.url), "utf8"));
+  const snake = (t) => t.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase();
+  const want = TYPES.map((t) => `android.permission.health.READ_${{ SleepSession: "SLEEP", ExerciseSession: "EXERCISE" }[t] ?? snake(t)}`);
+  assert.deepEqual([...app.expo.android.permissions].sort(), want.sort());
 });
