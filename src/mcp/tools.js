@@ -1,5 +1,6 @@
 import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
+import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
@@ -764,13 +765,16 @@ export const TOOLS = [
   {
     name: "list_features",
     scope: "mcp:read",
-    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). " + FEATURE_HINT,
+    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). Also call it when the user asks what pt-chris can do or how to use it: clients with UI show a guide card whose buttons send example requests. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
+    ui: "guide",
     async run() {
-      return text(JSON.stringify(TOOLS.filter(isFeature).map((t) => ({
+      const features = TOOLS.filter(isFeature).map((t) => ({
         name: t.name, description: t.description, inputSchema: t.inputSchema, scope: t.scope, readOnly: t.annotations?.readOnlyHint === true,
-      }))));
+      }));
+      // #80: the text stays the feature array the model reads; the guide card gets it plus the user-facing guide
+      return { ...text(JSON.stringify(features)), structuredContent: { features, guide: GUIDE } };
     },
   },
   {

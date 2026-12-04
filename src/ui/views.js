@@ -543,3 +543,60 @@ $("#save").addEventListener("click", async () => {
 });
 `,
 });
+
+// #80: list_features -> a guide to what pt-chris does, grouped like a user thinks about it. "써보기" sends the
+// example sentence to the chat with ui/message; a host that refuses gets the sentence shown to type in.
+export const guideView = () => page({
+  title: "pt-chris 가이드",
+  css: `
+.sec + .sec { margin-top: 20px; }
+.sec h2 { font-size: var(--fs-caption); font-weight: 500; color: var(--text2); margin: 0 0 4px; }
+.item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 0.5px solid var(--line); }
+.item .txt { flex: 1; min-width: 0; }
+.item .t { font-weight: 500; }
+.item .s { font-size: var(--fs-caption); color: var(--text2); margin-top: 2px; }
+.item .p { font-size: var(--fs-caption); color: var(--text3); margin-top: 4px; }
+.item button { flex: none; min-height: 36px; padding: 0 12px; font-size: var(--fs-caption); }
+.item button.sent { background: transparent; color: var(--text3); }
+`,
+  body: `${SKELETON}
+<main id="main" hidden>
+  <div class="row" style="margin-bottom:12px"><h1>할 수 있는 것</h1><span class="cap">써보기를 누르면 채팅에 보내요</span></div>
+  <div id="list"></div>
+</main>`,
+  script: `
+view.onResult = (d) => {
+  $("#skel").hidden = true;
+  if (!d || !Array.isArray(d.guide)) return;
+  $("#main").hidden = false;
+  const list = $("#list"); list.replaceChildren();
+  for (const sec of d.guide) {
+    const s = el("section", "sec"); s.append(el("h2", null, sec.title));
+    for (const item of sec.items) {
+      const row = el("div", "item"), txt = el("div", "txt");
+      txt.append(el("div", "t", item.title), el("div", "s", item.summary));
+      row.append(txt); s.append(row);
+      if (!item.prompt) continue; // info only (link_health)
+      const b = el("button", null, "써보기"), ex = el("div", "p", "“" + item.prompt + "”");
+      txt.append(ex);
+      b.setAttribute("aria-label", item.title + " 써보기: " + item.prompt);
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          // content is ContentBlock[] in the ext-apps schema (the spec page's example shows one object)
+          // no timeout: the host may ask the user first, and giving up early would invite a second send
+          const r = await request("ui/message", { role: "user", content: [{ type: "text", text: item.prompt }] }, 0);
+          if (r && r.isError) throw new Error("refused");
+          b.textContent = "보냈어요"; b.classList.add("sent");
+        } catch {
+          b.disabled = false;
+          ex.textContent = "채팅창에 직접 입력해 주세요: “" + item.prompt + "”"; // right where the user tapped
+        }
+      });
+      row.append(b);
+    }
+    list.append(s);
+  }
+};
+`,
+});
