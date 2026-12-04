@@ -6,7 +6,7 @@ import { readHealth, SOURCE_HINT } from "./src/health";
 import { cleanToken, tokenHint } from "./src/token";
 
 const INGEST_URL = "https://personal-trainer-chris.capomatic.workers.dev/ingest/health";
-const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged or shown again
+const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged, and only its length and ends are shown
 const SYNC_DAYS = 7;
 
 export default function App() {
@@ -17,15 +17,25 @@ export default function App() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    SecureStore.getItemAsync(TOKEN_KEY).then((t) => {
+    // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no token).
+    (async () => {
+      const saved = await SecureStore.getItemAsync(TOKEN_KEY);
+      const t = saved ? cleanToken(saved) : "";
+      if (saved && t !== saved) {
+        if (t) await SecureStore.setItemAsync(TOKEN_KEY, t);
+        else {
+          await SecureStore.deleteItemAsync(TOKEN_KEY);
+          setStatus("저장된 토큰 형식이 맞지 않아 지웠습니다. 다시 붙여 넣어 주세요.");
+        }
+      }
       setHasToken(!!t);
       setHint(t ? tokenHint(t) : "");
-    });
+    })().catch(() => setHasToken(false));
   }, []);
 
   const saveToken = async () => {
     const t = cleanToken(draft);
-    if (!t) return;
+    if (!t) return setStatus("토큰 형식이 맞지 않습니다. 영문·숫자 48자 토큰을 통째로 붙여 넣어 주세요.");
     await SecureStore.setItemAsync(TOKEN_KEY, t);
     setDraft("");
     setHasToken(true);
