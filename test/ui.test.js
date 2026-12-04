@@ -153,13 +153,23 @@ test("stepValue: plate steps, clamped, no float drift", () => {
   assert.equal(stepValue(1, -1, { min: 1, max: 1000 }), 1);
 });
 
-test("setsArgs: log_sets arguments from the stepper rows, skipping rows with no sets done", () => {
+test("setsArgs: each done set keeps its own weight and reps; consecutive equal sets merge into one entry", () => {
   assert.deepEqual(setsArgs("2026-12-04", [
-    { exercise: " 스쿼트 ", weight_kg: 80, reps: 5, done: 3 },
-    { exercise: "벤치프레스", weight_kg: 60, reps: 10, done: 0 },
-    { exercise: "", weight_kg: 20, reps: 10, done: 2 },
-  ]), { date: "2026-12-04", entries: [{ exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3 }] });
+    { exercise: " 벤치프레스 ", done: [{ weight_kg: 60, reps: 10 }, { weight_kg: 60, reps: 10 }, { weight_kg: 62.5, reps: 8 }, { weight_kg: 60, reps: 10 }] },
+    { exercise: "스쿼트", done: [] },
+    { exercise: "", done: [{ weight_kg: 20, reps: 10 }] },
+  ]), { date: "2026-12-04", entries: [
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 },
+    { exercise: "벤치프레스", weight_kg: 62.5, reps: 8, sets: 1 },
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 1 }] });
   assert.equal(setsArgs("2026-12-04", []), null);
+  assert.equal(setsArgs("2026-12-04", [{ exercise: "스쿼트", done: [] }]), null);
+});
+
+test("today view: a set is recorded with the stepper's weight at that moment, and the last one can be undone", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /done\.push\(/);
+  assert.match(html, /done\.pop\(/);
 });
 
 test("saySets / sayToday: one short Korean sentence, fine to read aloud", () => {

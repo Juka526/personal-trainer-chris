@@ -25,11 +25,19 @@ export function stepValue(value, delta, { min, max }) {
   return Math.min(max, Math.max(min, Math.round((value + delta) * 100) / 100));
 }
 
-// Stepper rows [{exercise, weight_kg, reps, done}] -> log_sets arguments, or null when nothing was done.
+// Workout card rows [{exercise, done: [{weight_kg, reps}]}] -> log_sets arguments, or null when nothing was done.
+// Each set keeps the weight and reps it was done with; consecutive equal sets merge into one entry with `sets`.
 export function setsArgs(date, rows) {
-  const entries = rows
-    .map((r) => ({ exercise: String(r.exercise ?? "").trim(), weight_kg: r.weight_kg, reps: r.reps, sets: r.done }))
-    .filter((e) => e.exercise && e.sets > 0);
+  const entries = [];
+  for (const r of rows) {
+    const exercise = String(r.exercise ?? "").trim();
+    if (!exercise) continue;
+    for (const s of r.done ?? []) {
+      const prev = entries[entries.length - 1];
+      if (prev && prev.exercise === exercise && prev.weight_kg === s.weight_kg && prev.reps === s.reps) prev.sets += 1;
+      else entries.push({ exercise, weight_kg: s.weight_kg, reps: s.reps, sets: 1 });
+    }
+  }
   return entries.length ? { date, entries } : null;
 }
 

@@ -172,8 +172,11 @@ export const todayView = () => page({
 .stepper button { background: transparent; border: 0; padding: 0; font-size: 20px; color: var(--text2); }
 .stepper output { text-align: center; font-size: var(--font-heading-md-size, 16px); font-weight: 500; font-variant-numeric: tabular-nums; }
 .stepper output small { font-size: var(--fs-caption); font-weight: 400; color: var(--text3); margin-left: 2px; }
-.done { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 8px; align-items: center; }
-.done button { width: 100%; }
+.done { display: grid; grid-template-columns: 1fr 44px; gap: 8px; margin-top: 8px; }
+.done button.primary { width: 100%; }
+.done button.undo { padding: 0; color: var(--text2); font-size: 18px; }
+.sets { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: var(--fs-caption); color: var(--text2); font-variant-numeric: tabular-nums; }
+.sets span b { font-weight: 500; color: var(--text3); margin-right: 4px; }
 .timer { font-variant-numeric: tabular-nums; color: var(--text2); text-align: center; }
 .timer b { font-size: var(--fs-figure); font-weight: 500; color: var(--text); display: block; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -225,8 +228,10 @@ view.onResult = (d) => {
   const w = d.weight || {};
   $("#weight").textContent = w.latest ? fmt(w.latest.weight_kg, 1) + "kg" : "–";
   $("#wchange").textContent = w.change_kg != null ? signed(w.change_kg) : "";
-  rows = store.load() || ((d.last_sets && d.last_sets.entries) || []).map((e) => ({ exercise: e.exercise, weight_kg: e.weight_kg, reps: e.reps, done: 0 }));
-  show(rows.some((r) => r.done) ? "workout" : "summary");
+  const saved = store.load();
+  rows = Array.isArray(saved) && saved.every((r) => Array.isArray(r.done)) ? saved
+    : ((d.last_sets && d.last_sets.entries) || []).map((e) => ({ exercise: e.exercise, weight_kg: e.weight_kg, reps: e.reps, done: [] }));
+  show(rows.some((r) => r.done.length) ? "workout" : "summary");
 };
 function show(which) {
   $("#summary").hidden = which !== "summary";
@@ -252,15 +257,24 @@ function renderList() {
     st.append(
       stepper("무게", r.weight_kg ? fmt(r.weight_kg, r.weight_kg % 1 ? 1 : 0) : "맨몸", r.weight_kg ? "kg" : "", (dv) => update(i, "weight_kg", stepValue(r.weight_kg, dv, { min: 0, max: 1000 })), 2.5),
       stepper("횟수", r.reps, "회", (dv) => update(i, "reps", stepValue(r.reps, dv, { min: 1, max: 1000 })), 1));
-    const done = el("div", "done"), b = el("button", r.done ? null : "primary", "완료");
-    b.type = "button";
-    b.onclick = () => { update(i, "done", r.done + 1); startRest(); };
-    const count = el("span", "num muted", r.done + "세트");
-    done.append(b, count);
+    // Each tap records one set with the weight and reps on the steppers right now, so the weight can change between sets.
+    const done = el("div", "done"), b = el("button", "primary", (r.done.length + 1) + "세트 완료"), undo = el("button", "undo");
+    b.type = undo.type = "button";
+    undo.setAttribute("aria-label", "마지막 세트 취소");
+    undo.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+    undo.disabled = !r.done.length;
+    b.onclick = () => { r.done.push({ weight_kg: r.weight_kg, reps: r.reps }); store.save(); renderList(); startRest(); };
+    undo.onclick = () => { r.done.pop(); store.save(); renderList(); };
+    done.append(b, undo);
     card.append(st, done);
+    if (r.done.length) {
+      const sets = el("div", "sets");
+      r.done.forEach((x, k) => { const t = el("span"); t.append(el("b", null, String(k + 1)), (x.weight_kg ? fmt(x.weight_kg, x.weight_kg % 1 ? 1 : 0) + "kg" : "맨몸") + " × " + x.reps); sets.append(t); });
+      card.append(sets);
+    }
     list.append(card);
   });
-  $("#save").disabled = !rows.some((r) => r.done);
+  $("#save").disabled = !rows.some((r) => r.done.length);
 }
 function update(i, k, v) { rows[i][k] = v; store.save(); renderList(); }
 function startRest() {
@@ -280,7 +294,7 @@ $("#addform").onsubmit = (e) => {
   e.preventDefault();
   const name = $("#newname").value.trim();
   if (!name) return;
-  rows.push({ exercise: name, weight_kg: 20, reps: 10, done: 0 });
+  rows.push({ exercise: name, weight_kg: 20, reps: 10, done: [] });
   $("#newname").value = "";
   store.save(); renderList();
 };
@@ -295,7 +309,7 @@ $("#save").onclick = async () => {
     const said = (r.structuredContent && r.structuredContent.say) || saySets(args.entries);
     $("#status").textContent = "저장됨";
     tellModel("사용자가 운동 카드에서 근력 세트를 저장함: " + said);
-    rows = rows.map((x) => Object.assign({}, x, { done: 0 }));
+    rows = rows.map((x) => Object.assign({}, x, { done: [] }));
     store.clear(); renderList();
   } catch (e) {
     $("#status").textContent = "저장 실패. 채팅으로 알려 주세요";
