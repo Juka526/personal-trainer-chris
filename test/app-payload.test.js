@@ -2,7 +2,7 @@ process.env.TZ = "Asia/Seoul"; // the app runs in the phone's zone; dates must f
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPayload, LIMITS } from "../app/src/payload.js";
-import { validateIngest, HEALTH_RANGES, WORKOUT_MAX_CHARS, MAX_WORKOUTS } from "../src/lib/validate.js";
+import { validateIngest, HEALTH_RANGES, WORKOUT_MAX_CHARS, WORKOUT_RANGES, MAX_WORKOUTS } from "../src/lib/validate.js";
 
 // #45/#19: the app turns normalized health reads (same shape from Health Connect and HealthKit) into one
 // /ingest/health body. Whatever it builds must pass the server's own validator, or the whole sync is refused.
@@ -85,5 +85,20 @@ test(`at most ${MAX_WORKOUTS} workouts, newest kept, so the server never refuses
 });
 
 test("the app's limits are the server's (src/lib/validate.js stays the single source)", () => {
-  assert.deepEqual(LIMITS, { ranges: HEALTH_RANGES, chars: WORKOUT_MAX_CHARS, maxWorkouts: MAX_WORKOUTS });
+  assert.deepEqual(LIMITS, { ranges: HEALTH_RANGES, chars: WORKOUT_MAX_CHARS, workoutRanges: WORKOUT_RANGES, maxWorkouts: MAX_WORKOUTS });
+});
+
+// iOS sync on 2026-12-04 stored 16 workouts with no distance or calories: the app never sent them.
+test("workouts carry distance and calories; an out-of-range value drops only that field", () => {
+  const w = (id, extra) => ({ id, type: "running", start: "2026-12-02T10:00:00Z", end: "2026-12-02T10:30:00Z", ...extra });
+  const body = buildPayload({
+    workouts: [
+      w("a", { distance_km: 5.0123, energy_kcal: 312.456 }),
+      w("b", { distance_km: -1, energy_kcal: 99999 }),
+      w("c", { distance_km: Number.NaN }),
+    ],
+  });
+  const got = Object.fromEntries(accepted(body).workouts.map((x) => [x.external_id, [x.distance_km, x.energy_kcal]]));
+  assert.deepEqual(got, { a: [5.01, 312.46], b: [undefined, undefined], c: [undefined, undefined] });
+  assert.ok(!("distance_km" in body.workouts.find((x) => x.external_id === "b")));
 });

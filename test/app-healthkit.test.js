@@ -142,3 +142,18 @@ test("steps: a statistic without startDate is skipped instead of failing the who
   const n = fromHealthKit({ stepStats: [{ sumQuantity: { unit: "count", quantity: 10 } }] }, ACTIVITY);
   assert.deepEqual(n.steps, []);
 });
+
+test("workouts: HealthKit totals become km and kcal; missing or unknown units are left out", () => {
+  const base = { workoutActivityType: 37, startDate: d("2026-12-02T10:00:00Z"), endDate: d("2026-12-02T10:30:00Z") };
+  const n = fromHealthKit({
+    workouts: [
+      { ...base, uuid: "A1", totalDistance: { unit: "meters", quantity: 5012 }, totalEnergyBurned: { unit: "kcal", quantity: 312.4 } },
+      { ...base, uuid: "A2" },
+      { ...base, uuid: "A3", totalDistance: { unit: "mi", quantity: 3 }, totalEnergyBurned: { unit: "kJ", quantity: 900 } },
+    ],
+  }, ACTIVITY);
+  assert.deepEqual(n.workouts.map((w) => [w.id, w.distance_km, w.energy_kcal]), [["A1", 5.012, 312.4], ["A2", undefined, undefined], ["A3", undefined, undefined]]);
+  const v = validateIngest(buildPayload(n));
+  assert.equal(v.ok, true, v.error);
+  assert.deepEqual([v.value.workouts[0].distance_km, v.value.workouts[0].energy_kcal], [5.01, 312.4]);
+});

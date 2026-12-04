@@ -81,6 +81,7 @@ export function validateProfile(body, year = new Date().getUTCFullYear()) {
 // Per-request caps for backfill. A full request (both caps, realistic fields) stays well under MAX_INGEST_CHARS (checked on the body text length).
 export const MAX_DAYS = 100;
 export const MAX_WORKOUTS = 100;
+export const WORKOUT_RANGES = { distance_km: [0, 1000], energy_kcal: [0, 20000] };
 export const MAX_INGEST_CHARS = 65536;
 const str = (max) => (v) => typeof v === "string" && v.length >= 1 && v.length <= max;
 
@@ -89,7 +90,7 @@ export function validateWorkout(w) {
   if (w === null || typeof w !== "object" || Array.isArray(w)) return { ok: false, error: "invalid_workouts" };
   const rules = {
     external_id: str(WORKOUT_MAX_CHARS.external_id), type: str(WORKOUT_MAX_CHARS.type), start_at: isoTime, end_at: isoTime,
-    distance_km: num(0, 1000), energy_kcal: num(0, 20000), source_app: str(WORKOUT_MAX_CHARS.source_app),
+    distance_km: num(...WORKOUT_RANGES.distance_km), energy_kcal: num(...WORKOUT_RANGES.energy_kcal), source_app: str(WORKOUT_MAX_CHARS.source_app),
   };
   const required = ["external_id", "type", "start_at", "end_at"];
   const value = {};

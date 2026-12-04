@@ -12,6 +12,10 @@ const STAGES = [3, 4, 5]; // core, deep, REM (Apple Watch)
 // Per sleep day the best kind present wins: Watch stages, else a one-block "asleep", else iPhone-only "in bed".
 // ponytail: a Watch that stops mid-night leaves the rest of that night uncounted; fill gaps if users hit it.
 const PREFERENCE = [STAGES, [ASLEEP_UNSPECIFIED], [IN_BED]];
+// Workout totals as the library serializes them (WorkoutProxy.swift): distance in "meters", energy in "kcal".
+// Any other unit is left out rather than guessed.
+const PER_KM = { meters: 1000, m: 1000, km: 1 };
+const amount = (q, per) => (q && per[q.unit] && Number.isFinite(q.quantity) ? q.quantity / per[q.unit] : undefined);
 
 // since: the sync window start. Steps before it and sleep days before it are dropped: they were read only to
 // complete the first night, and a partial day would overwrite the server's full value for that date.
@@ -36,6 +40,8 @@ export function fromHealthKit({ stepStats = [], sleepSamples = [], weightSamples
       start: w.startDate,
       end: w.endDate,
       source: w.sourceRevision?.source?.bundleIdentifier,
+      distance_km: amount(w.totalDistance, PER_KM),
+      energy_kcal: amount(w.totalEnergyBurned, { kcal: 1, Cal: 1 }),
     })),
   };
 }
