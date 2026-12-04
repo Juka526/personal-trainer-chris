@@ -654,11 +654,8 @@ export const TOOLS = [
       let last_sets = null;
       if (lastSetDate) {
         const { results } = await db.prepare("SELECT exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id").bind(userId, lastSetDate).all();
-        // entries: each exercise's last row that day, the starting values of the workout card's steppers (#62)
-        const last = new Map();
-        for (const r of results) { last.delete(r.exercise); last.set(r.exercise, r); }
-        const order = [...new Set(results.map((r) => r.exercise))];
-        last_sets = { date: lastSetDate, exercises: order, entries: order.map((e) => ({ ...last.get(e) })) };
+        // entries: that session's rows in order, which prefill the workout card's set table (#62)
+        last_sets = { date: lastSetDate, exercises: [...new Set(results.map((r) => r.exercise))], entries: results.map((r) => ({ ...r })) };
       }
       const out = { date, plans, meals, steps, weight, last_workout, last_sets };
       return json({ ...out, say: sayToday(out) });

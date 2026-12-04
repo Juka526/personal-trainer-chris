@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
 import { UI_MIME, UI_RESOURCES } from "../src/ui/index.js";
-import { movingAvg, linePath, stepValue, setsArgs, sayToday, saySets, nearestIndex } from "../src/ui/logic.js";
+import { movingAvg, linePath, stepValue, setsArgs, sayToday, saySets, nearestIndex, planRows } from "../src/ui/logic.js";
 import { seoulDate } from "../src/lib/validate.js";
 import { d1 } from "./d1.js";
 
@@ -100,7 +100,7 @@ test("errors stay plain text without structuredContent", async () => {
   assert.equal(r.structuredContent, undefined);
 });
 
-test("get_today: last_sets.entries gives each exercise's last weight, reps and sets for the workout stepper", async () => {
+test("get_today: last_sets.entries lists that session's rows in order, so the set table can prefill each set", async () => {
   const db = setup();
   await call(db, "run_feature", { name: "log_sets", arguments: { date: "2026-12-01", entries: [{ exercise: "스쿼트", weight_kg: 60, reps: 8, sets: 3 }] } });
   await call(db, "run_feature", { name: "log_sets", arguments: { date: "2026-12-02", entries: [
@@ -108,8 +108,8 @@ test("get_today: last_sets.entries gives each exercise's last weight, reps and s
     { exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3 }] } });
   const out = same(await call(db, "get_today"));
   assert.deepEqual(out.last_sets.exercises, ["벤치프레스", "스쿼트"]);
-  // last row of each exercise on that date (the heaviest working set comes last when logged in order)
   assert.deepEqual(out.last_sets.entries, [
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 },
     { exercise: "벤치프레스", weight_kg: 62.5, reps: 8, sets: 1 },
     { exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3 }]);
   assert.equal(typeof out.say, "string");
@@ -166,10 +166,27 @@ test("setsArgs: each done set keeps its own weight and reps; consecutive equal s
   assert.equal(setsArgs("2026-12-04", [{ exercise: "스쿼트", done: [] }]), null);
 });
 
-test("today view: a set is recorded with the stepper's weight at that moment, and the last one can be undone", () => {
+test("planRows: last session's entries become one row per set, grouped by exercise, with last time's values shown", () => {
+  assert.deepEqual(planRows([
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 },
+    { exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 1 },
+    { exercise: "벤치프레스", weight_kg: 62.5, reps: 8, sets: 1 },
+  ]), [
+    { exercise: "벤치프레스", sets: [
+      { weight_kg: 60, reps: 10, prev: { weight_kg: 60, reps: 10 }, done: false },
+      { weight_kg: 60, reps: 10, prev: { weight_kg: 60, reps: 10 }, done: false },
+      { weight_kg: 62.5, reps: 8, prev: { weight_kg: 62.5, reps: 8 }, done: false }] },
+    { exercise: "스쿼트", sets: [{ weight_kg: 80, reps: 5, prev: { weight_kg: 80, reps: 5 }, done: false }] },
+  ]);
+  assert.deepEqual(planRows([]), []);
+  assert.deepEqual(planRows(undefined), []);
+});
+
+test("today view: set table with a check per row, a selected row the steppers edit, and add-set", () => {
   const html = UI_RESOURCES.get(URIS.get_today).html();
-  assert.match(html, /done\.push\(/);
-  assert.match(html, /done\.pop\(/);
+  assert.match(html, /planRows/);
+  assert.match(html, /class="settable"|"settable"/);
+  assert.match(html, /세트 추가/);
 });
 
 test("saySets / sayToday: one short Korean sentence, fine to read aloud", () => {

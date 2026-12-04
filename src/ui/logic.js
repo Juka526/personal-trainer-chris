@@ -41,6 +41,19 @@ export function setsArgs(date, rows) {
   return entries.length ? { date, entries } : null;
 }
 
+// get_today last_sets.entries -> the workout card's set table: one card per exercise (first-seen order), one row
+// per set, each starting at last time's weight and reps and showing them as `prev`.
+export function planRows(entries) {
+  const by = new Map();
+  for (const e of entries ?? []) {
+    if (!by.has(e.exercise)) by.set(e.exercise, { exercise: e.exercise, sets: [] });
+    for (let k = 0; k < (e.sets ?? 1); k++) {
+      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: { weight_kg: e.weight_kg, reps: e.reps }, done: false });
+    }
+  }
+  return [...by.values()];
+}
+
 // One sentence to read aloud after log_sets, e.g. on the Apple Watch where no UI renders.
 export function saySets(entries) {
   const one = (e) => `${e.exercise} ${e.weight_kg ? `${e.weight_kg}kg` : "맨몸"} ${e.reps}회 ${e.sets ?? 1}세트`;
