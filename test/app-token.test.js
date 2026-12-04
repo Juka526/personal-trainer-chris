@@ -23,9 +23,11 @@ test("finds the whole 48-hex token in what chat apps paste around it", () => {
   ]) ok(p);
 });
 
-test("a token wrapped across lines is joined back", () => {
-  ok(`${T.slice(0, 20)}\n${T.slice(20)}`);
-  ok(`Bearer ${T.slice(0, 24)}\u00a0${T.slice(24)}`); // no-break space
+test("a token broken across lines is not guessed back together (it could join the wrong text)", () => {
+  const w = (t) => `${t.slice(0, 24)}\n${t.slice(24)}`;
+  for (const p of [w(T), `Authorization: Bearer ${w(T)}\nContent-Type: application/json`, `code\n${w(T)}`, `Bearer ${T.slice(0, 40)}\n12345678`]) {
+    assert.deepEqual(parseToken(p), { error: "none" }, JSON.stringify(p));
+  }
 });
 
 test("no whole token is 'none'; two different tokens is 'multiple' (one may be revoked)", () => {

@@ -9,47 +9,48 @@ const INGEST_URL = "https://personal-trainer-chris.capomatic.workers.dev/ingest/
 const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged, and only its length and ends are shown
 const SYNC_DAYS = 7;
 
+// Why a pasted (or previously saved) value holds no usable token; app/src/token.js parseToken errors.
+const TOKEN_ERRORS = {
+  none: "토큰 형식이 맞지 않습니다. 48자 토큰(0-9, a-f)을 줄바꿈 없이 한 줄로 붙여 넣어 주세요.",
+  multiple: "토큰이 여러 개 들어 있습니다. 가장 최근에 받은 토큰 하나만 붙여 넣어 주세요.",
+};
+
 export default function App() {
-  const [hasToken, setHasToken] = useState(null);
-  const [hint, setHint] = useState("");
+  const [hint, setHint] = useState(null); // null: loading, "": no token saved, else the saved token's hint
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no token).
+    // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no single token).
     (async () => {
       const saved = await SecureStore.getItemAsync(TOKEN_KEY);
-      const t = saved ? parseToken(saved).token ?? "" : "";
-      if (saved && t !== saved) {
-        if (t) await SecureStore.setItemAsync(TOKEN_KEY, t);
+      const { token = "", error } = saved ? parseToken(saved) : {};
+      if (saved && token !== saved) {
+        if (token) await SecureStore.setItemAsync(TOKEN_KEY, token);
         else {
           await SecureStore.deleteItemAsync(TOKEN_KEY);
-          setStatus("저장된 토큰 형식이 맞지 않아 지웠습니다. 다시 붙여 넣어 주세요.");
+          setStatus(`저장돼 있던 값을 지웠습니다. ${TOKEN_ERRORS[error]}`);
         }
       }
-      setHasToken(!!t);
-      setHint(t ? tokenHint(t) : "");
+      setHint(token ? tokenHint(token) : "");
     })().catch(() => {
-      setHasToken(false);
-      setStatus("저장된 토큰을 읽지 못했습니다. 토큰을 다시 붙여 넣어 주세요.");
+      setHint("");
+      setStatus("저장된 토큰을 읽거나 정리하지 못했습니다. 토큰을 다시 붙여 넣어 주세요.");
     });
   }, []);
 
   const saveToken = async () => {
-    const { token: t, error } = parseToken(draft);
-    if (error === "multiple") return setStatus("토큰이 여러 개 들어 있습니다. 가장 최근에 받은 토큰 하나만 붙여 넣어 주세요.");
-    if (!t) return setStatus("토큰 형식이 맞지 않습니다. 영문·숫자 48자 토큰을 통째로 붙여 넣어 주세요.");
-    await SecureStore.setItemAsync(TOKEN_KEY, t);
+    const { token, error } = parseToken(draft);
+    if (error) return setStatus(TOKEN_ERRORS[error]);
+    await SecureStore.setItemAsync(TOKEN_KEY, token);
     setDraft("");
-    setHasToken(true);
-    setHint(tokenHint(t));
+    setHint(tokenHint(token));
     setStatus("토큰을 저장했습니다.");
   };
 
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
-    setHasToken(false);
     setHint("");
     setStatus("이 기기에서 토큰을 지웠습니다. 서버의 토큰까지 끊으려면 채팅에서 link_health로 새 토큰을 받으세요(이전 토큰은 그때 폐기됩니다).");
   };
@@ -68,7 +69,7 @@ export default function App() {
         body: JSON.stringify(body),
       });
       const j = await r.json().catch(() => ({}));
-      if (r.status === 401) setStatus("토큰이 맞지 않습니다. 채팅에서 link_health로 새 토큰을 받아 다시 저장해 주세요.");
+      if (r.status === 401) setStatus("토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.");
       else if (!r.ok) setStatus(`서버가 거절했습니다: ${j.error ?? r.status}`);
       else setStatus(`보냈습니다: ${j.days}일, 운동 ${j.workouts}개`);
     } catch (e) {
@@ -81,7 +82,7 @@ export default function App() {
   return (
     <View style={s.screen}>
       <Text style={s.title}>PT Chris</Text>
-      {hasToken === false && (
+      {hint === "" && (
         <View style={s.card}>
           <Text style={s.label}>연결 토큰</Text>
           <Text style={s.hint}>Claude 채팅에서 "건강 데이터 연결해줘"라고 하면 받는 토큰을 붙여 넣으세요.</Text>
@@ -90,13 +91,13 @@ export default function App() {
           <Pressable style={s.button} onPress={saveToken}><Text style={s.buttonText}>저장</Text></Pressable>
         </View>
       )}
-      {hasToken && (
+      {!!hint && (
         <View style={s.card}>
           <Pressable style={[s.button, busy && s.disabled]} onPress={sync} disabled={busy}>
             <Text style={s.buttonText}>지금 동기화 (최근 {SYNC_DAYS}일)</Text>
           </Pressable>
           {!!SOURCE_HINT && <Text style={s.hint}>{SOURCE_HINT}</Text>}
-          {!!hint && <Text style={s.hint}>저장된 토큰: {hint}</Text>}
+          <Text style={s.hint}>저장된 토큰: {hint}</Text>
           <Pressable onPress={forgetToken}><Text style={s.link}>이 기기에서 토큰 지우기</Text></Pressable>
         </View>
       )}

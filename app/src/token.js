@@ -5,13 +5,11 @@ const TOKEN_RUN = /(?<![0-9a-f])[0-9a-f]{48}(?![0-9a-f])/g;
 const distinct = (s) => [...new Set(s.match(TOKEN_RUN) ?? [])];
 
 // {token} or {error: "none" | "multiple"}. Format characters (\p{Cf}: zero-width, LRM/RLM, soft hyphen, bidi)
-// go first. A whole run is looked for with spaces kept, so a neighbouring word or line can't stick to it; only if
-// none is found are spaces removed, for a token wrapped across lines. Two different tokens are refused: one of
-// them may be an older, revoked token.
+// go first; then a whole run is looked for with spaces kept, so a neighbouring word or line can't stick to it.
+// A token broken across lines is not joined back: joining can't tell token pieces from nearby hex-looking text and
+// would save a wrong token. Two different tokens are refused: one of them may be an older, revoked token.
 export function parseToken(pasted) {
-  const s = String(pasted).toLowerCase().replace(/\p{Cf}/gu, "");
-  let found = distinct(s);
-  if (!found.length) found = distinct(s.replace(/\s+/g, ""));
+  const found = distinct(String(pasted).toLowerCase().replace(/\p{Cf}/gu, ""));
   if (found.length === 1) return { token: found[0] };
   return { error: found.length ? "multiple" : "none" };
 }
