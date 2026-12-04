@@ -197,8 +197,8 @@ export const TOOLS = [
         app_steps: [
           'If the app already has a token, tap "이 기기에서 토큰 지우기" first (the paste box shows only with no token).',
           'Open the PT Chris app, paste the whole token, and tap "저장".',
-          "If Health Connect is missing or outdated, install or update it from the Play Store.",
-          "Samsung Health users: in Samsung Health > Settings > Health Connect, turn sync on, so Samsung Health data reaches the app.",
+          "Android: if Health Connect is missing or outdated, install or update it from the Play Store.",
+          "Android with Samsung Health: in Samsung Health > Settings > Health Connect, turn sync on, so Samsung Health data reaches the app.",
           'Tap "지금 동기화" and allow the health permissions it asks for.',
         ],
         devices_note: "One account has one token. Every device that sends data (the app on each phone, an iPhone Shortcut) must use this same token; any previous token stopped working just now.",

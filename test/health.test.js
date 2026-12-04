@@ -85,6 +85,7 @@ test("link_health: app steps use the app's own button labels and setup hints", a
   assert.match(r.app_steps[0], /already has a token.*"이 기기에서 토큰 지우기"/); // the paste box only shows with no token
   assert.match(steps, /Samsung Health/);
   assert.match(steps, /Health Connect.*Play Store/s);
+  for (const st of r.app_steps.filter((x) => /Health Connect|Samsung Health/.test(x))) assert.match(st, /^Android/, st); // iPhone dev builds get app_steps too
   assert.match(r.devices_note, /same token/i);
   assert.match(r.devices_note, /any previous token/i); // also true for a first-time user
 });
