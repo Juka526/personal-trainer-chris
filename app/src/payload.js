@@ -4,7 +4,8 @@
 //   steps [{date, count}]  (already summed per local date by the platform, which de-duplicates sources)
 //   sleep [{start, end}]   weights [{time, kg}]   workouts [{id, type, start, end, source?, distance_km?, energy_kcal?}]
 // Limits mirror src/lib/validate.js (the app bundle can't import server code; the test keeps them equal).
-// Out-of-range values are dropped and workouts capped, so one odd record can't fail the whole sync.
+// Out-of-range values are dropped and workouts capped, so one odd record can't fail the whole sync. Dates are not
+// capped: reads end at the device's now, and only a clock more than a day ahead makes the server refuse them.
 export const LIMITS = {
   ranges: { weight_kg: [20, 300], steps: [0, 100000], sleep_hours: [0, 24] },
   chars: { external_id: 100, type: 50, source_app: 60 },

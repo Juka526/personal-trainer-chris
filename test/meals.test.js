@@ -198,6 +198,16 @@ test("get_today: empty account still answers, with what is missing", async () =>
   assert.equal(out.last_sets, null);
 });
 
+test("get_today: a stored future-dated synced weight is not in the trend (review #72)", async () => {
+  const db = setup();
+  weigh(db, today(), 80);
+  db.s.prepare("INSERT INTO health_daily (user_id, date, weight_date, weight_kg, received_at) VALUES ('u1', '2099-12-28', '2099-12-28', 90, 'x')").run();
+  db.s.prepare("INSERT INTO health_daily (user_id, date, weight_kg, received_at) VALUES ('u1', '2099-12-29', 91, 'x')").run();
+  const out = ok(await call(db, "get_today", {}, ["mcp:read"]));
+  assert.deepEqual(out.weight.last_7_days, [{ date: today(), weight_kg: 80, source: "body_measurement" }]);
+  assert.equal(out.weight.change_kg, undefined);
+});
+
 test("get_today: plans, meals vs target, steps, 7-day weight trend, last workout and sets", async () => {
   const db = setup();
   const d = today();

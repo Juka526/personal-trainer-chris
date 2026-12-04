@@ -24,6 +24,15 @@ test("health: errors by name", () => {
   assert.equal(validateHealth({ date: "2026-12-01" }).error, "no_metrics");
   assert.equal(validateHealth(null).error, "invalid_json");
 });
+test("health: dates later than tomorrow (UTC) are a mistaken year, rejected (review #54)", () => {
+  const now = new Date("2026-12-28T12:00:00Z");
+  assert.equal(validateHealth({ date: "2026-12-29", weight_kg: 83 }, now).ok, true);
+  assert.equal(validateHealth({ date: "2027-12-28", weight_kg: 83 }, now).error, "invalid_date");
+  assert.equal(validateHealth({ date: "2026-12-28", weight_date: "2027-12-28", weight_kg: 83 }, now).error, "invalid_weight_date");
+  // Shortcut: date = yesterday (steps/sleep), weight_date = the latest weigh-in, often this morning (review #72).
+  assert.equal(validateHealth({ date: "2026-12-27", weight_date: "2026-12-28", steps: 8000, weight_kg: 83 }, now).ok, true);
+  assert.equal(validateHealth({ date: "2026-12-28", weight_date: "2026-12-20", weight_kg: 83 }, now).ok, true);
+});
 test("health: unknown fields are dropped", () => {
   const r = validateHealth({ date: "2026-12-01", weight_kg: 83, evil: "x" });
   assert.equal("evil" in r.value, false);

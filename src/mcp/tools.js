@@ -81,7 +81,7 @@ function summarize(rows, group) {
 
 // Stored profile + age (current year - birth year) + latest weight. Weight comes from whichever is newer:
 // body_measurements (typed or read from a screenshot in chat) or health_daily (Apple Health / Health Connect
-// sync, dated by weight_date when the sync sent one). Same date: body_measurements wins, the user confirmed it (#52).
+// sync, dated by weight_date when the sync sent one; dates past tomorrow are ignored). Same date: body_measurements wins, the user confirmed it (#52).
 async function loadProfile(db, userId) {
   const p = await db.prepare("SELECT sex, birth_year, height_cm, activity, goal FROM profiles WHERE user_id = ?").bind(userId).first();
   const m = await db.prepare(
@@ -90,6 +90,7 @@ async function loadProfile(db, userId) {
   ).bind(userId).first();
   const h = await db.prepare(
     `SELECT weight_kg, COALESCE(weight_date, date) AS date FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
+       AND COALESCE(weight_date, date) <= date('now', '+1 day')
      ORDER BY COALESCE(weight_date, date) DESC, date DESC LIMIT 1`,
   ).bind(userId).first();
   const w = h && (!m || h.date > m.date) ? { ...h, source: "health_sync" } : m ? { ...m, source: "body_measurement" } : null;
@@ -136,16 +137,17 @@ async function mealStatus(db, userId, date) {
   return { total, count: results.length, target, remaining: Object.fromEntries(MACROS.map((k) => [k, round1(target[k] - total[k])])) };
 }
 
-// Weights on the local dates from..today, one per date: chat measurement wins over a synced one on the same date.
-async function weightPoints(db, userId, from) {
+// Weights on the local dates from..to, one per date: chat measurement wins over a synced one on the same date.
+// The upper bound keeps an already stored mistaken-year row out of the trend (review #72).
+async function weightPoints(db, userId, from, to) {
   const { results: bm } = await db.prepare(
-    `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ?
+    `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ? AND date <= ?
      ORDER BY date, measured_at, id`,
-  ).bind(userId, from).all();
+  ).bind(userId, from, to).all();
   const { results: hd } = await db.prepare(
     `SELECT COALESCE(weight_date, date) AS date, weight_kg FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
-     AND COALESCE(weight_date, date) >= ? ORDER BY date`,
-  ).bind(userId, from).all();
+     AND COALESCE(weight_date, date) >= ? AND COALESCE(weight_date, date) <= ? ORDER BY date`,
+  ).bind(userId, from, to).all();
   const by = new Map();
   for (const r of hd) by.set(r.date, { date: r.date, weight_kg: r.weight_kg, source: "health_sync" });
   for (const r of bm) by.set(r.date, { date: r.date, weight_kg: r.weight_kg, source: "body_measurement" }); // last of the day
@@ -646,7 +648,7 @@ export const TOOLS = [
       const meals = await mealStatus(db, userId, date);
       const steps = (await db.prepare("SELECT steps FROM health_daily WHERE user_id = ? AND date = ?").bind(userId, date).first())?.steps ?? null;
       const p = await loadProfile(db, userId);
-      const points = await weightPoints(db, userId, seoulDate(new Date(now.getTime() - 6 * 86400000)));
+      const points = await weightPoints(db, userId, seoulDate(new Date(now.getTime() - 6 * 86400000)), date);
       const weight = {
         latest: p.weight_kg === null ? null : { weight_kg: p.weight_kg, date: p.weight_date, source: p.weight_source },
         last_7_days: points,
