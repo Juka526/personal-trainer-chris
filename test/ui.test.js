@@ -350,3 +350,21 @@ test("profile card saves through set_profile (and log_body_measurement for a mis
   assert.match(html, /callTool\("get_profile", \{\}\)/);
   assert.match(html, /if \(saving\) return;/);
 });
+
+// --- #78: profile card first ---
+test("initialize and get_profile tell the model to call get_profile first and let the card collect empty fields", async () => {
+  const { instructions } = (await mcp(setup(), "initialize", { protocolVersion: "2025-06-18" })).result;
+  assert.match(instructions, /first call .*get_profile/i);
+  assert.match(instructions, /card/);
+  const { tools } = (await mcp(setup(), "tools/list")).result;
+  const gp = tools.find((t) => t.name === "get_profile");
+  assert.match(gp.description, /card/);
+  assert.match(gp.description, /first/);
+});
+
+test("a complete profile folds the card into one line that opens on tap", () => {
+  const html = UI_RESOURCES.get(URIS.get_profile).html();
+  assert.match(html, /id="fold"/);
+  assert.match(html, /aria-expanded/);
+  assert.match(html, /const folded = !gaps && !open\.length && !expanded/);
+});

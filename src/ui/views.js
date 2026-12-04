@@ -404,22 +404,28 @@ export const profileView = () => page({
 .macros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
 .link { background: transparent; border: 0; min-height: 32px; padding: 0; color: var(--text2); font-size: var(--fs-caption); }
 #save { width: 100%; }
+.foldline .cap { white-space: nowrap; }
+#fold[hidden] + #full { margin-top: 0; }
+.foldline { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; background: transparent; border: 0; padding: 0; min-height: 44px; }
 `,
   body: `${SKELETON}
 <main id="main" class="stack" hidden>
+  <button id="fold" class="foldline" aria-expanded="false" hidden><span id="foldtext" class="num"></span><span class="cap">펼치기</span></button>
+  <div id="full" class="stack">
   <div class="row"><h1>프로필</h1><span id="left" class="cap num"></span><button id="edit" class="link" hidden>수정</button></div>
   <div id="rows" class="rows"></div>
   <div id="form" class="stack"></div>
   <div id="target" class="target"></div>
   <button id="save" class="primary" disabled>저장</button>
   <p id="status" class="cap" hidden></p>
+  </div>
 </main>`,
   script: `
 const LIMITS = ${JSON.stringify(PROFILE_LIMITS)};
 const ACTIVITY = ${JSON.stringify(ACTIVITY_NAMES)};
 const GOAL = ${JSON.stringify(GOAL_NAMES)};
 const YEAR = Number(seoulToday().slice(0, 4));
-let saved = null, open = [], form = {}, saving = false;
+let saved = null, open = [], form = {}, saving = false, expanded = false;
 const name = (list, v) => (list.find((x) => x[0] === v) || [])[1];
 const SUMMARY = {
   sex: (p) => (p.sex === "male" ? "남성" : "여성"),
@@ -438,6 +444,12 @@ function render(d, fields) {
   for (const k of open) form[k] = d[k] == null ? "" : String(d[k]);
   $("#main").hidden = false;
   const gaps = profileGaps(d).length;
+  // #78: the card opens every conversation, so a complete profile is one line until tapped
+  const folded = !gaps && !open.length && !expanded;
+  $("#fold").hidden = !folded; $("#full").hidden = folded;
+  $("#fold").setAttribute("aria-expanded", String(!folded));
+  $("#foldtext").textContent = [SUMMARY.sex(d), d.age + "세", SUMMARY.height_cm(d), fmt(d.weight_kg, 1) + "kg"]
+    .concat(d.target ? ["하루 " + fmt(d.target.kcal) + "kcal"] : []).join(" · ");
   $("#left").textContent = gaps ? gaps + "개 남음" : "";
   $("#edit").hidden = gaps > 0 || open.length > 0;
   const rows = $("#rows"); rows.replaceChildren();
@@ -505,6 +517,7 @@ function renderTarget(d) {
   t.append(head, fig, m);
 }
 
+$("#fold").addEventListener("click", () => { expanded = true; render(saved, []); });
 $("#edit").addEventListener("click", () => render(saved, ["sex", "birth_year", "height_cm", "activity", "goal"]));
 
 $("#save").addEventListener("click", async () => {
@@ -519,7 +532,7 @@ $("#save").addEventListener("click", async () => {
     if (r.weight_kg !== null) { const b = await callTool("log_body_measurement", { date: seoulToday(), weight_kg: r.weight_kg }); if (!b || b.isError) fail(b); }
     const g = await callTool("get_profile", {});
     const next = g && (g.structuredContent || JSON.parse(g.content[0].text));
-    saving = false;
+    saving = false; expanded = true; // keep the result and target in view right after a save
     render(next, profileGaps(next));
     status.hidden = false; status.textContent = "저장됨";
     tellModel("사용자가 프로필 카드에서 저장함: " + JSON.stringify({ ...r.profile, ...(r.weight_kg !== null ? { weight_kg: r.weight_kg } : {}) }) + (next.target ? ", 하루 목표 " + next.target.kcal + "kcal" : ""));
