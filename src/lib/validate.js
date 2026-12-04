@@ -278,14 +278,15 @@ export function validateMeal(args, now = new Date()) {
     const name = typeof it.name === "string" ? it.name.trim() : "";
     if (name.length < 1 || [...name].length > MAX_FOOD_NAME_CHARS || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, error: "invalid_name" };
     if (!(typeof it.amount === "number" && Number.isFinite(it.amount) && it.amount > 0 && it.amount <= 5000)) return { ok: false, error: "invalid_amount" };
-    if (it.unit !== undefined && it.unit !== "g" && it.unit !== "ml") return { ok: false, error: "invalid_unit" };
-    if (it.food_code !== undefined) {
+    // null counts as omitted, as clients may fill optional fields with null.
+    if (it.unit != null && it.unit !== "g" && it.unit !== "ml") return { ok: false, error: "invalid_unit" };
+    if (it.food_code != null) {
       if (!str(40)(it.food_code)) return { ok: false, error: "invalid_food_code" };
-      items.push({ name, amount: it.amount, unit: it.unit, food_code: it.food_code, source: "food_db" });
+      items.push({ name, amount: it.amount, unit: it.unit ?? undefined, food_code: it.food_code, source: "food_db" });
       continue;
     }
     if (!num(0, 10000)(it.kcal)) return { ok: false, error: "invalid_kcal" };
-    for (const k of ["protein_g", "carbs_g", "fat_g"]) if (it[k] !== undefined && !num(0, 1000)(it[k])) return { ok: false, error: `invalid_${k}` };
+    for (const k of ["protein_g", "carbs_g", "fat_g"]) if (it[k] != null && !num(0, 1000)(it[k])) return { ok: false, error: `invalid_${k}` };
     if (!isHttpsUrl(it.source_url)) return { ok: false, error: "invalid_source_url" };
     items.push({ name, amount: it.amount, unit: it.unit ?? "g", kcal: it.kcal, protein_g: it.protein_g ?? null, carbs_g: it.carbs_g ?? null,
       fat_g: it.fat_g ?? null, source: "web", source_url: it.source_url });

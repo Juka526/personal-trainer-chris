@@ -12,8 +12,8 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `migrations/0002_last_active.sql` `users.last_active_at` (기존 행은 `created_at`으로 채움)
 - `migrations/0003_profiles.sql` `profiles` (성별·출생연도·키. 나이는 저장하지 않고 `올해 - birth_year`로 계산, 체중은 `body_measurements`와 `health_daily` 중 최근 값, #52)
 - `migrations/0004_inquiries.sql` `inquiries` (`submit_inquiry`로 받은 문의)
-- `migrations/0010_meals.sql` `meal_logs`, `profiles.activity`·`goal` (#53)
 - `migrations/0009_usage_events.sql` `usage_events` (도구 호출마다 이름·시각만, #52. 아래 "사용 통계")
+- `migrations/0010_meals.sql` `meal_logs`, `profiles.activity`·`goal` (#53)
 
 ## 프로필
 - `set_profile`(`mcp:write`): `sex`·`birth_year`·`height_cm`·`activity`·`goal` 중 들어온 필드만 upsert. `activity`·`goal`은 하루 목표의 기본값이다(#53). `get_profile`(`mcp:read`): 저장 값, 나이, 최신 체중·날짜·출처(`weight_source`), 빈 필드 `missing`.
@@ -48,7 +48,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 
 ## 식사 기록과 오늘 요약 (`log_meal`·`get_meal_log`·`get_today`, #53)
 - `log_meal`(전용 도구, `mcp:write`): 한 끼의 음식 1~20개를 저장한다. 날짜는 한국 날짜(UTC+9) 기준이고 기본값은 오늘이며 미래는 받지 않는다.
-  - DB 음식: `search_food`의 `food_code`와 먹은 양(g/ml)을 받는다. 서버가 `foods`의 100 g(ml)당 값으로 계산하고, 모델이 보낸 숫자는 무시한다. 단위가 음식과 다르면 `invalid_unit`, 없는 코드면 `invalid_food_code`이고 아무것도 저장하지 않는다.
+  - DB 음식: `search_food` 결과의 `food_code`(#53부터 응답에 포함)와 먹은 양(g/ml)을 받는다. 서버가 `foods`의 100 g(ml)당 값으로 계산하고, 모델이 보낸 숫자는 무시한다. 단위가 음식과 다르면 `invalid_unit`, 없는 코드면 `invalid_food_code`이고 아무것도 저장하지 않는다.
   - DB에 없는 음식: 모델이 웹에서 찾은 값(먹은 양 기준 `kcal`, 선택 `protein_g`·`carbs_g`·`fat_g`)과 출처 `source_url`(https 필수)을 받는다. 서버는 URL 형식만 확인한다. 2026-12-04 사용자 결정으로 모델 추정값은 받지 않는다.
   - 응답: 저장한 항목(출처 포함), 끼니·하루 합계, 저장된 목표(`calc_macros`와 같은 계산) 대비 남은 양. 목표 입력이 없으면 `missing_target`. 24시간에 200행까지.
 - `get_meal_log`(feature, 읽기 전용): 최근 N일(기본 7, 최대 90) 또는 `from`/`to`의 날짜별 합계와 항목을 돌려준다.

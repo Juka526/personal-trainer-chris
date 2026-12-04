@@ -469,7 +469,7 @@ export const TOOLS = [
     // A direct tool, not a feature (#38): Claude chooses tools by their listed name/description, and as a feature
     // it lost to web search unless the user named this connector. The one non-destructive tool added after #24.
     description:
-      "Use this instead of web search for calories (kcal) or nutrients of any Korean food or dish (김치찌개, 제육볶음, 비빔밥, school meals, franchise menus): it returns official values with their source. Look up Korean dishes (home, restaurant, school meal, franchise menu) in the national food nutrition DB (MFDS 식품영양성분 DB, via data.go.kr). Returns kcal, protein, fat and carbs per 100 g/ml and per one serving, with origin (e.g. 가정식, 외식), brand for franchise items, and source/version. Use it whenever the user asks about the calories or nutrients of a food, and answer with these numbers and the source. Query in Korean; all words must match the name or brand (e.g. '김치찌개', '돼지고기 김치찌개'). Several rows may share a name with different origins; pick the one that fits or show the range. Rows whose origin says '재료량 기반 산출' (school/company meals and some restaurant dishes) are computed from recipe ingredient amounts and published per 100 ml even for solid food such as rice; they are listed after lab-analyzed rows, so prefer the analyzed values and call computed ones approximate. If the food is not in the DB, tell the user any number you give is an estimate.",
+      "Use this instead of web search for calories (kcal) or nutrients of any Korean food or dish (김치찌개, 제육볶음, 비빔밥, school meals, franchise menus): it returns official values with their source. Look up Korean dishes (home, restaurant, school meal, franchise menu) in the national food nutrition DB (MFDS 식품영양성분 DB, via data.go.kr). Returns kcal, protein, fat and carbs per 100 g/ml and per one serving, with origin (e.g. 가정식, 외식), brand for franchise items, and source/version. Use it whenever the user asks about the calories or nutrients of a food, and answer with these numbers and the source. Query in Korean; all words must match the name or brand (e.g. '김치찌개', '돼지고기 김치찌개'). Several rows may share a name with different origins; pick the one that fits or show the range. Rows whose origin says '재료량 기반 산출' (school/company meals and some restaurant dishes) are computed from recipe ingredient amounts and published per 100 ml even for solid food such as rice; they are listed after lab-analyzed rows, so prefer the analyzed values and call computed ones approximate. If the food is not in the DB, tell the user any number you give is an estimate. To record what the user ate, pass the row's food_code and the eaten amount to log_meal.",
     inputSchema: {
       type: "object",
       properties: {
@@ -486,12 +486,13 @@ export const TOOLS = [
       const like = (w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       // ponytail: LIKE full scan over ~20k rows; switch to FTS5 if it gets slow or results get weak.
       const { results } = await env.DB.prepare(
-        `SELECT name, origin, brand, unit, kcal, protein_g, fat_g, carbs_g, serving, source, source_version FROM foods
+        `SELECT code, name, origin, brand, unit, kcal, protein_g, fat_g, carbs_g, serving, source, source_version FROM foods
          WHERE ${words.map(() => "(name || ' ' || IFNULL(brand, '')) LIKE ? ESCAPE '\\'").join(" AND ")}
          ORDER BY name = ? DESC, origin LIKE '%재료량%' ASC, length(name), code LIMIT ?`,
       ).bind(...words.map(like), query, limit).all();
       const per = (f, k) => (f[k] === null ? null : Math.round((f[k] * f.serving) / 10) / 10);
       const out = results.map((f) => ({
+        food_code: f.code,
         name: f.name,
         origin: f.origin,
         ...(f.brand ? { brand: f.brand } : {}),
@@ -513,7 +514,7 @@ export const TOOLS = [
     scope: "mcp:write",
     // A direct tool, not a feature (#53, user decision): the most frequent action, chosen by its listed name.
     description:
-      "Save what the user ate, e.g. '점심에 제육볶음 1인분 먹었어'. For Korean food call search_food first and pass its food_code with the amount in g or ml (one serving = search_food's serving.amount): the server computes kcal and macros from the official DB and ignores numbers you send. Only if the food is not in the DB, find its nutrition on the web and pass kcal (and protein_g, carbs_g, fat_g if known) for the eaten amount, with source_url (https) of the page you used; never invent numbers. If the amount or values are unclear, ask the user. date is the user's local date (default today in Korea). Each call adds rows: do not resend after a success. Returns what was saved with each item's source, the meal and day totals, and the remaining calories and macros against the saved target (or missing_target: ask for those values, save them with set_profile, then use calc_macros).",
+      "Save what the user ate, e.g. '점심에 제육볶음 1인분 먹었어'. For Korean food call search_food first and pass its food_code with the amount in g or ml (one serving = search_food's serving.amount): the server computes kcal and macros from the official DB and ignores numbers you send. Only if the food is not in the DB, find its nutrition on the web and pass kcal (and protein_g, carbs_g, fat_g if known) for the eaten amount, with source_url (https) of the page you used; never invent numbers. If the amount or values are unclear, ask the user. date is the user's local date (default today in Korea). Each call adds rows: do not resend after a success. Returns what was saved with each item's source, the meal and day totals, and the remaining calories and macros against the saved target (or missing_target: ask for those values and save them with set_profile, or log_body_measurement for weight_kg).",
     inputSchema: {
       type: "object",
       properties: {
@@ -576,7 +577,7 @@ export const TOOLS = [
         r.protein_g, r.carbs_g, r.fat_g, r.source, r.source_url ?? null, now.toISOString())));
       const saved = rows.map(({ food_code, ...r }) => r);
       const { total, count, ...status } = await mealStatus(env.DB, userId, date);
-      return text(JSON.stringify({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_today: count, ...status }));
+      return text(JSON.stringify({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_on_date: count, ...status }));
     },
   },
   {

@@ -244,3 +244,34 @@ test("initialize instructions send Korean food questions to search_food and meal
   assert.match(init.instructions, /log_meal/);
   assert.match(init.instructions, /get_today/);
 });
+
+// --- review of c17829f ---
+test("search_food returns food_code, and that code logs through log_meal (search -> log path)", async () => {
+  const db = setup();
+  const found = ok(await call(db, "search_food", { query: "제육볶음" }, ["mcp:read"]));
+  assert.equal(found.results[0].food_code, "F-JEYUK");
+  const tools = (await mcp(db, "tools/list", {})).tools;
+  assert.match(tools.find((t) => t.name === "search_food").description, /food_code.*log_meal/s);
+  const out = ok(await call(db, "log_meal", { date: "2026-12-01", meal_type: "lunch",
+    items: [{ name: "제육볶음", amount: Number(found.results[0].serving.amount.replace(/\D+$/, "")), food_code: found.results[0].food_code }] }));
+  assert.equal(out.saved[0].kcal, 360);
+  assert.equal(out.saved[0].source, "food_db");
+});
+
+test("validateMeal: null optional fields count as omitted", () => {
+  const now = new Date("2026-12-04T03:00:00Z");
+  const v = validateMeal({ meal_type: "lunch", date: null, items: [{ ...WEB, food_code: null, unit: null, protein_g: null, carbs_g: null, fat_g: null }] }, now);
+  assert.equal(v.ok, true, JSON.stringify(v));
+  assert.equal(v.value.items[0].unit, "g");
+  assert.equal(v.value.items[0].protein_g, null);
+  assert.equal(validateMeal({ meal_type: "lunch", items: [{ name: "제육", amount: 200, food_code: "F-JEYUK", unit: null }] }, now).ok, true);
+});
+
+test("log_meal: response names the logged date's count, and missing weight points to log_body_measurement", async () => {
+  const db = setup();
+  const out = ok(await call(db, "log_meal", { date: "2026-12-01", meal_type: "lunch", items: [WEB] }));
+  assert.equal(out.meals_logged_on_date, 1);
+  assert.equal(out.meals_logged_today, undefined);
+  const tools = (await mcp(db, "tools/list", {})).tools;
+  assert.match(tools.find((t) => t.name === "log_meal").description, /log_body_measurement/);
+});
