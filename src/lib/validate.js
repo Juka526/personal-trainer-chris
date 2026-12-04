@@ -36,13 +36,16 @@ export function validateHealth(body) {
   );
 }
 
+// Profile card and set_profile / log_body_measurement share these (#73): age bounds the birth year, kg is a weight.
+export const PROFILE_LIMITS = { age: [14, 100], height_cm: [100, 250], weight_kg: [20, 300] };
+
 export function validateBody(body) {
   const r = run(
     body,
     {
       date: isRealDate,
       measured_at: isoTime,
-      weight_kg: num(20, 300),
+      weight_kg: num(...PROFILE_LIMITS.weight_kg),
       skeletal_muscle_kg: num(1, 100),
       body_fat_pct: num(1, 70),
       body_fat_kg: num(0.5, 200),
@@ -60,8 +63,8 @@ export function validateProfile(body, year = new Date().getUTCFullYear()) {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "invalid_json" };
   const rules = {
     sex: (v) => v === "male" || v === "female",
-    birth_year: (v) => Number.isInteger(v) && v >= year - 100 && v <= year - 14,
-    height_cm: num(100, 250),
+    birth_year: (v) => Number.isInteger(v) && v >= year - PROFILE_LIMITS.age[1] && v <= year - PROFILE_LIMITS.age[0],
+    height_cm: num(...PROFILE_LIMITS.height_cm),
     activity: (v) => ACTIVITIES.includes(v),
     goal: (v) => GOALS.includes(v),
   };

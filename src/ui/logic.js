@@ -98,3 +98,34 @@ export function nearestIndex(x, n, w, pad) {
   const i = Math.round(((x - pad) * (n - 1)) / (w - 2 * pad));
   return Math.min(n - 1, Math.max(0, i));
 }
+
+// #73 profile card: the fields it asks for, in card order, that are still empty. Weight is the latest measurement.
+export function profileGaps(p) {
+  return ["sex", "birth_year", "height_cm", "weight_kg", "activity", "goal"].filter((k) => p?.[k] == null);
+}
+
+// Profile card form (strings from inputs) -> {ok, profile: set_profile args of changed fields, weight_kg | null},
+// or {ok: false, error: field}. limits = validate.js PROFILE_LIMITS; year bounds the birth year like the server.
+export function profileSave(saved, form, year, limits) {
+  const profile = {};
+  let weight_kg = null;
+  const n = (v) => (v === "" || v == null ? null : Number(v));
+  const inRange = (v, [lo, hi]) => Number.isFinite(v) && v >= lo && v <= hi;
+  for (const k of ["sex", "activity", "goal"]) if (form[k] && form[k] !== saved[k]) profile[k] = form[k];
+  const by = n(form.birth_year);
+  if (by !== null) {
+    if (!Number.isInteger(by) || by < year - limits.age[1] || by > year - limits.age[0]) return { ok: false, error: "birth_year" };
+    if (by !== saved.birth_year) profile.birth_year = by;
+  }
+  const h = n(form.height_cm);
+  if (h !== null) {
+    if (!inRange(h, limits.height_cm)) return { ok: false, error: "height_cm" };
+    if (h !== saved.height_cm) profile.height_cm = h;
+  }
+  const w = n(form.weight_kg);
+  if (w !== null && w !== saved.weight_kg) {
+    if (!inRange(w, limits.weight_kg)) return { ok: false, error: "weight_kg" };
+    weight_kg = w;
+  }
+  return { ok: true, profile, weight_kg };
+}

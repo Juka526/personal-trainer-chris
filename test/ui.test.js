@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
 import { UI_MIME, UI_RESOURCES } from "../src/ui/index.js";
-import { movingAvg, linePath, stepValue, saveBatches, sayToday, saySets, nearestIndex, planRows, seoulToday } from "../src/ui/logic.js";
-import { seoulDate, validateSets, SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS } from "../src/lib/validate.js";
+import { movingAvg, linePath, stepValue, saveBatches, sayToday, saySets, nearestIndex, planRows, seoulToday, profileGaps, profileSave } from "../src/ui/logic.js";
+import { seoulDate, validateSets, validateProfile, SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS, PROFILE_LIMITS } from "../src/lib/validate.js";
+import { calcMacros } from "../src/mcp/macros.js";
 import { d1 } from "./d1.js";
 import { build } from "esbuild";
 import { writeFileSync, mkdtempSync } from "node:fs";
@@ -22,7 +23,8 @@ function setup() {
     VALUES ('F-JEYUK', '제육볶음', '가정식', NULL, 'g', 180, 15, 9, 8, 200, '식품의약품안전처', '2026-11-25')`).run();
   return db;
 }
-const URIS = { get_body_history: "ui://pt-chris/weight.html", log_meal: "ui://pt-chris/meal.html", get_today: "ui://pt-chris/today.html" };
+const URIS = { get_body_history: "ui://pt-chris/weight.html", log_meal: "ui://pt-chris/meal.html", get_today: "ui://pt-chris/today.html",
+  get_profile: "ui://pt-chris/profile.html" };
 
 // --- server wiring ---
 test("initialize advertises resources next to tools", async () => {
@@ -67,7 +69,7 @@ test("resources/read: unknown uri is an error, not an empty page", async () => {
   assert.equal((await mcp(setup(), "resources/read", {})).error.code, -32602);
 });
 
-test("tools/list: only the three UI tools carry _meta.ui.resourceUri, and each points at a real resource", async () => {
+test("tools/list: only the UI tools carry _meta.ui.resourceUri, and each points at a real resource", async () => {
   const { tools } = (await mcp(setup(), "tools/list")).result;
   for (const t of tools) {
     if (URIS[t.name]) assert.deepEqual(t._meta, { ui: { resourceUri: URIS[t.name] } }, t.name);
@@ -96,6 +98,7 @@ test("get_body_history, log_meal and get_today return structuredContent equal to
   same(await call(db, "get_body_history", { days: 30 }));
   same(await call(db, "log_meal", { meal_type: "lunch", items: [{ name: "제육볶음", amount: 200, food_code: "F-JEYUK" }] }));
   same(await call(db, "get_today"));
+  same(await call(db, "get_profile"));
 });
 
 test("errors stay plain text without structuredContent", async () => {
@@ -298,4 +301,52 @@ test("today view: while saving, nothing re-enables the save button, and only a f
 
 test("meal card shows the date when the meal was logged for another day", () => {
   assert.match(UI_RESOURCES.get(URIS.log_meal).html(), /d\.date !== seoulToday\(\)/);
+});
+
+// --- #73: profile card (fill only the gaps) ---
+const YEAR = new Date().getUTCFullYear();
+
+test("get_profile: target is the server's calcMacros once every input is known, else null", async () => {
+  const db = setup();
+  assert.equal(same(await call(db, "get_profile")).target, null);
+  await call(db, "set_profile", { sex: "male", birth_year: YEAR - 31, height_cm: 178, activity: "moderate" });
+  db.s.prepare("INSERT INTO body_measurements (user_id, date, weight_kg, source, created_at) VALUES ('u1', '2026-11-22', 81.5, 'chat_text', 'x')").run();
+  assert.equal(same(await call(db, "get_profile")).target, null, "goal still missing");
+  await call(db, "set_profile", { goal: "cut" });
+  const p = same(await call(db, "get_profile"));
+  assert.deepEqual(p.target, calcMacros({ sex: "male", age: 31, height_cm: 178, weight_kg: 81.5, activity: "moderate", goal: "cut" }));
+  assert.deepEqual(p.missing, [], "missing keeps its meaning: the three body fields only");
+});
+
+test("profileGaps: every empty field the card asks for, in card order; weight counts too", () => {
+  assert.deepEqual(profileGaps({}), ["sex", "birth_year", "height_cm", "weight_kg", "activity", "goal"]);
+  assert.deepEqual(profileGaps({ sex: "male", birth_year: 1995, height_cm: 178, weight_kg: 81.5, activity: null, goal: null }), ["activity", "goal"]);
+  assert.deepEqual(profileGaps({ sex: "male", birth_year: 1995, height_cm: 178, weight_kg: 81.5, activity: "light", goal: "bulk" }), []);
+});
+
+test("profileSave: only changed, valid fields go to set_profile; weight only when typed", () => {
+  const saved = { sex: "male", birth_year: 1995, height_cm: 178, weight_kg: null, activity: null, goal: null };
+  const r = profileSave(saved, { sex: "male", birth_year: "1995", height_cm: "180", weight_kg: "81.5", activity: "moderate", goal: "" }, YEAR, PROFILE_LIMITS);
+  assert.deepEqual(r, { ok: true, profile: { height_cm: 180, activity: "moderate" }, weight_kg: 81.5 });
+  assert.equal(validateProfile(r.profile).ok, true);
+  assert.deepEqual(profileSave(saved, { ...saved, weight_kg: "", height_cm: "99" }, YEAR, PROFILE_LIMITS), { ok: false, error: "height_cm" });
+  assert.deepEqual(profileSave(saved, { ...saved, weight_kg: "", birth_year: String(YEAR - 13) }, YEAR, PROFILE_LIMITS), { ok: false, error: "birth_year" });
+  assert.deepEqual(profileSave(saved, { ...saved, weight_kg: "400" }, YEAR, PROFILE_LIMITS), { ok: false, error: "weight_kg" });
+  assert.deepEqual(profileSave(saved, { ...saved, weight_kg: "" }, YEAR, PROFILE_LIMITS), { ok: true, profile: {}, weight_kg: null });
+});
+
+test("profile limits live in validate.js and the server enforces the same ones", () => {
+  assert.deepEqual(validateProfile({ height_cm: PROFILE_LIMITS.height_cm[0] - 1 }).error, "invalid_height_cm");
+  assert.equal(validateProfile({ birth_year: YEAR - PROFILE_LIMITS.age[0] }).ok, true);
+  assert.equal(validateProfile({ birth_year: YEAR - PROFILE_LIMITS.age[0] + 1 }).ok, false);
+  const html = UI_RESOURCES.get(URIS.get_profile).html();
+  assert.ok(html.includes(`const LIMITS = ${JSON.stringify(PROFILE_LIMITS)};`));
+});
+
+test("profile card saves through set_profile (and log_body_measurement for a missing weight), then reloads get_profile", () => {
+  const html = UI_RESOURCES.get(URIS.get_profile).html();
+  assert.match(html, /callTool\("set_profile"/);
+  assert.match(html, /callTool\("log_body_measurement", \{ date: seoulToday\(\), weight_kg/);
+  assert.match(html, /callTool\("get_profile", \{\}\)/);
+  assert.match(html, /if \(saving\) return;/);
 });
