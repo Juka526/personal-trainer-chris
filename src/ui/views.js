@@ -35,7 +35,7 @@ view.onResult = (d) => {
   if (!d) return;
   const counts = new Map();
   for (const r of d.rows || []) if (r.weight_kg != null) counts.set(r.device, (counts.get(r.device) || 0) + 1);
-  for (const g of d.groups || []) if (g.avg_weight_kg != null) counts.set(g.device, (counts.get(g.device) || 0) + g.count);
+  for (const g of d.groups || []) if (g.weight_count) counts.set(g.device, (counts.get(g.device) || 0) + g.weight_count);
   const device = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   const byDate = new Map();
   if (d.rows) for (const r of d.rows) if (r.weight_kg != null && r.device === device) byDate.set(r.date, r.weight_kg);
@@ -132,7 +132,8 @@ view.onResult = (d) => {
   $("#skel").hidden = true;
   if (!d || !d.saved) return;
   $("#main").hidden = false;
-  $("#title").textContent = MEAL_NAMES[d.meal_type] || "식사";
+  // log_meal also takes past dates: name the day then, so its totals don't read as today's
+  $("#title").textContent = (d.date !== seoulToday() ? md(d.date) + " " : "") + (MEAL_NAMES[d.meal_type] || "식사");
   const ul = $("#items"); ul.innerHTML = "";
   for (const it of d.saved) {
     const li = el("li"), left = el("div");
@@ -228,17 +229,18 @@ export const todayView = () => page({
   script: `
 const REST_SEC = 90;
 const LIMITS = ${JSON.stringify({ ...SET_LIMITS, entries: MAX_SET_ENTRIES })};
-let today = null, rows = [], restEnd = 0, timerId = 0;
-const store = { // the in-progress workout survives a reload of the card; storage may be blocked in the sandbox
-  key: () => "pt-chris-workout-" + seoulToday(),
-  load() { try { return JSON.parse(localStorage.getItem(this.key())); } catch { return null; } },
-  save() { try { localStorage.setItem(this.key(), JSON.stringify(rows)); } catch {} },
-  clear() { try { localStorage.removeItem(this.key()); } catch {} },
+let rows = [], basis = null, restEnd = 0, timerId = 0, saving = false;
+// The in-progress workout survives a reload of the card (storage may be blocked in the sandbox). One fixed key, so a
+// workout that crosses midnight is not lost; the value remembers which last_sets it started from.
+const store = {
+  key: "pt-chris-workout",
+  load() { try { return JSON.parse(localStorage.getItem(this.key)); } catch { return null; } },
+  save() { try { localStorage.setItem(this.key, JSON.stringify({ basis, rows })); } catch {} },
+  clear() { try { localStorage.removeItem(this.key); } catch {} },
 };
 view.onResult = (d) => {
   $("#skel").hidden = true;
   if (!d || !d.date) return;
-  today = d;
   const dt = new Date(d.date + "T00:00:00Z");
   $("#day").textContent = md(d.date) + " " + "일월화수목금토"[dt.getUTCDay()] + "요일";
   const m = d.meals || {};
@@ -253,10 +255,13 @@ view.onResult = (d) => {
   const w = d.weight || {};
   $("#weight").textContent = w.latest ? fmt(w.latest.weight_kg, 1) + "kg" : "–";
   $("#wchange").textContent = w.change_kg != null ? signed(w.change_kg) : "";
+  // Resume a workout in progress (a set checked) or edits made on a card built from the same last session; a newer
+  // session in last_sets starts a fresh table.
+  basis = (d.last_sets && d.last_sets.date) || null;
   const saved = store.load();
-  // Resume only a workout in progress (a set already checked today); otherwise start from the latest last_sets.
-  const resume = Array.isArray(saved) && saved.every((r) => Array.isArray(r.sets)) && saved.some((r) => r.sets.some((x) => x.done));
-  rows = resume ? saved : planRows(d.last_sets && d.last_sets.entries);
+  const ok = saved && Array.isArray(saved.rows) && saved.rows.every((r) => Array.isArray(r.sets));
+  const resume = ok && (saved.basis === basis || saved.rows.some((r) => r.sets.some((x) => x.done)));
+  rows = resume ? saved.rows : planRows(d.last_sets && d.last_sets.entries);
   show(rows.some((r) => r.sets.some((x) => x.done)) ? "workout" : "summary");
 };
 function show(which) {
@@ -318,7 +323,7 @@ function renderList() {
     card.append(t, add);
     list.append(card);
   });
-  $("#save").disabled = !rows.some((r) => r.sets.some((x) => x.done));
+  $("#save").disabled = saving || !rows.some((r) => r.sets.some((x) => x.done));
 }
 function edit(set, k, v) { set[k] = v; commit(); }
 function commit() { store.save(); renderList(); }
@@ -347,10 +352,14 @@ $("#addform").onsubmit = (e) => {
 // day), in batches log_sets accepts. Each saved batch's sets are unchecked right away, so a failure later never
 // resends them; the card reports failure only when the host answers with an error.
 $("#save").onclick = async () => {
+  if (saving) return;
   const batches = saveBatches(seoulToday(), rows, LIMITS.entries, LIMITS.sets[1]);
   if (!batches.length) return;
+  saving = true;
   $("#save").disabled = true;
   $("#status").textContent = "저장 중";
+  // No timeout on the call (a retry could duplicate sets); after a while, say where to look instead.
+  const slow = setTimeout(() => { $("#status").textContent = "응답을 기다리는 중 · 채팅에서 결과를 확인하세요"; }, 30000);
   const said = [];
   try {
     for (const b of batches) {
@@ -361,10 +370,12 @@ $("#save").onclick = async () => {
       said.push((r.structuredContent && r.structuredContent.say) || saySets(b.args.entries));
     }
     $("#status").textContent = "저장됨";
-    store.clear();
+    if (!rows.some((r) => r.sets.some((x) => x.done))) store.clear();
   } catch (e) {
     $("#status").textContent = "저장 실패. 남은 세트는 다시 저장할 수 있어요";
   }
+  clearTimeout(slow);
+  saving = false;
   if (said.length) tellModel("사용자가 운동 카드에서 근력 세트를 저장함: " + said.join(" "));
   renderList();
 };

@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
@@ -31,6 +31,7 @@ export const featureCatalog = () =>
     .join("\n");
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
+const LAST_SET_ROWS = 200; // get_today's last_sets.entries: one day's rows, capped (old dates can keep growing)
 const MAX_ROWS = 1000;
 
 const round2 = (x) => Math.round(x * 100) / 100;
@@ -63,7 +64,7 @@ function summarize(rows, group) {
     const w = rs.filter((r) => r.weight_kg != null);
     const ws = w.map((r) => r.weight_kg);
     const g = {
-      period, device, count: rs.length,
+      period, device, count: rs.length, weight_count: w.length,
       avg_weight_kg: ws.length ? avg(ws) : null,
       min_weight_kg: ws.length ? Math.min(...ws) : null,
       max_weight_kg: ws.length ? Math.max(...ws) : null,
@@ -653,7 +654,8 @@ export const TOOLS = [
       const lastSetDate = (await db.prepare("SELECT MAX(date) AS d FROM strength_sets WHERE user_id = ?").bind(userId).first())?.d ?? null;
       let last_sets = null;
       if (lastSetDate) {
-        const { results } = await db.prepare("SELECT exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id").bind(userId, lastSetDate).all();
+        const { results } = await db.prepare("SELECT exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id LIMIT ?")
+          .bind(userId, lastSetDate, LAST_SET_ROWS).all();
         // entries: that session's rows in order, which prefill the workout card's set table (#62)
         last_sets = { date: lastSetDate, exercises: [...new Set(results.map((r) => r.exercise))], entries: results.map((r) => ({ ...r })) };
       }
@@ -678,9 +680,9 @@ export const TOOLS = [
             type: "object",
             properties: {
               exercise: { type: "string", maxLength: MAX_EXERCISE_CHARS, description: "As the user says it, e.g. 벤치프레스" },
-              weight_kg: { type: "number", minimum: 0, maximum: 1000 },
-              reps: { type: "integer", minimum: 1, maximum: 1000 },
-              sets: { type: "integer", minimum: 1, maximum: 100, description: "Default 1" },
+              weight_kg: { type: "number", minimum: SET_LIMITS.weight_kg[0], maximum: SET_LIMITS.weight_kg[1] },
+              reps: { type: "integer", minimum: SET_LIMITS.reps[0], maximum: SET_LIMITS.reps[1] },
+              sets: { type: "integer", minimum: SET_LIMITS.sets[0], maximum: SET_LIMITS.sets[1], description: "Default 1" },
             },
             required: ["exercise", "weight_kg", "reps"],
           },

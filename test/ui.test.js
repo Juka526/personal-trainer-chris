@@ -5,6 +5,10 @@ import { UI_MIME, UI_RESOURCES } from "../src/ui/index.js";
 import { movingAvg, linePath, stepValue, saveBatches, sayToday, saySets, nearestIndex, planRows, seoulToday } from "../src/ui/logic.js";
 import { seoulDate, validateSets, SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS } from "../src/lib/validate.js";
 import { d1 } from "./d1.js";
+import { build } from "esbuild";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // #62: MCP Apps. UI resources linked from tools, structuredContent next to the unchanged text, voice `say` lines.
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
@@ -265,4 +269,33 @@ test("weight view scrubs: pointer events on the chart, a crosshair, and the figu
   assert.match(html, /pointermove/);
   assert.match(html, /nearestIndex/);
   assert.match(html, /id="cross"|class: "cross"/);
+});
+
+// PR 63 review 2: wrangler bundles with keepNames, so esbuild wraps named arrows in __name(...). The inlined
+// functions must still run inside the iframe, where the bundle's __name helper does not exist.
+test("deployed bundle: the inlined view functions run (keepNames __name wrappers are defined)", async () => {
+  const out = await build({ entryPoints: ["src/ui/index.js"], bundle: true, keepNames: true, format: "esm", platform: "neutral", write: false });
+  const file = join(mkdtempSync(join(tmpdir(), "ui-")), "ui.mjs");
+  writeFileSync(file, out.outputFiles[0].text);
+  const { UI_RESOURCES: bundled } = await import(file);
+  for (const [uri, r] of bundled) {
+    const script = r.html().split("<script>")[1];
+    const logic = script.slice(0, script.indexOf("const view = {"));
+    assert.match(logic, /__name\(/, `${uri}: the bundle should wrap names, or this test checks nothing`);
+    const run = new Function(`${logic}; return [linePath([80, 82], 100, 50, 5), saySets([{ exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 1 }]), movingAvg(["2026-12-01"], [80], 7)];`);
+    assert.deepEqual(run(), ["M5 45 L95 5", "스쿼트 80kg 5회 1세트 저장했어요.", [80]], uri);
+  }
+});
+
+test("today view: while saving, nothing re-enables the save button, and only a fully saved card clears storage", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /\$\("#save"\)\.disabled = saving \|\|/);
+  assert.match(html, /if \(saving\) return;/);
+  assert.match(html, /if \(!rows\.some\(\(r\) => r\.sets\.some\(\(x\) => x\.done\)\)\) store\.clear\(\)/);
+  // one storage key; the date lives inside the value, so a workout across midnight is not lost
+  assert.match(html, /key: "pt-chris-workout"/);
+});
+
+test("meal card shows the date when the meal was logged for another day", () => {
+  assert.match(UI_RESOURCES.get(URIS.log_meal).html(), /d\.date !== seoulToday\(\)/);
 });

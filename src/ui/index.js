@@ -10,10 +10,10 @@ const entries = [
   ["today", "오늘", "Today at a glance and a workout mode to log sets with steppers, for get_today", todayView],
 ];
 
-// uri -> { key, name, description, html() }; html is built once per isolate.
+export const uiUri = (key) => `ui://pt-chris/${key}.html`;
+
+// uri -> { name, description, html() }; html is built once per isolate.
 export const UI_RESOURCES = new Map(entries.map(([key, name, description, build]) => {
   let cached;
-  return [`ui://pt-chris/${key}.html`, { key, name, description, html: () => (cached ??= build()) }];
+  return [uiUri(key), { name, description, html: () => (cached ??= build()) }];
 }));
-
-export const uiUri = (key) => `ui://pt-chris/${key}.html`;

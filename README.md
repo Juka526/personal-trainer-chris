@@ -72,7 +72,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - 워치나 건강 앱의 운동 기록(`workouts`, #16)과는 자동으로 매칭하지 않는다. 같은 날짜면 모델이 함께 보여 준다. 계정을 삭제하면 같이 지워진다.
 
 ## 채팅 안 UI 카드 (MCP Apps, #62)
-- `get_body_history`·`log_meal`·`get_today`가 `tools/list`의 `_meta.ui.resourceUri`로 카드(`ui://pt-chris/{weight,meal,today}.html`)를 가리킨다. 호스트는 `resources/read`로 HTML을 받아 채팅 안에 그린다. 지원: Claude 웹·데스크톱·모바일, ChatGPT. UI를 못 그리는 클라이언트는 기존 텍스트 응답을 그대로 쓴다
+- `get_body_history`·`log_meal`·`get_today`가 `tools/list`의 `_meta.ui.resourceUri`로 카드(`ui://pt-chris/{weight,meal,today}.html`)를 가리킨다. 호스트는 `resources/read`로 HTML을 받아 채팅 안에 그린다. 스펙상 지원: Claude 웹·데스크톱·모바일, ChatGPT(실기기 미확인). UI를 못 그리는 클라이언트는 기존 텍스트 응답을 그대로 쓴다
 - 기존 도구에 `_meta`만 붙었으므로, 배포 후 카드가 안 보이면 커넥터를 다시 연결한다
 - 운동 카드(`get_today`)는 세트 표로 기록하고, 저장할 때 `run_feature log_sets`를 부른다. 날짜는 저장 순간의 한국 날짜, 30줄이 넘으면 나눠 보낸다
 - Apple Watch Claude 앱은 카드 렌더가 확인되지 않아 `get_today`·`log_sets`의 `say` 한 줄로 음성 응답한다
