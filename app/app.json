@@ -28,8 +28,6 @@
         "expo-build-properties",
         {
           "android": {
-            "compileSdkVersion": 36,
-            "targetSdkVersion": 36,
             "minSdkVersion": 26
           }
         }
@@ -39,6 +37,11 @@
       "bundleIdentifier": "com.ptchris.app",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "ed7cd941-a603-410d-8658-18327c2d8d85"
       }
     }
   }
