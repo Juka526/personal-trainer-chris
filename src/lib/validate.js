@@ -27,14 +27,22 @@ function run(body, rules, metricKeys) {
 export const HEALTH_RANGES = { weight_kg: [20, 300], steps: [0, 100000], sleep_hours: [0, 24] };
 export const WORKOUT_MAX_CHARS = { external_id: 100, type: 50, source_app: 60 };
 
-export function validateHealth(body) {
+// Dates are the user's local date, so up to tomorrow in UTC; later is a mistaken year (e.g. a Shortcut "YYYY"
+// week-year in late December) that would otherwise be the latest weight forever (review #54, same rule as validateSets).
+export function validateHealth(body, now = new Date()) {
   const r = HEALTH_RANGES;
+  const latest = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
+  const day = (v) => isRealDate(v) && v <= latest;
+  // weight_date may be after date: the Shortcut sends yesterday's steps with the latest weigh-in, often today's.
   return run(
     body,
-    { date: isRealDate, weight_date: isRealDate, weight_kg: num(...r.weight_kg), steps: num(...r.steps), sleep_hours: num(...r.sleep_hours) },
+    { date: day, weight_date: day, weight_kg: num(...r.weight_kg), steps: num(...r.steps), sleep_hours: num(...r.sleep_hours) },
     ["weight_kg", "steps", "sleep_hours"],
   );
 }
+
+// Profile card and set_profile / log_body_measurement share these (#73): age bounds the birth year, kg is a weight.
+export const PROFILE_LIMITS = { age: [14, 100], height_cm: [100, 250], weight_kg: [20, 300] };
 
 export function validateBody(body) {
   const r = run(
@@ -42,7 +50,7 @@ export function validateBody(body) {
     {
       date: isRealDate,
       measured_at: isoTime,
-      weight_kg: num(20, 300),
+      weight_kg: num(...PROFILE_LIMITS.weight_kg),
       skeletal_muscle_kg: num(1, 100),
       body_fat_pct: num(1, 70),
       body_fat_kg: num(0.5, 200),
@@ -60,8 +68,8 @@ export function validateProfile(body, year = new Date().getUTCFullYear()) {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "invalid_json" };
   const rules = {
     sex: (v) => v === "male" || v === "female",
-    birth_year: (v) => Number.isInteger(v) && v >= year - 100 && v <= year - 14,
-    height_cm: num(100, 250),
+    birth_year: (v) => Number.isInteger(v) && v >= year - PROFILE_LIMITS.age[1] && v <= year - PROFILE_LIMITS.age[0],
+    height_cm: num(...PROFILE_LIMITS.height_cm),
     activity: (v) => ACTIVITIES.includes(v),
     goal: (v) => GOALS.includes(v),
   };
@@ -78,6 +86,7 @@ export function validateProfile(body, year = new Date().getUTCFullYear()) {
 // Per-request caps for backfill. A full request (both caps, realistic fields) stays well under MAX_INGEST_CHARS (checked on the body text length).
 export const MAX_DAYS = 100;
 export const MAX_WORKOUTS = 100;
+export const WORKOUT_RANGES = { distance_km: [0, 1000], energy_kcal: [0, 20000] };
 export const MAX_INGEST_CHARS = 65536;
 const str = (max) => (v) => typeof v === "string" && v.length >= 1 && v.length <= max;
 
@@ -86,7 +95,7 @@ export function validateWorkout(w) {
   if (w === null || typeof w !== "object" || Array.isArray(w)) return { ok: false, error: "invalid_workouts" };
   const rules = {
     external_id: str(WORKOUT_MAX_CHARS.external_id), type: str(WORKOUT_MAX_CHARS.type), start_at: isoTime, end_at: isoTime,
-    distance_km: num(0, 1000), energy_kcal: num(0, 20000), source_app: str(WORKOUT_MAX_CHARS.source_app),
+    distance_km: num(...WORKOUT_RANGES.distance_km), energy_kcal: num(...WORKOUT_RANGES.energy_kcal), source_app: str(WORKOUT_MAX_CHARS.source_app),
   };
   const required = ["external_id", "type", "start_at", "end_at"];
   const value = {};
@@ -167,6 +176,8 @@ export function validatePlanQuery(args) {
 export const MAX_SET_ENTRIES = 30;
 export const SET_ROWS_PER_DAY = 300;
 export const MAX_EXERCISE_CHARS = 60;
+// [min, max] per log_sets entry field; the workout card's steppers use the same values (#62).
+export const SET_LIMITS = { weight_kg: [0, 1000], reps: [1, 1000], sets: [1, 100] };
 // Control characters would flow back into the model's context verbatim.
 const isExercise = (v) => typeof v === "string" && v.trim().length >= 1 && [...v.trim()].length <= MAX_EXERCISE_CHARS && !/[\u0000-\u001f\u007f]/.test(v);
 const intIn = (min, max) => (v) => Number.isInteger(v) && v >= min && v <= max;
@@ -181,10 +192,10 @@ export function validateSets(args, now = new Date()) {
   const value = [];
   for (const e of args.entries) {
     if (!isExercise(e?.exercise)) return { ok: false, error: "invalid_exercise" };
-    if (!num(0, 1000)(e.weight_kg)) return { ok: false, error: "invalid_weight_kg" };
-    if (!intIn(1, 1000)(e.reps)) return { ok: false, error: "invalid_reps" };
+    if (!num(...SET_LIMITS.weight_kg)(e.weight_kg)) return { ok: false, error: "invalid_weight_kg" };
+    if (!intIn(...SET_LIMITS.reps)(e.reps)) return { ok: false, error: "invalid_reps" };
     const sets = e.sets ?? 1;
-    if (!intIn(1, 100)(sets)) return { ok: false, error: "invalid_sets" };
+    if (!intIn(...SET_LIMITS.sets)(sets)) return { ok: false, error: "invalid_sets" };
     value.push({ exercise: e.exercise.trim(), weight_kg: e.weight_kg, reps: e.reps, sets });
   }
   return { ok: true, value: { date: args.date, entries: value } };

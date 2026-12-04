@@ -1,10 +1,14 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY, WATCH_RANGES } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY, WATCH_RANGES } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
+import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
+import { saySets, sayToday } from "../ui/logic.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+// #62: same data twice: JSON text for clients without UI (and the model), structuredContent for MCP Apps views.
+const json = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj) }], structuredContent: obj });
 
 export const FEATURE_HINT = "If no listed tool fits the request, call list_features — new features are added there without reconnecting.";
 
@@ -54,6 +58,7 @@ const WATCH_STEP_SCHEMA = {
 };
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
+const LAST_SET_ROWS = 200; // get_today's last_sets.entries: one day's rows, capped (old dates can keep growing)
 const MAX_ROWS = 1000;
 
 const round2 = (x) => Math.round(x * 100) / 100;
@@ -86,7 +91,7 @@ function summarize(rows, group) {
     const w = rs.filter((r) => r.weight_kg != null);
     const ws = w.map((r) => r.weight_kg);
     const g = {
-      period, device, count: rs.length,
+      period, device, count: rs.length, weight_count: w.length,
       avg_weight_kg: ws.length ? avg(ws) : null,
       min_weight_kg: ws.length ? Math.min(...ws) : null,
       max_weight_kg: ws.length ? Math.max(...ws) : null,
@@ -103,7 +108,7 @@ function summarize(rows, group) {
 
 // Stored profile + age (current year - birth year) + latest weight. Weight comes from whichever is newer:
 // body_measurements (typed or read from a screenshot in chat) or health_daily (Apple Health / Health Connect
-// sync, dated by weight_date when the sync sent one). Same date: body_measurements wins, the user confirmed it (#52).
+// sync, dated by weight_date when the sync sent one; dates past tomorrow are ignored). Same date: body_measurements wins, the user confirmed it (#52).
 async function loadProfile(db, userId) {
   const p = await db.prepare("SELECT sex, birth_year, height_cm, activity, goal FROM profiles WHERE user_id = ?").bind(userId).first();
   const m = await db.prepare(
@@ -112,6 +117,7 @@ async function loadProfile(db, userId) {
   ).bind(userId).first();
   const h = await db.prepare(
     `SELECT weight_kg, COALESCE(weight_date, date) AS date FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
+       AND COALESCE(weight_date, date) <= date('now', '+1 day')
      ORDER BY COALESCE(weight_date, date) DESC, date DESC LIMIT 1`,
   ).bind(userId).first();
   const w = h && (!m || h.date > m.date) ? { ...h, source: "health_sync" } : m ? { ...m, source: "body_measurement" } : null;
@@ -158,16 +164,17 @@ async function mealStatus(db, userId, date) {
   return { total, count: results.length, target, remaining: Object.fromEntries(MACROS.map((k) => [k, round1(target[k] - total[k])])) };
 }
 
-// Weights on the local dates from..today, one per date: chat measurement wins over a synced one on the same date.
-async function weightPoints(db, userId, from) {
+// Weights on the local dates from..to, one per date: chat measurement wins over a synced one on the same date.
+// The upper bound keeps an already stored mistaken-year row out of the trend (review #72).
+async function weightPoints(db, userId, from, to) {
   const { results: bm } = await db.prepare(
-    `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ?
+    `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ? AND date <= ?
      ORDER BY date, measured_at, id`,
-  ).bind(userId, from).all();
+  ).bind(userId, from, to).all();
   const { results: hd } = await db.prepare(
     `SELECT COALESCE(weight_date, date) AS date, weight_kg FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
-     AND COALESCE(weight_date, date) >= ? ORDER BY date`,
-  ).bind(userId, from).all();
+     AND COALESCE(weight_date, date) >= ? AND COALESCE(weight_date, date) <= ? ORDER BY date`,
+  ).bind(userId, from, to).all();
   const by = new Map();
   for (const r of hd) by.set(r.date, { date: r.date, weight_kg: r.weight_kg, source: "health_sync" });
   for (const r of bm) by.set(r.date, { date: r.date, weight_kg: r.weight_kg, source: "body_measurement" }); // last of the day
@@ -209,6 +216,7 @@ export const TOOLS = [
   },
   {
     name: "get_body_history",
+    ui: "weight",
     scope: "mcp:read",
     description:
       "The user's saved body measurements, oldest first. Range: last `days` (default 30, max 3650), or `from`/`to` (YYYY-MM-DD, inclusive; win over days), or `all: true`. `device` keeps one device/app only. For long-term trends start with `group: \"month\"` or `\"year\"`: per period and device you get count, avg/min/max/first/last weight (and avg body fat / muscle where recorded). The response also lists the applied from/to, total rows and the devices with counts. Values from different devices are not directly comparable: compare within one device. More than 1000 rows without group is too_many_rows.",
@@ -242,7 +250,7 @@ export const TOOLS = [
         total: results.length,
         devices: countBy(results, (r) => r.device).map(([device, count]) => ({ device, count })),
       };
-      return text(JSON.stringify(q.group === "none" ? { ...meta, rows: results } : { ...meta, group: q.group, groups: summarize(results, q.group) }));
+      return json(q.group === "none" ? { ...meta, rows: results } : { ...meta, group: q.group, groups: summarize(results, q.group) });
     },
   },
   {
@@ -345,11 +353,16 @@ export const TOOLS = [
     name: "get_profile",
     scope: "mcp:read",
     description:
-      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight with its date and `weight_source` (body_measurement = logged in chat, health_sync = Apple Health / Health Connect; the newer one wins), saved `activity` and `goal` (used for daily targets), and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
+      "Get the user's saved profile (sex, birth_year, height_cm), `target` (daily kcal and macros from calc_macros once every input is known, else null), age (current year - birth_year), latest weight with its date and `weight_source` (body_measurement = logged in chat, health_sync = Apple Health / Health Connect; the newer one wins), saved `activity` and `goal` (used for daily targets), and `missing` profile fields. Call this first in every pt-chris conversation. In clients that show its card, the user fills empty fields there, so point them to the card instead of asking field by field; otherwise, if anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
+    ui: "profile",
     async run(_args, { env, userId }) {
-      return text(JSON.stringify(await loadProfile(env.DB, userId)));
+      const p = await loadProfile(env.DB, userId);
+      // #73: the card shows the daily target from the same calcMacros as calc_macros, once every input is known
+      let target = null;
+      try { target = calcMacros({ sex: p.sex, age: p.age, height_cm: p.height_cm, weight_kg: p.weight_kg, activity: p.activity, goal: p.goal }); } catch {}
+      return json({ ...p, target });
     },
   },
   {
@@ -537,6 +550,7 @@ export const TOOLS = [
   },
   {
     name: "log_meal",
+    ui: "meal",
     scope: "mcp:write",
     // A direct tool, not a feature (#53, user decision): the most frequent action, chosen by its listed name.
     description:
@@ -603,7 +617,7 @@ export const TOOLS = [
         r.protein_g, r.carbs_g, r.fat_g, r.source, r.source_url ?? null, now.toISOString())));
       const saved = rows.map(({ food_code, ...r }) => r);
       const { total, count, ...status } = await mealStatus(env.DB, userId, date);
-      return text(JSON.stringify({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_on_date: count, ...status }));
+      return json({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_on_date: count, ...status });
     },
   },
   {
@@ -644,6 +658,7 @@ export const TOOLS = [
   },
   {
     name: "get_today",
+    ui: "today",
     scope: "mcp:read",
     // A direct tool (#53, user decision): answers "오늘 뭐 해?" in one call.
     description:
@@ -660,7 +675,7 @@ export const TOOLS = [
       const meals = await mealStatus(db, userId, date);
       const steps = (await db.prepare("SELECT steps FROM health_daily WHERE user_id = ? AND date = ?").bind(userId, date).first())?.steps ?? null;
       const p = await loadProfile(db, userId);
-      const points = await weightPoints(db, userId, seoulDate(new Date(now.getTime() - 6 * 86400000)));
+      const points = await weightPoints(db, userId, seoulDate(new Date(now.getTime() - 6 * 86400000)), date);
       const weight = {
         latest: p.weight_kg === null ? null : { weight_kg: p.weight_kg, date: p.weight_date, source: p.weight_source },
         last_7_days: points,
@@ -673,10 +688,13 @@ export const TOOLS = [
       const lastSetDate = (await db.prepare("SELECT MAX(date) AS d FROM strength_sets WHERE user_id = ?").bind(userId).first())?.d ?? null;
       let last_sets = null;
       if (lastSetDate) {
-        const { results } = await db.prepare("SELECT DISTINCT exercise FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id").bind(userId, lastSetDate).all();
-        last_sets = { date: lastSetDate, exercises: results.map((r) => r.exercise) };
+        const { results } = await db.prepare("SELECT exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id LIMIT ?")
+          .bind(userId, lastSetDate, LAST_SET_ROWS).all();
+        // entries: that session's rows in order, which prefill the workout card's set table (#62)
+        last_sets = { date: lastSetDate, exercises: [...new Set(results.map((r) => r.exercise))], entries: results.map((r) => ({ ...r })) };
       }
-      return text(JSON.stringify({ date, plans, meals, steps, weight, last_workout, last_sets }));
+      const out = { date, plans, meals, steps, weight, last_workout, last_sets };
+      return json({ ...out, say: sayToday(out) });
     },
   },
   {
@@ -696,9 +714,9 @@ export const TOOLS = [
             type: "object",
             properties: {
               exercise: { type: "string", maxLength: MAX_EXERCISE_CHARS, description: "As the user says it, e.g. 벤치프레스" },
-              weight_kg: { type: "number", minimum: 0, maximum: 1000 },
-              reps: { type: "integer", minimum: 1, maximum: 1000 },
-              sets: { type: "integer", minimum: 1, maximum: 100, description: "Default 1" },
+              weight_kg: { type: "number", minimum: SET_LIMITS.weight_kg[0], maximum: SET_LIMITS.weight_kg[1] },
+              reps: { type: "integer", minimum: SET_LIMITS.reps[0], maximum: SET_LIMITS.reps[1] },
+              sets: { type: "integer", minimum: SET_LIMITS.sets[0], maximum: SET_LIMITS.sets[1], description: "Default 1" },
             },
             required: ["exercise", "weight_kg", "reps"],
           },
@@ -717,7 +735,7 @@ export const TOOLS = [
       if (recent.n + v.value.entries.length > SET_ROWS_PER_DAY) return text("rate_limited", true);
       const insert = env.DB.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
       await env.DB.batch(v.value.entries.map((e) => insert.bind(userId, v.value.date, e.exercise, e.weight_kg, e.reps, e.sets, now.toISOString())));
-      return text(JSON.stringify({ saved: v.value.entries.length, date: v.value.date }));
+      return json({ saved: v.value.entries.length, date: v.value.date, say: saySets(v.value.entries) });
     },
   },
   {
@@ -871,13 +889,16 @@ export const TOOLS = [
   {
     name: "list_features",
     scope: "mcp:read",
-    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). " + FEATURE_HINT,
+    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). Also call it when the user asks what pt-chris can do or how to use it: clients with UI show a guide card whose buttons send example requests. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
+    ui: "guide",
     async run() {
-      return text(JSON.stringify(TOOLS.filter(isFeature).map((t) => ({
+      const features = TOOLS.filter(isFeature).map((t) => ({
         name: t.name, description: t.description, inputSchema: t.inputSchema, scope: t.scope, readOnly: t.annotations?.readOnlyHint === true,
-      }))));
+      }));
+      // #80: the text stays the feature array the model reads; the guide card gets it plus the user-facing guide
+      return { ...text(JSON.stringify(features)), structuredContent: { features, guide: GUIDE } };
     },
   },
   {

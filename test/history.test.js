@@ -92,12 +92,12 @@ test("history: group=month splits by device; count/avg/min/max/first/last exact"
   const out = json(await call(db, { all: true, group: "month" }));
   assert.equal(out.rows, undefined);
   assert.deepEqual(out.groups, [
-    { period: "2024-03", device: "Health", count: 3, avg_weight_kg: 80, min_weight_kg: 79, max_weight_kg: 81,
+    { period: "2024-03", device: "Health", count: 3, weight_count: 3, avg_weight_kg: 80, min_weight_kg: 79, max_weight_kg: 81,
       first: { date: "2024-03-01", weight_kg: 81 }, last: { date: "2024-03-20", weight_kg: 79 } },
-    { period: "2024-03", device: "InBody", count: 2, avg_weight_kg: 89, min_weight_kg: 88, max_weight_kg: 90,
+    { period: "2024-03", device: "InBody", count: 2, weight_count: 2, avg_weight_kg: 89, min_weight_kg: 88, max_weight_kg: 90,
       first: { date: "2024-03-10", weight_kg: 90 }, last: { date: "2024-03-25", weight_kg: 88 },
       avg_body_fat_pct: 19, avg_skeletal_muscle_kg: 35 },
-    { period: "2024-04", device: "Health", count: 1, avg_weight_kg: 78, min_weight_kg: 78, max_weight_kg: 78,
+    { period: "2024-04", device: "Health", count: 1, weight_count: 1, avg_weight_kg: 78, min_weight_kg: 78, max_weight_kg: 78,
       first: { date: "2024-04-02", weight_kg: 78 }, last: { date: "2024-04-02", weight_kg: 78 } },
   ]);
   assert.equal(out.total, 6);

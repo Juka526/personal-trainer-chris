@@ -60,7 +60,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 `tools/call` 한 번마다 D1 `usage_events`에 도구 이름과 시각만 1행 남긴다(인자·결과·건강 수치는 남기지 않음). `run_feature`는 실행한 feature 이름으로 남고, 거부된 이름(파괴적 기능, gateway, 없는 이름)은 `run_feature`로 남는다. 성공·실패 모두 남고, 알 수 없는 도구 이름은 남기지 않는다. 기록이 실패해도 도구 호출은 그대로 진행된다. 계정 삭제 시 함께 지워진다. 조회(사용자 식별값은 세기만 하고 보지 않는다):
 ```
 # 주간 활성 사용자(최근 8주, 월요일 시작 UTC)
-./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT date(created_at, '-6 days', 'weekday 1') AS week, COUNT(DISTINCT user_id) AS wau FROM usage_events WHERE created_at >= date('now', '-56 days') GROUP BY week ORDER BY week"
+./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT date(created_at, '-6 days', 'weekday 1') AS week, COUNT(DISTINCT user_id) AS wau FROM usage_events WHERE created_at >= date('now', '-6 days', 'weekday 1', '-49 days') GROUP BY week ORDER BY week"
 # 최근 7일 도구별 호출 수와 사용자 수
 ./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT tool_name, COUNT(*) AS calls, COUNT(DISTINCT user_id) AS users FROM usage_events WHERE created_at >= date('now', '-7 days') GROUP BY tool_name ORDER BY calls DESC"
 ```
@@ -70,6 +70,15 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `delete_sets`(전용 도구, 파괴적, `mcp:write`, #42): 한 날짜의 한 종목 기록을 모두 지운다. 종목명은 정확히 같아야 하고(부분 일치 아님), 지운 게 없으면 `not_found`다. 고칠 때는 지운 뒤 `log_sets`로 다시 기록한다. 도구가 늘어서 커넥터를 한 번 다시 연결해야 한다.
 - `get_set_history`(feature, 읽기 전용): 오늘을 포함한 최근 N일(UTC 날짜 기준, 기본 30, 최대 365)의 기록을 오래된 순으로 돌려주고 `volume_kg`(무게×횟수×세트)를 함께 준다. `exercise`는 이름 일부로 거르고 `%`·`_`는 문자 그대로 찾는다. 1000행을 넘으면 `too_many_rows`다.
 - 워치나 건강 앱의 운동 기록(`workouts`, #16)과는 자동으로 매칭하지 않는다. 같은 날짜면 모델이 함께 보여 준다. 계정을 삭제하면 같이 지워진다.
+
+## 채팅 안 UI 카드 (MCP Apps, #62)
+- `get_body_history`·`log_meal`·`get_today`·`get_profile`·`list_features`가 `tools/list`의 `_meta.ui.resourceUri`로 카드(`ui://pt-chris/{weight,meal,today,profile,guide}.html`)를 가리킨다. 호스트는 `resources/read`로 HTML을 받아 채팅 안에 그린다. 스펙상 지원: Claude 웹·데스크톱·모바일, ChatGPT(실기기 미확인). UI를 못 그리는 클라이언트는 기존 텍스트 응답을 그대로 쓴다
+- 기존 도구에 `_meta`만 붙었으므로, 배포 후 카드가 안 보이면 커넥터를 다시 연결한다
+- 운동 카드(`get_today`)는 세트 표로 기록하고, 저장할 때 `run_feature log_sets`를 부른다. 날짜는 저장 순간의 한국 날짜, 30줄이 넘으면 나눠 보낸다
+- 프로필 카드(`get_profile`, #73)는 저장된 값을 요약으로 보이고 빈 항목만 입력칸으로 연다. 저장은 `set_profile`(체중이 없으면 `log_body_measurement`)을 부른 뒤 `get_profile`을 다시 불러 하루 목표(`target`, `calc_macros`와 같은 계산)를 보여 준다
+- 대화 첫 호출은 `get_profile`이라 프로필 카드가 먼저 뜨고, 다 채운 프로필은 한 줄로 접힌다(#78)
+- 가이드 카드(`list_features`, #80)는 기능을 섹션별로 보여 주고, "써보기"가 MCP Apps `ui/message`(content는 `ContentBlock[]`)로 예시 문장을 채팅에 보낸다. 쓰기 도구의 예시는 값 없는 질문이고(누르기만 해도 가짜 기록이 남지 않게), `link_health`는 버튼 없이 설명만 둔다. 호스트가 거절하면 그 문장을 직접 입력하라고 보여 준다. 새 기능을 추가하면 `src/ui/guide.js`에도 넣어야 테스트가 통과한다
+- Apple Watch Claude 앱은 카드 렌더가 확인되지 않아 `get_today`·`log_sets`의 `say` 한 줄로 음성 응답한다
 
 ## 음식 영양 DB (`search_food`)
 - `search_food`는 전용 도구다(`tools/list`에 있음, #38). 처음에는 feature였는데, Claude가 도구 목록의 이름과 설명을 보고 웹 검색을 골라서 바꿨다. 이 변경을 반영하려면 커넥터를 한 번 다시 연결해야 한다. `run_feature`로도 계속 실행된다.
@@ -91,7 +100,7 @@ node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 �
 - 걸음은 헬스 커넥트 집계(`aggregateGroupByPeriod`)로 읽는다. 폰과 워치가 같은 걸음을 함께 기록해도 한 번만 센다.
 - 서버로 보낼 본문은 `app/src/payload.js`(순수 함수)가 만든다. 서버 검증 범위를 벗어난 값은 빼고 보낸다. 그래야 값 하나 때문에 동기화 전체가 거절되지 않는다. `test/app-payload.test.js`는 그 결과가 서버의 `validateIngest`를 통과하는지 확인한다.
 - 토큰은 채팅에서 `link_health`로 받아 붙여 넣는다. 앱은 붙여 넣은 내용에서 토큰(hex 48자 덩어리)만 찾아 저장한다(`app/src/token.js`). 카카오톡으로 옮긴 토큰이 401이 난 일 때문에 넣었다. 다음이 섞여 있어도 된다: `Bearer `, JSON 따옴표, 앞뒤의 다른 줄이나 단어, 보이지 않는 서식 문자. 토큰 중간에 줄바꿈이 들어간 경우는 이어 붙이지 않는다. 옆의 글자와 구별할 수 없어서 틀린 토큰을 저장하게 되기 때문이다. 이때는 한 줄로 붙여 넣으라고 안내한다. 토큰이 없으면 형식 오류를, 서로 다른 토큰이 둘 이상이면 하나만 붙여 넣으라는 안내를 보여 주고 저장하지 않는다. 예전 빌드가 저장한 값도 앱을 열 때 한 번 정리한다. `expo-secure-store`에만 저장한다. 전체 토큰은 화면이나 로그에 다시 보이지 않고, 화면에는 글자 수와 앞뒤 4글자만 보인다. "이 기기에서 토큰 지우기"는 기기에서만 지운다. 서버 토큰을 끊는 방법은 `link_health`로 새 토큰을 받는 것이다(이전 토큰이 폐기됨). `link_health` 응답의 `instructions` 필드가 모델에게 고르는 법을 알려 준다. Android면 `app_steps`(앱 버튼 이름 그대로), iPhone이면 `shortcut_steps`와 endpoint·method·headers를 준다(iPhone 앱은 #21 전까지 미배포). 단축어 트리거는 앱 열기다. 도구 설명이 아니라 응답에 넣은 이유는, 클라이언트가 예전 도구 목록을 들고 있을 수 있어서다. 계정당 토큰은 하나라서 새로 받으면 모든 기기에 같은 토큰을 넣어야 한다(`devices_note`, #47).
-- 수면일: 수면 기록은 끝난 시각의 날짜에 들어간다. 단, 18시 이후에 끝난 기록은 다음 날로 센다(그날 밤으로 봄). 그래서 자정 전 단계나 한밤중에 오래 깬 밤도 깬 날짜 하나에 들어가고, 오후 낮잠은 그날에 들어간다. 18시 이후 저녁잠은 다음 날 수면에 더해진다. 두 앱이 같은 밤을 기록해 시간이 겹치면 겹친 구간을 한 번만 센다. 동기화 창 첫날 이전의 수면일과 걸음은 보내지 않는다. 일부만 읽힌 날이 서버의 온전한 값을 덮어쓰지 않게 하기 위해서다. 운동은 요청 하나에 최근 100개까지 보낸다.
+- 수면일: 수면 기록은 끝난 시각의 날짜에 들어간다. 단, 18시 이후에 끝난 기록은 다음 날로 센다(그날 밤으로 봄). 그래서 자정 전 단계나 한밤중에 오래 깬 밤도 깬 날짜 하나에 들어가고, 오후 낮잠은 그날에 들어간다. 18시 이후 저녁잠은 다음 날 수면에 더해진다. 두 앱이 같은 밤을 기록해 시간이 겹치면 겹친 구간을 한 번만 센다. 동기화 창 첫날 이전의 수면일과 걸음은 보내지 않는다. 일부만 읽힌 날이 서버의 온전한 값을 덮어쓰지 않게 하기 위해서다. 운동은 요청 하나에 최근 100개까지 보낸다. 운동의 거리(`distance_km`)와 칼로리(`energy_kcal`)도 보낸다. iOS는 HealthKit 운동 합계(`totalDistance` 미터, `totalEnergyBurned` kcal)에서 읽고, 단위가 다르거나 서버 범위를 벗어난 값은 그 필드만 빼고 운동은 보낸다. 같은 운동을 다시 동기화하면 비어 있던 값이 채워진다. Android 쪽 읽기는 #55.
 - 알려진 한계: 같은 운동을 두 앱이 함께 기록하면(예: 삼성헬스와 Strava) 레코드 id가 달라서 두 행으로 저장된다.
 - iOS 빌드: Apple Developer Program(유료)이 필요하다(#19 결정). 처음 한 번 `cd app && npx eas-cli device:create`로 iPhone을 등록한다. 그다음 `npx eas-cli build -p ios --profile preview`를 실행하고 링크를 iPhone에서 열어 설치한다. iOS 16 이상은 설정 → 개인정보 보호 및 보안 → 개발자 모드를 켜야 실행된다.
 - 워치로 운동 보내기(#64, 지금은 Apple Watch만): 채팅에서 `send_workout_to_watch`(feature)로 보낸 운동은 서버 `watch_workouts`에 `pending`으로 쌓인다. iOS 앱은 열릴 때와 동기화 뒤에 `GET /ingest/watch-workouts?target=apple_watch`로 받아(서울 기준 어제 이후 날짜만), 로컬 Expo 모듈 `app/modules/pt-watch`(Swift, WorkoutKit, iOS 17+·watchOS 10+)로 예약하고 `POST /ingest/watch-workouts/ack`로 `scheduled`/`failed`를 알린다. 예약 권한은 처음에 한 번 묻는다. 변환(페이스 → 속도, 날짜 분해, 서버 id → 고정 UUID)은 순수 함수 `app/src/watch.js`가 하고 `test/app-watch.test.js`가 서버 검증기 출력으로 확인한다. 같은 UUID가 이미 워치에 있으면 다시 예약하지 않는다. 워치 예약이 가득 차면 앱이 예약한 운동 중 날짜가 지난 것부터 워치에서 지워 자리를 만든다(다른 앱 운동은 건드리지 않음). 그래도 모자라면(`watch_full`) ack하지 않아 `pending`으로 남고 다음에 다시 시도한다. 날짜가 지나도록 앱이 가져가지 않은 운동은 `get_watch_workouts`에서 `expired`로 보인다. 휴대폰에서 이미 지난 날짜는 오늘로 예약한다. 채팅에서 `cancel_watch_workout`(전용 도구, 파괴적)으로 취소하면 아직 `pending`인 운동은 바로 `canceled`가 되고, 워치에 있는 운동은 `canceling`이 되어 다음에 앱이 열릴 때 GET 응답의 `cancel` 목록으로 받아 워치에서 지운 뒤 ack의 `canceled`로 알린다. 취소 직후 앱이 같은 운동을 예약해 버린 경우 서버가 다시 `canceling`으로 돌려 다음 실행에서 지운다. 수정은 취소 후 다시 보내기다. 백그라운드 동기화(#20) 전까지는 앱을 열어야 워치로 간다.

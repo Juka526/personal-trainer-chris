@@ -32,7 +32,7 @@ test("log_sets -> get_set_history round trip, with volume, oldest first", async 
     { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 3 },
     { exercise: "스쿼트", weight_kg: 80, reps: 5 },
   ] });
-  assert.deepEqual(JSON.parse(r.content[0].text), { saved: 2, date: today() });
+  assert.deepEqual(JSON.parse(r.content[0].text), { saved: 2, date: today(), say: "벤치프레스 60kg 10회 3세트, 스쿼트 80kg 5회 1세트 저장했어요." });
   await log(db, { date: daysAgo(2), entries: [{ exercise: "벤치프레스", weight_kg: 57.5, reps: 10, sets: 3 }] });
   const h = await history(db);
   assert.deepEqual(h.map((x) => [x.date, x.exercise, x.weight_kg, x.reps, x.sets, x.volume_kg]), [
