@@ -5,6 +5,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 ## 구조
 - `src/index.js` 진입점. OAuthProvider(요청 origin별 lazy 생성), `/authorize` `/callback` `/oauth/*`, `/ingest/health`, `/mcp`
 - `src/mcp/` JSON-RPC 서버(`server.js`, `initialize`의 `instructions`로 프로필 먼저 묻기 안내), 도구(`tools.js`), 매크로 계산(`macros.js`). `get_body_history`는 `days`(≤3650)·`from`/`to`·`all`·`device`·`group`(week/month/year, 기기별 요약) 지원, 응답은 `{from,to,total,devices,rows|groups}`
+- `src/mcp/server.js`가 `tools/call`마다 `usage_events`에 도구 이름만 기록(#52, 실패해도 호출은 진행). 최신 체중은 `loadProfile`이 `body_measurements`와 `health_daily` 중 최근 값(같은 날짜면 `body_measurements`)
 - `src/lib/account.js` 활동 기록·계정 삭제(OAuth grant 폐기 포함)·보관 크론. 계정 삭제는 반드시 `deleteUser` 하나로
 - `src/mcp/tools.js`의 `TOOLS`가 도구·기능 레지스트리. `expose`(기본 `"tool"`)로 `tools/list` 노출 여부를 정하고, `list_features`/`run_feature`가 파괴적이지 않은 모든 항목을 노출·실행(`test/features.test.js`)
 - `src/lib/validate.js` 모든 입력 검증의 단일 출처. 에러 이름은 `invalid_<field>`, `invalid_range`, `date_required`, `no_metrics`, `no_fields`, `invalid_json`, `invalid_arguments`(run_feature)
@@ -13,7 +14,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `app/` 건강 동기화 Expo 앱(README "건강 동기화 앱"). 플랫폼별 읽기는 `src/health.<platform>.js`, HealthKit 원시 값 변환은 순수 함수 `src/healthkit-map.js`, 수면일 규칙(18시 이후 끝나면 다음 날)은 `payload.js`의 `sleepDay`, 붙여 넣은 토큰 해석은 순수 함수 `src/token.js`(길이는 서버 `newToken`과 테스트로 대조), 서버로 보낼 본문은 순수 함수 `src/payload.js`(루트 `npm test`가 서버 검증기와 함께 테스트). 앱 번들은 서버 코드를 import하지 않으므로 `payload.js`의 `LIMITS`는 `validate.js`의 `HEALTH_RANGES`·`WORKOUT_MAX_CHARS`·`MAX_WORKOUTS` 복사본이고, 테스트가 둘이 같은지 확인한다
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(179개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`, `test/sets.test.js`)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(192개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`, `test/sets.test.js`, `test/usage.test.js`)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 프로필(`profiles`)은 성별·출생연도·키만. 나이 대신 출생연도, 체중은 `body_measurements` 최신 값. `calc_macros`는 빠진 값을 여기서 채운다
 - 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). feature에는 한 줄 `summary`가 필수다. 이 목록이 `initialize`의 instructions와 `run_feature` 설명에 자동으로 실려야 모델이 웹 검색 대신 feature를 쓴다(#35). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다. 예외: `search_food`는 파괴적이지 않지만 전용 도구다(#38). feature로 두니 사용자가 커넥터 이름을 말하지 않으면 모델이 웹 검색을 골랐다. 자주 쓰는 핵심 조회를 도구로 올리는 것은 사용자 결정 사항이고, 재연결이 필요하다

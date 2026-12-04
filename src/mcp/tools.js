@@ -75,18 +75,25 @@ function summarize(rows, group) {
   }).sort((a, b) => a.period.localeCompare(b.period) || String(a.device ?? "").localeCompare(String(b.device ?? "")));
 }
 
-// Stored profile + age (current year - birth year) + latest weight from body_measurements.
+// Stored profile + age (current year - birth year) + latest weight. Weight comes from whichever is newer:
+// body_measurements (typed or read from a screenshot in chat) or health_daily (Apple Health / Health Connect
+// sync, dated by weight_date when the sync sent one). Same date: body_measurements wins, the user confirmed it (#52).
 async function loadProfile(db, userId) {
   const p = await db.prepare("SELECT sex, birth_year, height_cm FROM profiles WHERE user_id = ?").bind(userId).first();
-  const w = await db.prepare(
+  const m = await db.prepare(
     `SELECT weight_kg, date FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL
      ORDER BY date DESC, measured_at DESC, id DESC LIMIT 1`,
   ).bind(userId).first();
+  const h = await db.prepare(
+    `SELECT weight_kg, COALESCE(weight_date, date) AS date FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
+     ORDER BY COALESCE(weight_date, date) DESC, date DESC LIMIT 1`,
+  ).bind(userId).first();
+  const w = h && (!m || h.date > m.date) ? { ...h, source: "health_sync" } : m ? { ...m, source: "body_measurement" } : null;
   const sex = p?.sex ?? null, birth_year = p?.birth_year ?? null, height_cm = p?.height_cm ?? null;
   return {
     sex, birth_year, height_cm,
     age: birth_year === null ? null : new Date().getUTCFullYear() - birth_year,
-    weight_kg: w?.weight_kg ?? null, weight_date: w?.date ?? null,
+    weight_kg: w?.weight_kg ?? null, weight_date: w?.date ?? null, weight_source: w?.source ?? null,
     missing: PROFILE_FIELDS.filter((k) => p?.[k] == null),
   };
 }
@@ -262,7 +269,7 @@ export const TOOLS = [
     name: "get_profile",
     scope: "mcp:read",
     description:
-      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight and its date, and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
+      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight with its date and `weight_source` (body_measurement = logged in chat, health_sync = Apple Health / Health Connect; the newer one wins), and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(_args, { env, userId }) {
@@ -299,7 +306,7 @@ export const TOOLS = [
     name: "calc_macros",
     scope: "mcp:read",
     description:
-      "Estimate daily calories and macros (Mifflin-St Jeor, activity factor, goal adjustment; protein 2.2 g/kg, fat 0.8 g/kg). A rough estimate, not medical advice. Nothing is saved. sex, age, height_cm and weight_kg are optional: omitted ones come from the saved profile (get_profile) and the latest body measurement; given ones win. `used` shows which values were filled in. On missing_<field>, ask the user, save it with set_profile (or log_body_measurement for weight), then call again.",
+      "Estimate daily calories and macros (Mifflin-St Jeor, activity factor, goal adjustment; protein 2.2 g/kg, fat 0.8 g/kg). A rough estimate, not medical advice. Nothing is saved. sex, age, height_cm and weight_kg are optional: omitted ones come from the saved profile (get_profile) and the latest weight (chat measurement or health sync, whichever is newer); given ones win. `used` shows which values were filled in. On missing_<field>, ask the user, save it with set_profile (or log_body_measurement for weight), then call again.",
     inputSchema: {
       type: "object",
       properties: {
@@ -316,7 +323,7 @@ export const TOOLS = [
       const body = ["sex", "age", "height_cm", "weight_kg"];
       if (body.some((k) => input[k] == null)) {
         const p = await loadProfile(env.DB, userId);
-        const from = { sex: "profile", age: `profile (birth_year ${p.birth_year})`, height_cm: "profile", weight_kg: `body_measurements ${p.weight_date}` };
+        const from = { sex: "profile", age: `profile (birth_year ${p.birth_year})`, height_cm: "profile", weight_kg: `${p.weight_source} ${p.weight_date}` };
         for (const k of body) {
           if (input[k] != null || p[k] == null) continue;
           input[k] = p[k];

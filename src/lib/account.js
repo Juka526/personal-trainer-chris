@@ -32,6 +32,7 @@ export async function deleteUser(db, oauth, userId) {
     "DELETE FROM consents WHERE user_id = ?",
     "DELETE FROM profiles WHERE user_id = ?",
     "DELETE FROM inquiries WHERE user_id = ?",
+    "DELETE FROM usage_events WHERE user_id = ?",
     "DELETE FROM users WHERE id = ?",
   ]) await db.prepare(sql).bind(userId).run();
 }
