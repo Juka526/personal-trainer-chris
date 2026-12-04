@@ -26,7 +26,7 @@ function setup() {
   return db;
 }
 const URIS = { get_body_history: "ui://pt-chris/weight.html", log_meal: "ui://pt-chris/meal.html", get_today: "ui://pt-chris/today.html",
-  get_profile: "ui://pt-chris/profile.html", list_features: "ui://pt-chris/guide.html" };
+  get_profile: "ui://pt-chris/profile.html", list_features: "ui://pt-chris/guide.html", get_coaching_status: "ui://pt-chris/coach.html" };
 
 // --- server wiring ---
 test("initialize advertises resources next to tools", async () => {
@@ -410,4 +410,23 @@ test("guide card sends the example through ui/message and shows it when the host
 test("instructions send 'what can you do' questions to list_features", async () => {
   const { instructions } = (await mcp(setup(), "initialize", { protocolVersion: "2025-06-18" })).result;
   assert.match(instructions, /what pt-chris can do.*list_features/);
+});
+
+test("loadPos / coachPrompt: load bar position on a 0-2 scale, and the sentence the coach button sends", async () => {
+  const { loadPos, coachPrompt } = await import("../src/ui/logic.js");
+  assert.equal(loadPos(null), null);
+  assert.equal(loadPos(1), 50);
+  assert.equal(loadPos(0.8), 40);
+  assert.equal(loadPos(3), 100);
+  assert.equal(loadPos(-1), 0);
+  assert.equal(coachPrompt({ name: "감량 코치" }), "감량 코치, 내 데이터로 이번 주 계획을 짜 줘.");
+});
+
+test("coach card asks through ui/message, shows the sentence when refused, and renders the load bar bands", () => {
+  const html = UI_RESOURCES.get("ui://pt-chris/coach.html").html();
+  assert.match(html, /request\("ui\/message"/);
+  assert.match(html, /채팅창에 직접 입력해 주세요/);
+  assert.match(html, /loadPos\(/);
+  assert.match(html, /coachPrompt\(/);
+  for (const t of ["0.8", "1.3", "1.5"]) assert.ok(html.includes(">" + t + "<"), t);
 });

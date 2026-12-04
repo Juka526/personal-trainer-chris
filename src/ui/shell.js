@@ -1,6 +1,6 @@
 // #62: shared page shell for the MCP Apps views: theme tokens, base styles and the ui/* postMessage bridge.
 // No SDK and no network: the whole view is one inline HTML string, so CSP needs no extra domains.
-import { movingAvg, linePath, stepValue, saveBatches, seoulToday, saySets, nearestIndex, planRows, profileGaps, profileSave } from "./logic.js";
+import { movingAvg, linePath, stepValue, saveBatches, seoulToday, saySets, nearestIndex, planRows, profileGaps, profileSave, loadPos, coachPrompt } from "./logic.js";
 
 // Structure colors come from the host (--color-*, Claude and ChatGPT both send them); the fallbacks are used where
 // the host sends none, light by default and dark by prefers-color-scheme or the host theme.
@@ -154,7 +154,7 @@ const md = (iso) => Number(iso.slice(5, 7)) + "월 " + Number(iso.slice(8, 10)) 
 `;
 
 // Inlined copies of the pure functions the server also uses (tested in test/ui.test.js).
-const LOGIC = [movingAvg, linePath, stepValue, saveBatches, seoulToday, saySets, nearestIndex, planRows, profileGaps, profileSave].map((f) => f.toString()).join("\n");
+const LOGIC = [movingAvg, linePath, stepValue, saveBatches, seoulToday, saySets, nearestIndex, planRows, profileGaps, profileSave, loadPos, coachPrompt].map((f) => f.toString()).join("\n");
 
 export const page = ({ title, css = "", body, script }) => `<!doctype html>
 <html lang="ko">

@@ -600,3 +600,107 @@ view.onResult = (d) => {
 };
 `,
 });
+
+// #93: get_coaching_status -> the user's coach. Name and mission, the load bar with its bands, four numbers, the
+// coach's ranked signals, strength progress, and one button that asks the coach for this week's plan in the chat.
+export const coachView = () => page({
+  title: "코치",
+  css: `
+.mission { color: var(--text2); margin-top: 2px; }
+.load { position: relative; height: 10px; border-radius: 5px; background: var(--bg2); }
+.load .zone { position: absolute; top: 0; bottom: 0; left: 40%; width: 25%; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.load .risk { position: absolute; top: 0; bottom: 0; left: 75%; right: 0; background: color-mix(in srgb, var(--danger) 18%, transparent); border-radius: 0 5px 5px 0; }
+.load .mark { position: absolute; top: -4px; width: 4px; height: 18px; margin-left: -2px; border-radius: 2px; background: var(--text); transition: left 240ms var(--ease); }
+.ticks { display: flex; justify-content: space-between; position: relative; height: 14px; }
+.ticks span { position: absolute; transform: translateX(-50%); }
+.grid4 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.grid4 .v { font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sig { list-style: none; margin: 0; padding: 0; }
+.sig li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 0.5px solid var(--line); }
+.sig li:last-child { border-bottom: 0; }
+.sig .dot { flex: none; width: 8px; height: 8px; border-radius: 4px; margin-top: 6px; background: var(--text3); }
+.sig .warn .dot { background: var(--danger); }
+.sig .good .dot { background: var(--accent); }
+.lifts { list-style: none; margin: 0; padding: 0; }
+.lifts li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.ask { width: 100%; }
+`,
+  body: `${SKELETON}
+<main id="main" class="stack" hidden>
+  <div><div class="row"><h1 id="name"></h1><span id="by" class="cap"></span></div><div id="mission" class="mission"></div></div>
+  <div>
+    <div class="row"><span class="cap">훈련 부하 (최근 7일 ÷ 4주 평균)</span><span id="acwr" class="cap num"></span></div>
+    <div class="load" role="img" id="loadbar"><div class="zone"></div><div class="risk"></div><div class="mark" id="mark" hidden></div></div>
+    <div class="ticks cap"><span style="left:40%">0.8</span><span style="left:65%">1.3</span><span style="left:75%">1.5</span></div>
+  </div>
+  <div class="grid4">
+    <div><div class="cap">7일 운동</div><div class="v" id="mins"></div></div>
+    <div><div class="cap">운동한 날</div><div class="v" id="days"></div></div>
+    <div><div class="cap">주간 체중 변화</div><div class="v" id="rate"></div></div>
+    <div><div class="cap">단백질 평균 / 목표</div><div class="v" id="protein"></div></div>
+  </div>
+  <hr class="hair">
+  <ul class="sig" id="signals"></ul>
+  <p id="nosig" class="muted" hidden>지금은 특별히 짚을 점이 없어요. 하던 대로 이어가요.</p>
+  <div id="liftsBox" hidden><div class="cap" style="margin-bottom:4px">근력 진행 (추정 1RM, 2주 전 대비)</div><ul class="lifts" id="lifts"></ul></div>
+  <button class="primary ask" id="ask"></button>
+  <div id="askNote" class="cap" hidden></div>
+  <div id="disc" class="cap"></div>
+</main>`,
+  script: `
+const BAND = { low: "낮음", ok: "적정", high: "높음", spike: "급증", no_data: "기록 부족" };
+const BY = { goal: "목표에 맞춘 코치", request: "요청한 코치", default: "기본 코치" };
+let prompt = "";
+view.onResult = (d) => {
+  $("#skel").hidden = true;
+  if (!d || !d.coach) return;
+  $("#main").hidden = false;
+  $("#name").textContent = d.coach.name;
+  $("#by").textContent = BY[d.coach.chosen_by] || "";
+  $("#mission").textContent = d.coach.mission;
+  const L = d.load || {}, pos = loadPos(L.acwr);
+  $("#acwr").textContent = L.acwr == null ? BAND.no_data : fmt(L.acwr, 2) + " · " + (BAND[L.flag] || "");
+  $("#mark").hidden = pos == null;
+  if (pos != null) $("#mark").style.left = pos + "%";
+  $("#loadbar").setAttribute("aria-label", "훈련 부하 " + (L.acwr == null ? "기록 부족" : fmt(L.acwr, 2) + ", " + (BAND[L.flag] || "")));
+  $("#mins").textContent = fmt(L.last_7d_min) + "분";
+  $("#days").textContent = fmt(d.recovery?.active_days_7d) + "일";
+  const r = d.body?.weekly_rate_pct;
+  $("#rate").textContent = r == null ? "–" : signed(r, 1) + "%";
+  const n = d.nutrition || {};
+  $("#protein").textContent = n.avg_protein_g == null ? "–" : fmt(n.avg_protein_g) + (n.target_protein_g ? " / " + fmt(n.target_protein_g) + "g" : "g");
+  const ul = $("#signals"); ul.replaceChildren();
+  for (const s of d.signals || []) {
+    const li = el("li", s.level); li.append(el("span", "dot"), el("span", null, s.message)); ul.append(li);
+  }
+  $("#nosig").hidden = (d.signals || []).length > 0;
+  const lifts = (d.strength?.exercises || []).filter((x) => x.change_pct != null || x.best_e1rm_14d != null).slice(0, 4);
+  const lu = $("#lifts"); lu.replaceChildren();
+  for (const x of lifts) {
+    const li = el("li"), v = el("span", "num" + (x.change_pct > 0 ? " good" : x.change_pct < 0 ? " bad" : ""));
+    v.textContent = fmt(x.best_e1rm_14d, 1) + "kg" + (x.change_pct == null ? "" : " · " + signed(x.change_pct, 1) + "%");
+    li.append(el("span", null, x.exercise), v); lu.append(li);
+  }
+  $("#liftsBox").hidden = !lifts.length;
+  prompt = coachPrompt(d.coach);
+  $("#ask").textContent = "이번 주 계획 묻기";
+  $("#ask").disabled = false;
+  $("#askNote").hidden = true;
+  $("#disc").textContent = d.disclaimer || "";
+};
+$("#ask").addEventListener("click", async () => {
+  const b = $("#ask");
+  b.disabled = true;
+  try {
+    // no timeout: the host may ask the user first, and giving up early would invite a second send
+    const r = await request("ui/message", { role: "user", content: [{ type: "text", text: prompt }] }, 0);
+    if (r && r.isError) throw new Error("refused");
+    b.textContent = "보냈어요";
+  } catch {
+    b.disabled = false;
+    $("#askNote").hidden = false;
+    $("#askNote").textContent = "채팅창에 직접 입력해 주세요: “" + prompt + "”";
+  }
+});
+`,
+});

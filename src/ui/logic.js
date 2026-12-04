@@ -129,3 +129,14 @@ export function profileSave(saved, form, year, limits) {
   }
   return { ok: true, profile, weight_kg };
 }
+
+// #93 coach card: where an acwr sits on the load bar, as a percent of a 0-2 scale (clamped); null when no data.
+export function loadPos(acwr) {
+  if (acwr == null || !Number.isFinite(acwr)) return null;
+  return Math.round(Math.min(2, Math.max(0, acwr)) * 50 * 10) / 10;
+}
+
+// #93 coach card: the sentence the "ask the coach" button sends, naming the coach so the model answers as it.
+export function coachPrompt(coach) {
+  return `${coach?.name ?? "코치"}, 내 데이터로 이번 주 계획을 짜 줘.`;
+}

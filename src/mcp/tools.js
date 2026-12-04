@@ -5,6 +5,7 @@ import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
 import { coachingStatus } from "./coaching.js";
+import { COACH_IDS, pickCoach, coachView } from "./coaches.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -743,14 +744,19 @@ export const TOOLS = [
   },
   {
     name: "get_coaching_status",
+    ui: "coach",
     scope: "mcp:read",
-    expose: "feature",
-    summary: "coaching check: training load, strength progress, recovery, weight vs goal and protein, with signals",
+    // A direct tool, not a feature (#93, user decision): the coach card is MCP Apps UI, and only tools/list entries
+    // carry _meta.ui; a feature answered through run_feature would show no card.
     description:
-      "The coaching check for '요즘 내 운동 어때?', '이번 주 더 해도 돼?', '정체기야?' or before adjusting a plan. One call computes from the user's own data: load (workout minutes last 7 days vs weekly average of 28 days = acwr, flag low/ok/high/spike/no_data), strength (best estimated 1RM per exercise, last 14 days vs the 14 before; best reps for bodyweight), recovery (days since last session, active days, 7-day sleep if synced), body (14-day weight change vs saved goal), nutrition (last 7 logged days vs target). `signals` are the server's judgements with a Korean message: base advice on them and the numbers, do not contradict them, and say which data is missing instead of guessing. Pass on the disclaimer when giving training or diet changes.",
-    inputSchema: { type: "object", properties: {} },
+      "The user's coach, for '요즘 내 운동 어때?', '코치 불러줘', '이번 주 더 해도 돼?', '정체기야?' or before changing a plan. The saved goal picks the coach (cut = 감량 코치, maintain = 건강·체력 코치, bulk = 근성장 코치; no goal = 건강·체력 코치 and a goal_missing signal); pass `coach` only when the user asks for a different one. Computed from the user's own data: load (workout minutes last 7 days vs weekly average of 28 days = acwr, flag low/ok/high/spike/no_data), strength (best estimated 1RM per exercise, last 14 days vs the 14 before; best reps for bodyweight), recovery (days since last session, active days, 7-day sleep if synced), body (14-day weight change, weekly rate as % of body weight), nutrition (last 7 logged days vs target). `signals` are already ranked by this coach, each with a Korean message and level (warn/good/info): base advice on them in that order, do not contradict them, and say which data is missing instead of guessing. Speak as the coach: follow `coach.brief`, start from its mission. Pass on the disclaimer when giving training or diet changes.",
+    inputSchema: {
+      type: "object",
+      properties: { coach: { type: "string", enum: COACH_IDS, description: "Only when the user asks for a coach other than their goal's" } },
+    },
     annotations: { readOnlyHint: true, openWorldHint: false },
-    async run(_args, { env, userId }) {
+    async run(args, { env, userId }) {
+      if (args.coach !== undefined && !COACH_IDS.includes(args.coach)) return text(`invalid_coach: one of ${COACH_IDS.join(", ")}`, true);
       const db = env.DB, now = new Date(), today = seoulDate(now);
       const from = seoulDate(new Date(now.getTime() - 27 * 86400000));
       // Workouts are UTC instants; the user's local date is UTC+9 (seoulDate).
@@ -775,7 +781,9 @@ export const TOOLS = [
       const m = await macroInput(db, userId);
       let target = null;
       if (!m.missing.length) try { target = calcMacros(m.input); } catch {}
-      return text(JSON.stringify(coachingStatus({ today, workouts, sets, sleep, weights, meals, goal: m.input.goal ?? null, target, last_session_date: last?.d ?? null })));
+      const goal = m.input.goal ?? null;
+      const status = coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target, last_session_date: last?.d ?? null });
+      return json(coachView(status, pickCoach(goal, args.coach)));
     },
   },
   {

@@ -80,7 +80,12 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
 
   // --- body and nutrition
   const w14 = weights.filter((w) => within(today, w.date, 0, 13)).sort((a, b) => a.date.localeCompare(b.date));
-  const body = { goal, weight_change_14d_kg: w14.length >= 2 ? round1(w14.at(-1).weight_kg - w14[0].weight_kg) : null };
+  const change14 = w14.length >= 2 ? round1(w14.at(-1).weight_kg - w14[0].weight_kg) : null;
+  const latest = w14.at(-1)?.weight_kg ?? null;
+  // weekly rate as % of body weight, from the 14-day change (needs points at least 7 days apart)
+  const span = w14.length >= 2 ? age(w14.at(-1).date, w14[0].date) : 0;
+  const body = { goal, weight_latest_kg: latest, weight_change_14d_kg: change14,
+    weekly_rate_pct: span >= 7 ? round1(((change14 / span) * 7 / latest) * 100) : null };
   const m7 = meals.filter((m) => within(today, m.date, 0, 6));
   const mavg = (k) => (m7.length ? round1(m7.reduce((t, m) => t + (m[k] ?? 0), 0) / m7.length) : null);
   const nutrition = { days_logged_7d: m7.length, avg_kcal: mavg("kcal"), avg_protein_g: mavg("protein_g"),

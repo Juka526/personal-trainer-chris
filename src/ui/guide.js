@@ -11,6 +11,9 @@ export const GUIDE = [
   { title: "오늘", items: [
     { tool: "get_today", title: "오늘 요약과 운동 시작", summary: "남은 칼로리, 걸음, 체중을 보고 지난번 기록으로 운동을 시작해요.", prompt: "오늘 뭐 해?" },
   ] },
+  { title: "코치", items: [
+    { tool: "get_coaching_status", title: "내 코치", summary: "목표(감량·유지·근성장)에 맞는 코치가 운동량, 근력 변화, 체중, 단백질을 보고 짚어 줘요.", prompt: "코치 불러줘" },
+  ] },
   { title: "식단", items: [
     { tool: "search_food", title: "음식 칼로리 찾기", summary: "식약처 데이터로 한국 음식의 칼로리와 영양소를 찾아요.", prompt: "김치찌개 1인분 칼로리 알려줘" },
     { tool: "log_meal", title: "식사 기록", summary: "먹은 걸 말하면 기록하고 오늘 남은 칼로리를 알려줘요.", prompt: "먹은 거 기록하고 싶어" },
