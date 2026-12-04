@@ -41,14 +41,31 @@ struct PlanError: Error { let code: String }
 enum PtWatchScheduler {
   static func schedule(_ plans: [[String: Any]]) async -> [[String: Any]] {
     let scheduler = WorkoutScheduler.shared
-    let existing = Set(await scheduler.scheduledWorkouts.map { $0.plan.id })
+    let scheduled = await scheduler.scheduledWorkouts
+    let existing = Set(scheduled.map { $0.plan.id })
     var count = existing.count
+    // Room for new ones: this app's own plans dated before today (missed or already done) are removed first,
+    // oldest first, and only when the watch is full. Nothing else on the watch is touched.
+    let cal = Calendar.current
+    let today = cal.startOfDay(for: Date())
+    var stale = scheduled
+      .compactMap { s -> (ScheduledWorkoutPlan, Date)? in
+        guard let d = cal.date(from: s.date), d < today else { return nil }
+        return (s, d)
+      }
+      .sorted { $0.1 < $1.1 }
+      .map { $0.0 }
     var out: [[String: Any]] = []
     for p in plans {
       let id = p["id"] ?? 0
       do {
         guard let uuid = UUID(uuidString: p["uuid"] as? String ?? "") else { throw PlanError(code: "invalid_plan") }
         if existing.contains(uuid) { out.append(["id": id, "ok": true]); continue } // already on the watch
+        if count >= WorkoutScheduler.maxAllowedScheduledWorkoutCount, !stale.isEmpty {
+          let old = stale.removeFirst()
+          await scheduler.remove(old.plan, at: old.date)
+          count -= 1
+        }
         if count >= WorkoutScheduler.maxAllowedScheduledWorkoutCount { throw PlanError(code: "watch_full") }
         let workout = try customWorkout(p)
         await scheduler.schedule(WorkoutPlan(.custom(workout), id: uuid), at: try dateComponents(p))

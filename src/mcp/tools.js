@@ -812,7 +812,7 @@ export const TOOLS = [
     expose: "feature",
     summary: "workouts sent to the user's watch and whether each reached it (pending / scheduled / failed / expired)",
     description:
-      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full); scheduled = it is on the watch; failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed before the app picked it up (send it again with a new date if the user still wants it).",
+      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full of upcoming workouts; past PT Chris workouts are cleared from the watch automatically to make room); scheduled = it is on the watch; failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed before the app picked it up (send it again with a new date if the user still wants it).",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: WATCH_LIMITS.list } } },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
