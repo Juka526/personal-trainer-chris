@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
 import { parseToken, tokenHint } from "./src/token";
-import { toNativePlan, ackBody } from "./src/watch";
+import { toNativePlan, ackBody, errorCode, RETRY_ERRORS } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
 
 const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
@@ -34,13 +34,21 @@ async function syncWatch(token) {
   const results = await PtWatch.schedule(workouts.map(toNativePlan));
   const body = ackBody(results);
   if (body) {
-    await fetch(`${ORIGIN}/ingest/watch-workouts/ack`, {
+    const a = await fetch(`${ORIGIN}/ingest/watch-workouts/ack`, {
       method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
+    // Not fatal: unacked workouts stay pending and the plan UUID check skips ones already on the watch next time.
+    if (!a.ok) return `워치에 예약했지만 서버에 결과를 알리지 못했습니다(${(await a.json().catch(() => ({}))).error ?? a.status}). 앱을 다시 열면 다시 알립니다.`;
   }
-  const done = results.filter((x) => x.ok).length;
-  const failed = results.length - done;
-  return `워치에 운동 ${done}개를 예약했습니다${failed ? ` (${failed}개 실패: ${[...new Set(results.filter((x) => !x.ok).map((x) => x.error))].join(", ")})` : ""}. Apple Watch '운동' 앱에서 확인하세요.`;
+  const codes = results.filter((x) => !x.ok).map((x) => errorCode(x.error));
+  const done = results.length - codes.length;
+  const full = codes.filter((c) => RETRY_ERRORS.includes(c)).length;
+  const failed = codes.filter((c) => !RETRY_ERRORS.includes(c));
+  return [
+    done ? `워치에 운동 ${done}개를 예약했습니다. Apple Watch '운동' 앱에서 확인하세요.` : "",
+    full ? `워치 예약이 가득 차서 ${full}개는 기다리는 중입니다. 지난 운동을 워치에서 지우고 앱을 다시 열어 주세요.` : "",
+    failed.length ? `${failed.length}개는 예약하지 못했습니다: ${[...new Set(failed)].join(", ")}` : "",
+  ].filter(Boolean).join(" ");
 }
 
 export default function App() {
@@ -50,8 +58,13 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [watchStatus, setWatchStatus] = useState("");
 
+  // One run at a time: launch and "지금 동기화" can overlap, and two runs would schedule the same pending list twice.
+  const watchBusy = useRef(false);
   const runWatch = async (token) => {
+    if (watchBusy.current) return;
+    watchBusy.current = true;
     try { setWatchStatus(await syncWatch(token)); } catch (e) { setWatchStatus(`워치 예약 실패: ${e.message}`); }
+    finally { watchBusy.current = false; }
   };
 
   useEffect(() => {

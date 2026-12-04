@@ -1,4 +1,5 @@
 node_modules/
 .expo/
-android/
-ios/
+# Expo prebuild output at the app root only; local modules keep their native code (modules/*/ios).
+/android/
+/ios/

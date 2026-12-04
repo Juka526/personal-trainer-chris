@@ -3,8 +3,12 @@
 // No React Native imports, so node:test runs it against the server's own validator (test/app-watch.test.js).
 
 // WorkoutKit plans need a UUID. Derived from the server id so the same workout is never scheduled twice:
-// the app skips any id whose UUID is already on the watch. Prefix "7074636b" is "ptck".
-export const planUuid = (id) => `7074636b-0000-4000-8000-${id.toString(16).padStart(12, "0")}`;
+// the Swift module (modules/pt-watch) skips any plan whose UUID is already on the watch. Prefix "7074636b" is "ptck".
+// The last group holds 12 hex digits, so ids must be below 2^48.
+export function planUuid(id) {
+  if (!Number.isSafeInteger(id) || id < 1 || id >= 2 ** 48) throw new Error("invalid_id");
+  return `7074636b-0000-4000-8000-${id.toString(16).padStart(12, "0")}`;
+}
 
 const r4 = (x) => Math.round(x * 10000) / 10000;
 
@@ -36,8 +40,20 @@ export function toNativePlan(w) {
   return p;
 }
 
+// Errors that clear up on their own: not acked, so the workout stays pending and is tried again on the next run.
+export const RETRY_ERRORS = ["watch_full"];
+// Any error text -> a short code the server accepts (it rejects the whole ack for one bad error string).
+export const errorCode = (e) => {
+  const code = String(e ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40).replace(/_+$/, "");
+  return code || "unknown";
+};
+
 // Native results [{id, ok, error?}] -> ack body, or null when there is nothing to report.
 export function ackBody(results) {
-  if (!results.length) return null;
-  return { results: results.map((r) => (r.ok ? { id: r.id, ok: true } : { id: r.id, ok: false, error: r.error ?? "unknown" })) };
+  const out = [];
+  for (const r of results) {
+    if (r.ok) out.push({ id: r.id, ok: true });
+    else if (!RETRY_ERRORS.includes(errorCode(r.error))) out.push({ id: r.id, ok: false, error: errorCode(r.error) });
+  }
+  return out.length ? { results: out } : null;
 }

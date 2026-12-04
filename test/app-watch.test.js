@@ -26,6 +26,7 @@ test("planUuid: valid v4-shaped UUID, deterministic, different per id", () => {
   assert.equal(planUuid(42), planUuid(42));
   assert.notEqual(planUuid(42), planUuid(43));
   assert.match(planUuid(2 ** 48 - 1), re);
+  for (const bad of [0, -1, 1.5, 2 ** 48, "7"]) assert.throws(() => planUuid(bad), /invalid_id/);
 });
 
 test("toNativePlan: full interval workout", () => {
@@ -64,4 +65,14 @@ test("ackBody: native results -> a body the server accepts", () => {
   assert.deepEqual(body, { results: [{ id: 1, ok: true }, { id: 2, ok: false, error: "unsupported_alert" }, { id: 3, ok: false, error: "unknown" }] });
   assert.equal(validateWatchAck(body).ok, true);
   assert.equal(ackBody([]), null);
+});
+
+test("ackBody: errors become short codes the server accepts; watch_full stays pending (not acked) to retry later", () => {
+  const long = "The operation couldn\u2019t be completed. (WorkoutKit.WorkoutSchedulerError error 3.)\n" + "x".repeat(200);
+  const body = ackBody([{ id: 1, ok: false, error: long }, { id: 2, ok: false, error: "Unsupported Alert" }, { id: 3, ok: false, error: "watch_full" }, { id: 4, ok: true }]);
+  assert.deepEqual(body.results.map((r) => r.id), [1, 2, 4]);
+  for (const r of body.results.filter((x) => !x.ok)) assert.match(r.error, /^[a-z0-9_]{1,40}$/);
+  assert.equal(body.results[1].error, "unsupported_alert");
+  assert.equal(validateWatchAck(body).ok, true);
+  assert.equal(ackBody([{ id: 3, ok: false, error: "watch_full" }]), null);
 });

@@ -1,4 +1,4 @@
-import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, WATCH_TARGETS, WATCH_LIMITS, seoulDate } from "./lib/validate.js";
+import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulDate } from "./lib/validate.js";
 import { sha256Hex } from "./lib/token.js";
 import { touchActive } from "./lib/account.js";
 
@@ -64,8 +64,9 @@ export async function handleWatchWorkouts(request, env) {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
   const row = await authUser(request, env);
   if (!row) return json({ error: "unauthorized" }, 401);
-  const target = new URL(request.url).searchParams.get("target");
-  if (!WATCH_TARGETS.includes(target)) return json({ error: "invalid_target" }, 400);
+  const t = validateWatchTarget(new URL(request.url).searchParams.get("target"));
+  if (!t.ok) return json({ error: t.error }, 400);
+  const target = t.value;
   const since = seoulDate(new Date(Date.now() - 86400000));
   const { results } = await env.DB.prepare(
     `SELECT id, workout FROM watch_workouts WHERE user_id = ? AND target = ? AND status = 'pending' AND date >= ?

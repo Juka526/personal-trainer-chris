@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
 import { handleWatchWorkouts, handleWatchAck } from "../src/ingest.js";
-import { validateWatchWorkout, seoulDate, WATCH_WORKOUTS_PER_DAY, WATCH_LIMITS } from "../src/lib/validate.js";
+import { validateWatchWorkout, validateWatchTarget, seoulDate, WATCH_WORKOUTS_PER_DAY, WATCH_LIMITS } from "../src/lib/validate.js";
 import { sha256Hex } from "../src/lib/token.js";
 import { d1 } from "./d1.js";
 
@@ -223,4 +223,26 @@ test("ack: validation", async () => {
   assert.equal((await ack(db, t1, { results: [{ id: 1, ok: "yes" }] })).json.error, "invalid_ok");
   assert.equal((await ack(db, t1, { results: [{ id: 1, ok: false, error: "x".repeat(101) }] })).json.error, "invalid_error");
   assert.equal((await ack(db, "nope", { results: [{ id: 1, ok: true }] })).status, 401);
+});
+
+test("validateWatchTarget", () => {
+  assert.deepEqual(validateWatchTarget("apple_watch"), { ok: true, value: "apple_watch" });
+  for (const bad of [null, "", "garmin", "fitbit"]) assert.deepEqual(validateWatchTarget(bad), { ok: false, error: "invalid_target" });
+});
+
+test("get_watch_workouts: a pending workout whose date has passed shows as expired", async () => {
+  const db = setup();
+  db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES ('u1', 'apple_watch', '2020-01-01', 'old', '{}', 'x')").run();
+  db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, status, created_at) VALUES ('u1', 'apple_watch', '2020-01-02', 'done', '{}', 'scheduled', 'x')").run();
+  ok(await feature(db, "send_workout_to_watch", intervals({ title: "new" })));
+  assert.deepEqual(ok(await feature(db, "get_watch_workouts", {})).map((w) => [w.title, w.status]), [["new", "pending"], ["done", "scheduled"], ["old", "expired"]]);
+});
+
+test("send_workout_to_watch schema shares the validator's limits", async () => {
+  const { TOOLS } = await import("../src/mcp/tools.js");
+  const { WATCH_RANGES } = await import("../src/lib/validate.js");
+  const step = TOOLS.find((t) => t.name === "send_workout_to_watch").inputSchema.properties.warmup.properties;
+  assert.equal(step.goal.properties.seconds.maximum, WATCH_RANGES.seconds[1]);
+  assert.equal(step.alert.properties.max_sec_per_km.minimum, WATCH_RANGES.pace[0]);
+  assert.equal(step.alert.properties.max_bpm.maximum, WATCH_RANGES.bpm[1]);
 });

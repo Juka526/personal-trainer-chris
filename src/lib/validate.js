@@ -314,6 +314,10 @@ export const WATCH_TARGETS = ["apple_watch"]; // garmin (#60) and galaxy_watch c
 export const WATCH_SPORTS = ["running", "cycling", "walking", "hiking", "rowing", "elliptical", "hiit", "strength_training"];
 export const WATCH_LIMITS = { title: 40, blocks: 10, steps: 10, repeat: 50, days_ahead: 60, list: 50 };
 export const WATCH_WORKOUTS_PER_DAY = 20;
+// Inclusive [min, max]; the send_workout_to_watch inputSchema is built from these too (tools.js).
+export const WATCH_RANGES = { seconds: [1, 86400], meters: [1, 500000], pace: [60, 1800], bpm: [30, 230], zone: [1, 5], watts: [1, 2000], rpm: [1, 300] };
+const W = WATCH_RANGES;
+export const validateWatchTarget = (v) => (WATCH_TARGETS.includes(v) ? { ok: true, value: v } : { ok: false, error: "invalid_target" });
 const isTitle = (v) => typeof v === "string" && v.trim().length >= 1 && [...v.trim()].length <= WATCH_LIMITS.title && !/[\u0000-\u001f\u007f]/.test(v);
 const range = (a, lo, hi, min, max, int = false) =>
   (int ? Number.isInteger : Number.isFinite)(a[lo]) && (int ? Number.isInteger : Number.isFinite)(a[hi]) && a[lo] >= min && a[hi] <= max && a[lo] <= a[hi];
@@ -321,18 +325,18 @@ const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 function watchGoal(g) {
   if (g === undefined || g?.type === "open") return { type: "open" };
-  if (g?.type === "time" && num(1, 86400)(g.seconds)) return { type: "time", seconds: g.seconds };
-  if (g?.type === "distance" && num(1, 500000)(g.meters)) return { type: "distance", meters: g.meters };
+  if (g?.type === "time" && num(...W.seconds)(g.seconds)) return { type: "time", seconds: g.seconds };
+  if (g?.type === "distance" && num(...W.meters)(g.meters)) return { type: "distance", meters: g.meters };
   return null;
 }
 // Pace is seconds per km (60..1800 = 1:00 to 30:00 /km). min is the faster end. Ranges are inclusive.
 function watchAlert(a) {
   switch (a?.type) {
-    case "pace": return range(a, "min_sec_per_km", "max_sec_per_km", 60, 1800) ? { type: "pace", min_sec_per_km: a.min_sec_per_km, max_sec_per_km: a.max_sec_per_km } : null;
-    case "heart_rate": return range(a, "min_bpm", "max_bpm", 30, 230, true) ? { type: "heart_rate", min_bpm: a.min_bpm, max_bpm: a.max_bpm } : null;
-    case "heart_rate_zone": return intIn(1, 5)(a.zone) ? { type: "heart_rate_zone", zone: a.zone } : null;
-    case "power": return range(a, "min_watts", "max_watts", 1, 2000, true) ? { type: "power", min_watts: a.min_watts, max_watts: a.max_watts } : null;
-    case "cadence": return range(a, "min_rpm", "max_rpm", 1, 300, true) ? { type: "cadence", min_rpm: a.min_rpm, max_rpm: a.max_rpm } : null;
+    case "pace": return range(a, "min_sec_per_km", "max_sec_per_km", ...W.pace) ? { type: "pace", min_sec_per_km: a.min_sec_per_km, max_sec_per_km: a.max_sec_per_km } : null;
+    case "heart_rate": return range(a, "min_bpm", "max_bpm", ...W.bpm, true) ? { type: "heart_rate", min_bpm: a.min_bpm, max_bpm: a.max_bpm } : null;
+    case "heart_rate_zone": return intIn(...W.zone)(a.zone) ? { type: "heart_rate_zone", zone: a.zone } : null;
+    case "power": return range(a, "min_watts", "max_watts", ...W.watts, true) ? { type: "power", min_watts: a.min_watts, max_watts: a.max_watts } : null;
+    case "cadence": return range(a, "min_rpm", "max_rpm", ...W.rpm, true) ? { type: "cadence", min_rpm: a.min_rpm, max_rpm: a.max_rpm } : null;
     default: return null;
   }
 }
@@ -355,8 +359,9 @@ function watchStep(s, withPurpose) {
 // slack for users west of Korea); time optional "HH:MM" local. Unknown keys are dropped. All or nothing.
 export function validateWatchWorkout(args, now = new Date()) {
   if (!plain(args)) return { ok: false, error: "invalid_json" };
-  const target = args.target ?? "apple_watch";
-  if (!WATCH_TARGETS.includes(target)) return { ok: false, error: "invalid_target" };
+  const t = validateWatchTarget(args.target ?? "apple_watch");
+  if (!t.ok) return t;
+  const target = t.value;
   if (!WATCH_SPORTS.includes(args.sport)) return { ok: false, error: "invalid_sport" };
   const location = args.location ?? "outdoor";
   if (location !== "outdoor" && location !== "indoor") return { ok: false, error: "invalid_location" };

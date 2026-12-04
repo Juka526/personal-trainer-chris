@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY, WATCH_RANGES } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
@@ -28,23 +28,25 @@ export const featureCatalog = () =>
     .join("\n");
 
 // One watch workout step (send_workout_to_watch), inlined: some MCP clients do not resolve $ref.
+const R = WATCH_RANGES;
+const rng = (type, [minimum, maximum]) => ({ type, minimum, maximum });
 const WATCH_STEP_SCHEMA = {
   type: "object",
   properties: {
     goal: {
       type: "object",
-      properties: { type: { type: "string", enum: ["time", "distance", "open"] }, seconds: { type: "number", minimum: 1, maximum: 86400 }, meters: { type: "number", minimum: 1, maximum: 500000 } },
+      properties: { type: { type: "string", enum: ["time", "distance", "open"] }, seconds: rng("number", R.seconds), meters: rng("number", R.meters) },
       required: ["type"],
     },
     alert: {
       type: "object",
       properties: {
         type: { type: "string", enum: ["pace", "heart_rate", "heart_rate_zone", "power", "cadence"] },
-        min_sec_per_km: { type: "number", minimum: 60, maximum: 1800 }, max_sec_per_km: { type: "number", minimum: 60, maximum: 1800 },
-        min_bpm: { type: "integer", minimum: 30, maximum: 230 }, max_bpm: { type: "integer", minimum: 30, maximum: 230 },
-        zone: { type: "integer", minimum: 1, maximum: 5 },
-        min_watts: { type: "integer", minimum: 1, maximum: 2000 }, max_watts: { type: "integer", minimum: 1, maximum: 2000 },
-        min_rpm: { type: "integer", minimum: 1, maximum: 300 }, max_rpm: { type: "integer", minimum: 1, maximum: 300 },
+        min_sec_per_km: rng("number", R.pace), max_sec_per_km: rng("number", R.pace),
+        min_bpm: rng("integer", R.bpm), max_bpm: rng("integer", R.bpm),
+        zone: rng("integer", R.zone),
+        min_watts: rng("integer", R.watts), max_watts: rng("integer", R.watts),
+        min_rpm: rng("integer", R.rpm), max_rpm: rng("integer", R.rpm),
       },
       required: ["type"],
     },
@@ -755,7 +757,7 @@ export const TOOLS = [
       "Queue a structured workout for the user's watch (#64). Now: Apple Watch only (iPhone iOS 17+, watchOS 10+). The PT Chris iPhone app picks it up the next time the user opens it and schedules it with Apple WorkoutKit; it then shows in the Watch Workout app under PT Chris on that date. Garmin and Galaxy Watch are not supported yet; say so rather than sending. " +
       "Confirm the plan with the user first (sport, date, steps, targets). Structure: optional warmup, 1-10 blocks each repeated `repeat` times (default 1) with 1-10 steps (purpose work|recovery), optional cooldown. " +
       "Each step: goal {type:'time', seconds} | {type:'distance', meters} | {type:'open'} (default open) and optional alert: pace {min_sec_per_km (faster end), max_sec_per_km}, heart_rate {min_bpm, max_bpm}, heart_rate_zone {zone 1-5}, power {min_watts, max_watts} or cadence {min_rpm, max_rpm}. " +
-      "date is the user's local date (today .. 60 days ahead), time optional HH:MM. Each call queues one more workout, so do not resend after a success. " +
+      "date is the user's local date, from yesterday to 60 days ahead in Korea time (yesterday allows for users west of Korea; a date already past on the phone is scheduled for today), time optional HH:MM. Each call queues one more workout, so do not resend after a success. " +
       "If app_linked is false in the response, the user has no app token yet: walk them through link_health and the app first. Check delivery later with get_watch_workouts (pending -> scheduled or failed with an error code).",
     inputSchema: {
       type: "object",
@@ -808,17 +810,18 @@ export const TOOLS = [
     name: "get_watch_workouts",
     scope: "mcp:read",
     expose: "feature",
-    summary: "workouts sent to the user's watch and whether each reached it (pending / scheduled / failed)",
+    summary: "workouts sent to the user's watch and whether each reached it (pending / scheduled / failed / expired)",
     description:
-      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app); scheduled = it is on the watch; failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_alert, not_authorized or ios_too_old.",
+      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full); scheduled = it is on the watch; failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed before the app picked it up (send it again with a new date if the user still wants it).",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: WATCH_LIMITS.list } } },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
       const v = validateWatchQuery(args);
       if (!v.ok) return text(v.error, true);
       const { results } = await env.DB.prepare(
-        "SELECT id, target, date, title, status, error, created_at FROM watch_workouts WHERE user_id = ? ORDER BY id DESC LIMIT ?",
-      ).bind(userId, v.value.limit).all();
+        `SELECT id, target, date, title, CASE WHEN status = 'pending' AND date < ? THEN 'expired' ELSE status END AS status, error, created_at
+         FROM watch_workouts WHERE user_id = ? ORDER BY id DESC LIMIT ?`,
+      ).bind(seoulDate(new Date(Date.now() - 86400000)), userId, v.value.limit).all();
       return text(JSON.stringify(results));
     },
   },
