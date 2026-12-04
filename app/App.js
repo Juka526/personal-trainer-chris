@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
-import { cleanToken, tokenHint } from "./src/token";
+import { parseToken, tokenHint } from "./src/token";
 
 const INGEST_URL = "https://personal-trainer-chris.capomatic.workers.dev/ingest/health";
 const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged, and only its length and ends are shown
@@ -20,7 +20,7 @@ export default function App() {
     // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no token).
     (async () => {
       const saved = await SecureStore.getItemAsync(TOKEN_KEY);
-      const t = saved ? cleanToken(saved) : "";
+      const t = saved ? parseToken(saved).token ?? "" : "";
       if (saved && t !== saved) {
         if (t) await SecureStore.setItemAsync(TOKEN_KEY, t);
         else {
@@ -30,11 +30,15 @@ export default function App() {
       }
       setHasToken(!!t);
       setHint(t ? tokenHint(t) : "");
-    })().catch(() => setHasToken(false));
+    })().catch(() => {
+      setHasToken(false);
+      setStatus("저장된 토큰을 읽지 못했습니다. 토큰을 다시 붙여 넣어 주세요.");
+    });
   }, []);
 
   const saveToken = async () => {
-    const t = cleanToken(draft);
+    const { token: t, error } = parseToken(draft);
+    if (error === "multiple") return setStatus("토큰이 여러 개 들어 있습니다. 가장 최근에 받은 토큰 하나만 붙여 넣어 주세요.");
     if (!t) return setStatus("토큰 형식이 맞지 않습니다. 영문·숫자 48자 토큰을 통째로 붙여 넣어 주세요.");
     await SecureStore.setItemAsync(TOKEN_KEY, t);
     setDraft("");

@@ -1,12 +1,19 @@
-// Pure: pull the ingest token out of whatever was pasted. Tokens are always 48 lowercase hex characters
-// (src/lib/token.js newToken), but chat apps add "Bearer ", JSON quotes, line breaks inside the token, or
-// invisible format characters (zero-width, LRM/RLM, soft hyphen, bidi controls), and the server then answers 401.
-// So: drop whitespace and format characters (\p{Cf}), then keep the one hex run that is exactly 48 long.
-const TOKEN_HEX_LENGTH = 48;
+// Pure: find the ingest token in whatever was pasted. Tokens are 48 lowercase hex characters (src/lib/token.js
+// newToken; test/app-token.test.js checks the two agree). Chat apps add "Bearer ", JSON quotes, neighbouring lines,
+// line breaks inside the token, or invisible format characters, and the server then answers 401.
+const TOKEN_RUN = /(?<![0-9a-f])[0-9a-f]{48}(?![0-9a-f])/g;
+const distinct = (s) => [...new Set(s.match(TOKEN_RUN) ?? [])];
 
-export function cleanToken(pasted) {
-  const runs = String(pasted).toLowerCase().replace(/[\s\p{Cf}]+/gu, "").match(/[0-9a-f]+/g) ?? [];
-  return runs.find((r) => r.length === TOKEN_HEX_LENGTH) ?? "";
+// {token} or {error: "none" | "multiple"}. Format characters (\p{Cf}: zero-width, LRM/RLM, soft hyphen, bidi)
+// go first. A whole run is looked for with spaces kept, so a neighbouring word or line can't stick to it; only if
+// none is found are spaces removed, for a token wrapped across lines. Two different tokens are refused: one of
+// them may be an older, revoked token.
+export function parseToken(pasted) {
+  const s = String(pasted).toLowerCase().replace(/\p{Cf}/gu, "");
+  let found = distinct(s);
+  if (!found.length) found = distinct(s.replace(/\s+/g, ""));
+  if (found.length === 1) return { token: found[0] };
+  return { error: found.length ? "multiple" : "none" };
 }
 
 // Length and both ends, to compare with the Shortcut's token by eye without showing the whole token.

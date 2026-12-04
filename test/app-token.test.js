@@ -1,26 +1,43 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanToken, tokenHint } from "../app/src/token.js";
+import { parseToken, tokenHint } from "../app/src/token.js";
+import { newToken } from "../src/lib/token.js";
 
 // #45: a token pasted from a chat app arrived with extra characters and the server said 401.
-// Ingest tokens are always 48 lowercase hex characters (src/lib/token.js newToken), so the app extracts that run
-// instead of guessing which characters to strip.
+// Ingest tokens are 48 lowercase hex characters (src/lib/token.js newToken); the app finds that whole run.
+// Invisible characters are written as \u escapes on purpose, so an editor can't silently drop them.
 const T = "0123456789abcdef0123456789abcdef0123456789abcdef";
+const U = "fedcba9876543210fedcba9876543210fedcba9876543210";
+const ok = (pasted) => assert.deepEqual(parseToken(pasted), { token: T }, JSON.stringify(pasted));
 
-test("cleanToken finds the 48-hex token in whatever was pasted around it", () => {
-  for (const pasted of [
+test("finds the whole 48-hex token in what chat apps paste around it", () => {
+  for (const p of [
     T, `  ${T}\n`, `Bearer ${T}`, `bearer\t${T}`, T.toUpperCase(),
     `"Authorization": "Bearer ${T}"`, `Authorization: Bearer ${T}`, `Bearer: ${T}`, `"${T}"`,
-    `Bear​er ${T}`, // zero-width inside the prefix word
-    `${T.slice(0, 20)}\n${T.slice(20)}`, // wrapped mid-token
-    `​${T.slice(0, 10)}‍${T.slice(10)}﻿`, // zero-width characters
-    `${T.slice(0, 24)} ${T.slice(24)}`, // no-break space
-    `‎${T.slice(0, 16)}­${T.slice(16, 30)}‪${T.slice(30)}⁩`, // LRM, soft hyphen, bidi controls
-  ]) assert.equal(cleanToken(pasted), T, JSON.stringify(pasted));
+    `Authorization: Bearer ${T}\nContent-Type: application/json`, // the two header lines copied together
+    `${T}\nAdd it to the app`, `code ${T}`, `${T}\n\n2026-12-04`, `토큰: ${T}\n1. 앱을 여세요`,
+    `Bear\u200ber ${T}`, // zero-width inside the prefix word
+    `\u200b${T.slice(0, 10)}\u200d${T.slice(10)}\ufeff`, // zero-width characters inside the token
+    `\u200e${T.slice(0, 16)}\u00ad${T.slice(16, 30)}\u202a${T.slice(30)}\u2069`, // LRM, soft hyphen, bidi controls
+    `${T} ... ${T}`, // the same token twice is fine
+  ]) ok(p);
 });
 
-test("cleanToken returns empty when there is no whole token (cut short, or only the prefix)", () => {
-  for (const pasted of ["", "   ", "Bearer", `Bearer ${T.slice(0, 40)}`, "​​"]) assert.equal(cleanToken(pasted), "", JSON.stringify(pasted));
+test("a token wrapped across lines is joined back", () => {
+  ok(`${T.slice(0, 20)}\n${T.slice(20)}`);
+  ok(`Bearer ${T.slice(0, 24)}\u00a0${T.slice(24)}`); // no-break space
+});
+
+test("no whole token is 'none'; two different tokens is 'multiple' (one may be revoked)", () => {
+  for (const p of ["", "   ", "Bearer", `Bearer ${T.slice(0, 40)}`, "\u200b\u200b"]) assert.deepEqual(parseToken(p), { error: "none" }, JSON.stringify(p));
+  assert.deepEqual(parseToken(`이전 토큰: ${U}\n새 토큰: ${T}`), { error: "multiple" });
+});
+
+test("the server's tokens parse to themselves (the length here mirrors newToken)", () => {
+  for (let i = 0; i < 5; i++) {
+    const t = newToken();
+    assert.deepEqual(parseToken(t), { token: t });
+  }
 });
 
 test("tokenHint shows length and the ends so it can be compared by eye, never the whole token", () => {
