@@ -17,13 +17,14 @@ test("calcMacros: rejects bad input", () => {
   assert.throws(() => calcMacros({ sex: "male", age: 5, height_cm: 180, weight_kg: 80, activity: "moderate", goal: "cut" }));
 });
 
+// Records data queries; usage_events inserts (#52, test/usage.test.js) happen on every call and are left out.
 function fakeDb(rows = []) {
   const calls = [];
   return {
     calls,
     prepare(sql) {
       return { bind: (...a) => ({
-        run: async () => { calls.push({ sql, a }); return {}; },
+        run: async () => { if (!sql.includes("usage_events")) calls.push({ sql, a }); return {}; },
         all: async () => { calls.push({ sql, a }); return { results: rows }; },
       }) };
     },

@@ -132,3 +132,77 @@ test("calc_macros: all values explicit still works without a profile (backward c
   assert.equal(out.kcal, 2207);
   assert.deepEqual(out.used, {});
 });
+
+// #52: weight synced from Apple Health / Health Connect lands in health_daily, not body_measurements.
+const synced = (db, userId, date, weight_kg, weight_date = null) =>
+  db.s.prepare("INSERT INTO health_daily (user_id, date, weight_date, weight_kg, received_at) VALUES (?, ?, ?, ?, 'x')").run(userId, date, weight_date, weight_kg);
+
+test("get_profile: health sync weight newer than body_measurements wins (#52)", async () => {
+  const db = setup();
+  weigh(db, "u1", "2026-11-22", 84);
+  synced(db, "u1", "2026-12-03", 82.4);
+  const p = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(p.weight_kg, 82.4);
+  assert.equal(p.weight_date, "2026-12-03");
+  assert.equal(p.weight_source, "health_sync");
+});
+
+test("get_profile: only health sync weight, rows without weight skipped (#52)", async () => {
+  const db = setup();
+  synced(db, "u1", "2026-12-01", 83);
+  synced(db, "u1", "2026-12-02", null); // steps-only day
+  const p = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(p.weight_kg, 83);
+  assert.equal(p.weight_date, "2026-12-01");
+  assert.equal(p.weight_source, "health_sync");
+});
+
+test("get_profile: same date, body_measurements wins over health sync (#52)", async () => {
+  const db = setup();
+  synced(db, "u1", "2026-12-03", 82.4);
+  weigh(db, "u1", "2026-12-03", 81.9);
+  const p = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(p.weight_kg, 81.9);
+  assert.equal(p.weight_source, "body_measurement");
+});
+
+test("get_profile: health sync weight dated by weight_date, not the row date (#52)", async () => {
+  const db = setup();
+  weigh(db, "u1", "2026-12-02", 83);
+  synced(db, "u1", "2026-12-04", 85, "2026-11-30"); // last scale reading was older than the row
+  const p = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(p.weight_kg, 83);
+  assert.equal(p.weight_source, "body_measurement");
+  synced(db, "u1", "2026-12-05", 82, "2026-12-05");
+  const q = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(q.weight_kg, 82);
+  assert.equal(q.weight_date, "2026-12-05");
+});
+
+test("get_profile: other users' synced weight is not used (#52)", async () => {
+  const db = setup();
+  synced(db, "u2", "2026-12-03", 60);
+  const p = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(p.weight_kg, null);
+  assert.equal(p.weight_source, null);
+});
+
+test("calc_macros: uses the newer synced weight and says where it came from (#52)", async () => {
+  const db = setup();
+  await call(db, "u1", "set_profile", { sex: "male", birth_year: YEAR - 30, height_cm: 180 });
+  weigh(db, "u1", "2026-11-22", 84);
+  synced(db, "u1", "2026-12-03", 80);
+  const out = json(await call(db, "u1", "calc_macros", base, ["mcp:read"]));
+  assert.equal(out.kcal, calcMacros({ sex: "male", age: 30, height_cm: 180, weight_kg: 80, ...base }).kcal);
+  assert.equal(out.used.weight_kg, "health_sync 2026-12-03");
+});
+
+test("body_measurements only: weight_source and calc_macros used label (#52, review #54)", async () => {
+  const db = setup();
+  await call(db, "u1", "set_profile", { sex: "male", birth_year: YEAR - 30, height_cm: 180 });
+  weigh(db, "u1", "2026-12-01", 80);
+  const p = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(p.weight_source, "body_measurement");
+  const out = json(await call(db, "u1", "calc_macros", base, ["mcp:read"]));
+  assert.equal(out.used.weight_kg, "body_measurement 2026-12-01");
+});

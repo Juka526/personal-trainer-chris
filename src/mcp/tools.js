@@ -11,7 +11,7 @@ export const FEATURE_HINT = "If no listed tool fits the request, call list_featu
 // Callable through run_feature: every non-destructive entry except the two gateway tools.
 // expose: "tool" (default) is in tools/list; "feature" is only reachable via list_features/run_feature.
 const GATEWAY = ["list_features", "run_feature"];
-const isFeature = (t) => !GATEWAY.includes(t.name) && t.annotations?.destructiveHint !== true;
+export const isFeature = (t) => !GATEWAY.includes(t.name) && t.annotations?.destructiveHint !== true;
 
 // Feature-only entries are invisible in tools/list, and a model with web search never "lacks a tool", so
 // FEATURE_HINT alone never fires (#35). FEATURE_PREFER + the catalog go into initialize.instructions and
@@ -75,18 +75,25 @@ function summarize(rows, group) {
   }).sort((a, b) => a.period.localeCompare(b.period) || String(a.device ?? "").localeCompare(String(b.device ?? "")));
 }
 
-// Stored profile + age (current year - birth year) + latest weight from body_measurements.
+// Stored profile + age (current year - birth year) + latest weight. Weight comes from whichever is newer:
+// body_measurements (typed or read from a screenshot in chat) or health_daily (Apple Health / Health Connect
+// sync, dated by weight_date when the sync sent one). Same date: body_measurements wins, the user confirmed it (#52).
 async function loadProfile(db, userId) {
   const p = await db.prepare("SELECT sex, birth_year, height_cm FROM profiles WHERE user_id = ?").bind(userId).first();
-  const w = await db.prepare(
+  const m = await db.prepare(
     `SELECT weight_kg, date FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL
      ORDER BY date DESC, measured_at DESC, id DESC LIMIT 1`,
   ).bind(userId).first();
+  const h = await db.prepare(
+    `SELECT weight_kg, COALESCE(weight_date, date) AS date FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
+     ORDER BY COALESCE(weight_date, date) DESC, date DESC LIMIT 1`,
+  ).bind(userId).first();
+  const w = h && (!m || h.date > m.date) ? { ...h, source: "health_sync" } : m ? { ...m, source: "body_measurement" } : null;
   const sex = p?.sex ?? null, birth_year = p?.birth_year ?? null, height_cm = p?.height_cm ?? null;
   return {
     sex, birth_year, height_cm,
     age: birth_year === null ? null : new Date().getUTCFullYear() - birth_year,
-    weight_kg: w?.weight_kg ?? null, weight_date: w?.date ?? null,
+    weight_kg: w?.weight_kg ?? null, weight_date: w?.date ?? null, weight_source: w?.source ?? null,
     missing: PROFILE_FIELDS.filter((k) => p?.[k] == null),
   };
 }
@@ -214,7 +221,7 @@ export const TOOLS = [
           "Shortcuts app > Automation > new Personal Automation > App (e.g. KakaoTalk) is Opened > Run Immediately. Not a time of day: iOS protects Health data while the phone is locked, so a timed run can fail.",
           "Find Health Samples: Steps, start date is yesterday; then Calculate Statistics > Sum.",
           "Find Health Samples: Sleep Analysis for last night; sum the asleep durations in hours.",
-          "Find Health Samples: Weight, sort latest first, limit 1 (optional; also send its date as weight_date).",
+          "Find Health Samples: Weight, sort latest first, limit 1 (optional). If you send weight_kg, always send its date as weight_date: without it an old sample counts as the row date and can override a newer weight logged in chat.",
           "Format Date: yesterday as yyyy-MM-dd for date.",
           "Get Contents of URL: the endpoint above, Method POST, Headers Authorization and Content-Type as above, Request Body JSON with date and any of steps, sleep_hours, weight_kg, weight_date.",
           "At least one metric is required. Sending the same date again updates that day.",
@@ -262,7 +269,7 @@ export const TOOLS = [
     name: "get_profile",
     scope: "mcp:read",
     description:
-      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight and its date, and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
+      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight with its date and `weight_source` (body_measurement = logged in chat, health_sync = Apple Health / Health Connect; the newer one wins), and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(_args, { env, userId }) {
@@ -299,7 +306,7 @@ export const TOOLS = [
     name: "calc_macros",
     scope: "mcp:read",
     description:
-      "Estimate daily calories and macros (Mifflin-St Jeor, activity factor, goal adjustment; protein 2.2 g/kg, fat 0.8 g/kg). A rough estimate, not medical advice. Nothing is saved. sex, age, height_cm and weight_kg are optional: omitted ones come from the saved profile (get_profile) and the latest body measurement; given ones win. `used` shows which values were filled in. On missing_<field>, ask the user, save it with set_profile (or log_body_measurement for weight), then call again.",
+      "Estimate daily calories and macros (Mifflin-St Jeor, activity factor, goal adjustment; protein 2.2 g/kg, fat 0.8 g/kg). A rough estimate, not medical advice. Nothing is saved. sex, age, height_cm and weight_kg are optional: omitted ones come from the saved profile (get_profile) and the latest weight (chat measurement or health sync, whichever is newer); given ones win. `used` shows which values were filled in. On missing_<field>, ask the user, save it with set_profile (or log_body_measurement for weight), then call again.",
     inputSchema: {
       type: "object",
       properties: {
@@ -316,7 +323,7 @@ export const TOOLS = [
       const body = ["sex", "age", "height_cm", "weight_kg"];
       if (body.some((k) => input[k] == null)) {
         const p = await loadProfile(env.DB, userId);
-        const from = { sex: "profile", age: `profile (birth_year ${p.birth_year})`, height_cm: "profile", weight_kg: `body_measurements ${p.weight_date}` };
+        const from = { sex: "profile", age: `profile (birth_year ${p.birth_year})`, height_cm: "profile", weight_kg: `${p.weight_source} ${p.weight_date}` };
         for (const k of body) {
           if (input[k] != null || p[k] == null) continue;
           input[k] = p[k];
@@ -589,7 +596,7 @@ export const TOOLS = [
   {
     name: "delete_my_data",
     scope: "mcp:write",
-    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, strength sets, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
+    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, strength sets, inquiries, usage records, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {

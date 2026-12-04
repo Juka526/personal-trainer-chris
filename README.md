@@ -10,13 +10,15 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `src/auth/` Google OIDC(`scope=openid`만, 이메일 미저장), 사용자 upsert, 동의 화면
 - `migrations/0001_init.sql` users, ingest_tokens, consents, health_daily, body_measurements
 - `migrations/0002_last_active.sql` `users.last_active_at` (기존 행은 `created_at`으로 채움)
-- `migrations/0003_profiles.sql` `profiles` (성별·출생연도·키. 나이는 저장하지 않고 `올해 - birth_year`로 계산, 체중은 `body_measurements` 최신 값)
+- `migrations/0003_profiles.sql` `profiles` (성별·출생연도·키. 나이는 저장하지 않고 `올해 - birth_year`로 계산, 체중은 `body_measurements`와 `health_daily` 중 최근 값, #52)
 - `migrations/0004_inquiries.sql` `inquiries` (`submit_inquiry`로 받은 문의)
+- `migrations/0009_usage_events.sql` `usage_events` (도구 호출마다 이름·시각만, #52. 아래 "사용 통계")
 
 ## 프로필
-- `set_profile`(`mcp:write`): `sex`·`birth_year`·`height_cm` 중 들어온 필드만 upsert. `get_profile`(`mcp:read`): 저장 값, 나이, 최신 체중·날짜, 빈 필드 `missing`.
+- `set_profile`(`mcp:write`): `sex`·`birth_year`·`height_cm` 중 들어온 필드만 upsert. `get_profile`(`mcp:read`): 저장 값, 나이, 최신 체중·날짜·출처(`weight_source`), 빈 필드 `missing`.
+- 최신 체중(#52): 채팅 기록(`body_measurements`)과 건강 동기화(`health_daily`, 단축어·앱. 날짜는 `weight_date`가 있으면 그 값) 중 날짜가 더 최근인 값. 같은 날짜면 사용자가 채팅에서 확인한 `body_measurements`가 우선이다. `weight_source`는 `body_measurement` | `health_sync`.
 - 처음 대화에서 묻기: `initialize` 응답의 `instructions`(feature 목록도 함께 실림, 아래 "기능 추가와 도구 목록")와 `get_profile`·`calc_macros` 설명이 모델에게 "`get_profile` 호출 → 빈 값은 물어서 `set_profile`"을 안내한다.
-- `calc_macros`: `sex`·`age`·`height_cm`·`weight_kg`는 선택. 빠진 값은 프로필·최신 체중으로 채우고(`used`에 출처 표시), 명시 값이 우선, 그래도 없으면 `missing_<field>` 에러.
+- `calc_macros`: `sex`·`age`·`height_cm`·`weight_kg`는 선택. 빠진 값은 프로필·최신 체중으로 채우고(`used`에 출처 표시, 체중은 `health_sync 2026-12-03`처럼), 명시 값이 우선, 그래도 없으면 `missing_<field>` 에러.
 
 ## 체성분 기록 조회 (`get_body_history`)
 - 범위: `days`(1~3650, 기본 30) 또는 `from`/`to`(`YYYY-MM-DD`, 경계 포함, `days`보다 우선) 또는 `all: true`. `from > to`는 `invalid_range`.
@@ -31,7 +33,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - 모델이 feature를 알게 하는 경로(#35): 웹 검색이 있는 모델은 `list_features`를 스스로 부르지 않는다. 그래서 feature마다 한 줄 `summary`가 필수이고, `featureCatalog()`가 `- 이름(인자, 선택?) [needs mcp:write]: summary` 목록을 만든다. 이 목록은 "웹 검색보다 우선"하라는 문장(`FEATURE_PREFER`)과 함께 `initialize`의 `instructions`(세션마다 전달됨, 주 경로)와 `run_feature` 설명(캐시되므로 재연결 뒤 반영)에 실린다. 도구 이름과 개수는 `test/features.test.js`가 정확히 고정한다.
 
 ## 데이터 보관
-- **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-02-profile-inquiries`). 프로필(성별·출생연도·키)과 보낸 문의 내용도 저장 항목에 적혀 있다.
+- **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-04-usage-events`). 프로필(성별·출생연도·키), 보낸 문의 내용, 기능 사용 기록도 저장 항목에 적혀 있다.
 - "사용" = 인증된 `/mcp` 호출, 유효한 토큰으로 들어온 `/ingest/health` 수신.
 - 크론 `0 18 * * *`(매일 03:00 KST): 비활성 계정 삭제(한 번에 최대 20명), 폐기 후 30일 지난 ingest 토큰 삭제, OAuth KV `purgeExpiredData`(커서는 KV `cron:purge_cursor`).
 - `delete_my_data`는 D1 행과 함께 사용자의 OAuth grant·토큰을 모두 폐기한다. 이후 기존 access 토큰은 401.
@@ -42,6 +44,15 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 ./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT id, category, status, created_at, message FROM inquiries WHERE status='open' ORDER BY created_at"
 ```
 처리 후 닫기: `... --command "UPDATE inquiries SET status='closed' WHERE id=<번호>"`. 사용자 식별값(`user_id`)은 조회하지 않는다.
+
+## 사용 통계 (운영자, #52)
+`tools/call` 한 번마다 D1 `usage_events`에 도구 이름과 시각만 1행 남긴다(인자·결과·건강 수치는 남기지 않음). `run_feature`는 실행한 feature 이름으로 남고, 거부된 이름(파괴적 기능, gateway, 없는 이름)은 `run_feature`로 남는다. 성공·실패 모두 남고, 알 수 없는 도구 이름은 남기지 않는다. 기록이 실패해도 도구 호출은 그대로 진행된다. 계정 삭제 시 함께 지워진다. 조회(사용자 식별값은 세기만 하고 보지 않는다):
+```
+# 주간 활성 사용자(최근 8주, 월요일 시작 UTC)
+./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT date(created_at, '-6 days', 'weekday 1') AS week, COUNT(DISTINCT user_id) AS wau FROM usage_events WHERE created_at >= date('now', '-56 days') GROUP BY week ORDER BY week"
+# 최근 7일 도구별 호출 수와 사용자 수
+./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT tool_name, COUNT(*) AS calls, COUNT(DISTINCT user_id) AS users FROM usage_events WHERE created_at >= date('now', '-7 days') GROUP BY tool_name ORDER BY calls DESC"
+```
 
 ## 근력 운동 세트 기록 (`log_sets`·`get_set_history`·`delete_sets`, #30·#42)
 - 채팅에서 "오늘 벤치 60kg 10회 3세트"라고 하면 `log_sets`(feature, `mcp:write`)가 D1 `strength_sets`에 저장한다. 한 행은 한 종목을 같은 무게·횟수로 `sets`번 한 것이다. `weight_kg` 0은 맨몸이다. 한 번에 1~30개 항목을 받고, 하나라도 잘못되면 아무것도 저장하지 않는다. 24시간에 300행까지 저장할 수 있다. 날짜는 UTC 기준 내일까지만 받는다(미래 연도 오기입 방지). 종목명에 제어 문자는 넣을 수 없다.

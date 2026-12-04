@@ -1,9 +1,20 @@
-import { TOOLS, FEATURE_HINT, FEATURE_PREFER, featureCatalog } from "./tools.js";
+import { TOOLS, isFeature, FEATURE_HINT, FEATURE_PREFER, featureCatalog } from "./tools.js";
 
 // MCP has no onboarding hook, so the server tells the model to ask once. Repeated in tool descriptions
 // because clients may ignore this.
 const INSTRUCTIONS =
   "At the start of a coaching conversation call get_profile. If any field is missing, ask the user for it (sex, birth year, height) and save it with set_profile before giving plans or macros. calc_macros fills sex, age, height and weight from the saved profile and latest measurement, so don't ask again for values already saved. " + FEATURE_HINT;
+
+// #52: one usage_events row per call to a known tool, success or not. Name only, never arguments or results.
+// run_feature is recorded as the feature it runs, only when run_feature would run it (isFeature: not a
+// gateway, not destructive). Refused names stay "run_feature" so no deletion is counted that never happened.
+const usageName = (tool, args) =>
+  tool.name === "run_feature" && TOOLS.some((t) => t.name === args?.name && isFeature(t)) ? args.name : tool.name;
+async function recordUsage(db, userId, toolName) {
+  try {
+    await db.prepare("INSERT INTO usage_events (user_id, tool_name, created_at) VALUES (?, ?, ?)").bind(userId, toolName, new Date().toISOString()).run();
+  } catch { /* metrics must never break a tool call */ }
+}
 
 const reply =(id, result) => Response.json({ jsonrpc: "2.0", id, result });
 const fail = (id, code, message) => Response.json({ jsonrpc: "2.0", id, error: { code, message } });
@@ -32,6 +43,7 @@ export async function handleMcp(request, { env, userId, scopes }) {
   if (method === "tools/call") {
     const tool = tools.find((t) => t.name === params.name);
     if (!tool) return reply(id, { content: [{ type: "text", text: "unknown_tool" }], isError: true });
+    await recordUsage(env.DB, userId, usageName(tool, params.arguments));
     if (!scopes.includes(tool.scope)) return reply(id, { content: [{ type: "text", text: "insufficient_scope" }], isError: true });
     try { return reply(id, await tool.run(params.arguments ?? {}, { env, userId, scopes, origin: new URL(request.url).origin })); }
     catch { return reply(id, { content: [{ type: "text", text: "internal_error" }], isError: true }); }
