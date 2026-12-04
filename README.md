@@ -77,7 +77,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - 운동 카드(`get_today`)는 세트 표로 기록하고, 저장할 때 `run_feature log_sets`를 부른다. 날짜는 저장 순간의 한국 날짜, 30줄이 넘으면 나눠 보낸다
 - 프로필 카드(`get_profile`, #73)는 저장된 값을 요약으로 보이고 빈 항목만 입력칸으로 연다. 저장은 `set_profile`(체중이 없으면 `log_body_measurement`)을 부른 뒤 `get_profile`을 다시 불러 하루 목표(`target`, `calc_macros`와 같은 계산)를 보여 준다
 - 대화 첫 호출은 `get_profile`이라 프로필 카드가 먼저 뜨고, 다 채운 프로필은 한 줄로 접힌다(#78)
-- 가이드 카드(`list_features`, #80)는 기능을 섹션별로 보여 주고, "써보기"가 MCP Apps `ui/message`로 예시 문장을 채팅에 보낸다. 호스트가 거절하면 그 문장을 직접 입력하라고 보여 준다. 새 기능을 추가하면 `src/ui/guide.js`에도 넣어야 테스트가 통과한다
+- 가이드 카드(`list_features`, #80)는 기능을 섹션별로 보여 주고, "써보기"가 MCP Apps `ui/message`(content는 `ContentBlock[]`)로 예시 문장을 채팅에 보낸다. 쓰기 도구의 예시는 값 없는 질문이고(누르기만 해도 가짜 기록이 남지 않게), `link_health`는 버튼 없이 설명만 둔다. 호스트가 거절하면 그 문장을 직접 입력하라고 보여 준다. 새 기능을 추가하면 `src/ui/guide.js`에도 넣어야 테스트가 통과한다
 - Apple Watch Claude 앱은 카드 렌더가 확인되지 않아 `get_today`·`log_sets`의 `say` 한 줄로 음성 응답한다
 
 ## 음식 영양 DB (`search_food`)

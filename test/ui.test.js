@@ -380,9 +380,12 @@ test("guide covers every non-destructive tool and feature once, no deletes, no g
   assert.deepEqual([...names].sort(), [...want].sort());
   for (const s of GUIDE) assert.ok(s.title && s.items.length, s.title);
   for (const i of items) {
-    assert.ok(i.title && i.summary && i.prompt, i.tool);
+    assert.ok(i.title && i.summary, i.tool);
+    if (i.tool === "link_health") { assert.equal(i.prompt, null, "a new code stops the old one: no one-tap button"); continue; }
     assert.match(i.prompt, /[\uac00-\ud7a3]/, i.tool);
     assert.doesNotMatch(i.prompt + i.summary + i.title, /pt-chris|run_feature|_/, `${i.tool}: plain words only`);
+    const write = !TOOLS.find((t) => t.name === i.tool).annotations?.readOnlyHint;
+    if (write) assert.doesNotMatch(i.prompt, /\d/, `${i.tool}: a write tool's example asks, it never states values to save`);
   }
 });
 
@@ -395,7 +398,8 @@ test("list_features keeps its text (the feature array) and adds the guide as str
 
 test("guide card sends the example through ui/message and shows it when the host refuses", () => {
   const html = UI_RESOURCES.get(URIS.list_features).html();
-  assert.match(html, /request\("ui\/message", \{ role: "user", content: \{ type: "text", text: item\.prompt \} \}\)/);
+  assert.match(html, /request\("ui\/message", \{ role: "user", content: \[\{ type: "text", text: item\.prompt \}\] \}\)/);
+  assert.match(html, /r\.isError/);
   assert.match(html, /직접 입력/);
 });
 

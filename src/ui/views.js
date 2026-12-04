@@ -573,20 +573,26 @@ view.onResult = (d) => {
   for (const sec of d.guide) {
     const s = el("section", "sec"); s.append(el("h2", null, sec.title));
     for (const item of sec.items) {
-      const row = el("div", "item"), txt = el("div", "txt"), b = el("button", null, "써보기"), ex = el("div", "p", "“" + item.prompt + "”");
-      txt.append(el("div", "t", item.title), el("div", "s", item.summary), ex);
+      const row = el("div", "item"), txt = el("div", "txt");
+      txt.append(el("div", "t", item.title), el("div", "s", item.summary));
+      row.append(txt); s.append(row);
+      if (!item.prompt) continue; // info only (link_health)
+      const b = el("button", null, "써보기"), ex = el("div", "p", "“" + item.prompt + "”");
+      txt.append(ex);
       b.setAttribute("aria-label", item.title + " 써보기: " + item.prompt);
       b.addEventListener("click", async () => {
         b.disabled = true;
         try {
-          await request("ui/message", { role: "user", content: { type: "text", text: item.prompt } });
+          // content is ContentBlock[] in the ext-apps schema (the spec page's example shows one object)
+          const r = await request("ui/message", { role: "user", content: [{ type: "text", text: item.prompt }] });
+          if (r && r.isError) throw new Error("refused");
           b.textContent = "보냈어요"; b.classList.add("sent");
         } catch {
           b.disabled = false;
           ex.textContent = "채팅창에 직접 입력해 주세요: “" + item.prompt + "”"; // right where the user tapped
         }
       });
-      row.append(txt, b); s.append(row);
+      row.append(b);
     }
     list.append(s);
   }
