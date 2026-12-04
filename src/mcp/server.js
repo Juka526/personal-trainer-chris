@@ -4,7 +4,7 @@ import { UI_MIME, UI_RESOURCES, uiUri } from "../ui/index.js";
 // MCP has no onboarding hook, so the server tells the model to ask once. Repeated in tool descriptions
 // because clients may ignore this.
 const INSTRUCTIONS =
-  "At the start of a coaching conversation call get_profile. If any field is missing, ask the user for it (sex, birth year, height) and save it with set_profile before giving plans or macros. calc_macros fills sex, age, height and weight from the saved profile and latest measurement, so don't ask again for values already saved. " +
+  "Make the first call of every pt-chris conversation get_profile. Clients that render its card show the saved profile with only the empty fields open for input: if anything is missing there, ask the user to fill in the card instead of asking field by field. In clients without the card, ask for missing fields (sex, birth year, height) and save them with set_profile before giving plans or macros. calc_macros fills sex, age, height and weight from the saved profile and latest measurement, so don't ask again for values already saved. " +
   "For calories or nutrients of a Korean food or dish, call search_food instead of web search. When the user says what they ate, save it with log_meal (search_food first for the food_code; only for foods not in the DB, use values found on the web with their source_url). For '오늘 뭐 해?' or a daily check-in, call get_today. " +
   "get_today and log_sets return a short Korean `say` line: in voice-only clients such as the Apple Watch app, answer with it instead of a long summary. " + FEATURE_HINT;
 

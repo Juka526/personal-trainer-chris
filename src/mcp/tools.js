@@ -324,7 +324,7 @@ export const TOOLS = [
     name: "get_profile",
     scope: "mcp:read",
     description:
-      "Get the user's saved profile (sex, birth_year, height_cm), `target` (daily kcal and macros from calc_macros once every input is known, else null), age (current year - birth_year), latest weight with its date and `weight_source` (body_measurement = logged in chat, health_sync = Apple Health / Health Connect; the newer one wins), saved `activity` and `goal` (used for daily targets), and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
+      "Get the user's saved profile (sex, birth_year, height_cm), `target` (daily kcal and macros from calc_macros once every input is known, else null), age (current year - birth_year), latest weight with its date and `weight_source` (body_measurement = logged in chat, health_sync = Apple Health / Health Connect; the newer one wins), saved `activity` and `goal` (used for daily targets), and `missing` profile fields. Call this first in every pt-chris conversation. In clients that show its card, the user fills empty fields there, so point them to the card instead of asking field by field; otherwise, if anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     ui: "profile",
