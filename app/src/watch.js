@@ -48,12 +48,14 @@ export const errorCode = (e) => {
   return code || "unknown";
 };
 
-// Native results [{id, ok, error?}] -> ack body, or null when there is nothing to report.
-export function ackBody(results) {
+// Native results [{id, ok, error?}] and the ids removed from the watch after a cancel -> ack body, or null when
+// there is nothing to report.
+export function ackBody(results, canceled = []) {
   const out = [];
   for (const r of results) {
     if (r.ok) out.push({ id: r.id, ok: true });
     else if (!RETRY_ERRORS.includes(errorCode(r.error))) out.push({ id: r.id, ok: false, error: errorCode(r.error) });
   }
-  return out.length ? { results: out } : null;
+  const body = { ...(out.length ? { results: out } : {}), ...(canceled.length ? { canceled } : {}) };
+  return Object.keys(body).length ? body : null;
 }

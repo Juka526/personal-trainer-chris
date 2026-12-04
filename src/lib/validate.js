@@ -409,16 +409,23 @@ export function validateWatchQuery(args) {
   return intIn(1, WATCH_LIMITS.list)(limit) ? { ok: true, value: { limit } } : { ok: false, error: "invalid_limit" };
 }
 
-// POST /ingest/watch-workouts/ack body: {results: [{id, ok, error?}]} (1..50). error: a short code from the app.
+// POST /ingest/watch-workouts/ack body: {results?: [{id, ok, error?}], canceled?: [id]}, at least one, each 1..50.
+// error: a short code from the app. canceled: ids the app removed from the watch after cancel_watch_workout.
 export function validateWatchAck(body) {
   if (!plain(body)) return { ok: false, error: "invalid_json" };
-  if (!Array.isArray(body.results) || body.results.length < 1 || body.results.length > WATCH_LIMITS.list) return { ok: false, error: "invalid_results" };
-  const value = [];
-  for (const r of body.results) {
-    if (!plain(r) || !Number.isSafeInteger(r.id) || r.id < 1) return { ok: false, error: "invalid_id" };
-    if (typeof r.ok !== "boolean") return { ok: false, error: "invalid_ok" };
-    if (r.error !== undefined && !(str(100)(r.error) && !/[\u0000-\u001f\u007f]/.test(r.error))) return { ok: false, error: "invalid_error" };
-    value.push({ id: r.id, ok: r.ok, error: r.ok ? null : (r.error ?? "unknown") });
+  if (body.results === undefined && body.canceled === undefined) return { ok: false, error: "invalid_results" };
+  const results = [];
+  if (body.results !== undefined) {
+    if (!Array.isArray(body.results) || body.results.length < 1 || body.results.length > WATCH_LIMITS.list) return { ok: false, error: "invalid_results" };
+    for (const r of body.results) {
+      if (!plain(r) || !Number.isSafeInteger(r.id) || r.id < 1) return { ok: false, error: "invalid_id" };
+      if (typeof r.ok !== "boolean") return { ok: false, error: "invalid_ok" };
+      if (r.error !== undefined && !(str(100)(r.error) && !/[\u0000-\u001f\u007f]/.test(r.error))) return { ok: false, error: "invalid_error" };
+      results.push({ id: r.id, ok: r.ok, error: r.ok ? null : (r.error ?? "unknown") });
+    }
   }
-  return { ok: true, value };
+  const canceled = body.canceled ?? [];
+  if (!Array.isArray(canceled) || (body.canceled !== undefined && canceled.length < 1) || canceled.length > WATCH_LIMITS.list
+    || !canceled.every((id) => Number.isSafeInteger(id) && id > 0)) return { ok: false, error: "invalid_canceled" };
+  return { ok: true, value: { results, canceled } };
 }

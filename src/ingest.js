@@ -59,24 +59,27 @@ export async function handleIngest(request, env) {
 }
 
 // GET /ingest/watch-workouts?target=apple_watch (#64): this user's pending workouts for that watch, oldest date
-// first, each as the validated workout plus its id. Dates before yesterday (Seoul) are stale and left out.
+// first, each as the validated workout plus its id (dates before yesterday in Seoul are stale and left out), and
+// `cancel`: ids canceled from chat that are on the watch, for the app to remove there.
 export async function handleWatchWorkouts(request, env) {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
   const row = await authUser(request, env);
   if (!row) return json({ error: "unauthorized" }, 401);
   const t = validateWatchTarget(new URL(request.url).searchParams.get("target"));
   if (!t.ok) return json({ error: t.error }, 400);
-  const target = t.value;
   const since = seoulDate(new Date(Date.now() - 86400000));
-  const { results } = await env.DB.prepare(
+  const pending = await env.DB.prepare(
     `SELECT id, workout FROM watch_workouts WHERE user_id = ? AND target = ? AND status = 'pending' AND date >= ?
      ORDER BY date, id LIMIT ?`,
-  ).bind(row.user_id, target, since, WATCH_LIMITS.list).all();
-  return json({ workouts: results.map((r) => ({ id: r.id, ...JSON.parse(r.workout) })) });
+  ).bind(row.user_id, t.value, since, WATCH_LIMITS.list).all();
+  const canceling = await env.DB.prepare("SELECT id FROM watch_workouts WHERE user_id = ? AND target = ? AND status = 'canceling' ORDER BY id LIMIT ?")
+    .bind(row.user_id, t.value, WATCH_LIMITS.list).all();
+  return json({ workouts: pending.results.map((r) => ({ id: r.id, ...JSON.parse(r.workout) })), cancel: canceling.results.map((r) => r.id) });
 }
 
-// POST /ingest/watch-workouts/ack (#64): the app reports which pending workouts it scheduled or failed to.
-// Only this user's pending rows change, so a repeated or foreign id is a no-op.
+// POST /ingest/watch-workouts/ack (#64): the app reports which pending workouts it scheduled or failed to, and which
+// canceled ones it removed from the watch. Only this user's rows in the expected state change, so a repeated or
+// foreign id is a no-op. A workout scheduled after it was canceled from chat goes back to canceling (removed next run).
 export async function handleWatchAck(request, env) {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   const row = await authUser(request, env);
@@ -88,9 +91,20 @@ export async function handleWatchAck(request, env) {
   const v = validateWatchAck(body);
   if (!v.ok) return json({ error: v.error }, 400);
   const now = new Date().toISOString();
+  const u = row.user_id;
   const update = env.DB.prepare(
     "UPDATE watch_workouts SET status = ?, error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
   );
-  const res = await env.DB.batch(v.value.map((r) => update.bind(r.ok ? "scheduled" : "failed", r.error, now, r.id, row.user_id)));
-  return json({ ok: true, updated: res.reduce((n, r) => n + (r.meta?.changes ?? 0), 0) });
+  const raced = env.DB.prepare("UPDATE watch_workouts SET status = 'canceling', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'canceled'");
+  const removed = env.DB.prepare("UPDATE watch_workouts SET status = 'canceled', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'canceling'");
+  const stmts = [
+    ...v.value.results.map((r) => update.bind(r.ok ? "scheduled" : "failed", r.error, now, r.id, u)),
+    ...v.value.results.filter((r) => r.ok).map((r) => raced.bind(now, r.id, u)),
+    ...v.value.canceled.map((id) => removed.bind(now, id, u)),
+  ];
+  const res = await env.DB.batch(stmts);
+  const n = v.value.results.length;
+  // updated counts results and canceled rows; the raced re-marks are bookkeeping, not counted.
+  const changed = (rs) => rs.reduce((a, r) => a + (r.meta?.changes ?? 0), 0);
+  return json({ ok: true, updated: changed(res.slice(0, n)) + changed(res.slice(n + v.value.results.filter((r) => r.ok).length)) });
 }

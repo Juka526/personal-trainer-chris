@@ -8,7 +8,8 @@ CREATE TABLE watch_workouts (
   date TEXT NOT NULL,
   title TEXT NOT NULL,
   workout TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'scheduled', 'failed')),
+  -- canceling: canceled from chat while on the watch; the app removes it there and acks, then canceled.
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'scheduled', 'failed', 'canceling', 'canceled')),
   error TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT

@@ -4,7 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
 import { parseToken, tokenHint } from "./src/token";
-import { toNativePlan, ackBody, errorCode, RETRY_ERRORS } from "./src/watch";
+import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
 
 const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
@@ -25,14 +25,17 @@ async function syncWatch(token) {
   const auth = { Authorization: `Bearer ${token}` };
   const r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
   if (!r.ok) return "";
-  const { workouts = [] } = await r.json();
-  if (!workouts.length) return "";
+  const { workouts = [], cancel = [] } = await r.json();
+  if (!workouts.length && !cancel.length) return "";
   const access = await PtWatch.requestAuthorization();
   if (access !== "authorized") {
-    return `워치로 보낼 운동이 ${workouts.length}개 있습니다. 운동 예약 권한을 허용해 주세요. 거절했다면 iPhone 설정 > PT Chris에서 허용한 뒤 앱을 다시 열어 주세요.`;
+    return `워치로 보낼(또는 지울) 운동이 있습니다. 운동 예약 권한을 허용해 주세요. 거절했다면 iPhone 설정 > PT Chris에서 허용한 뒤 앱을 다시 열어 주세요.`;
   }
-  const results = await PtWatch.schedule(workouts.map(toNativePlan));
-  const body = ackBody(results);
+  // Canceled from chat: remove from the watch first (frees room), then schedule the pending ones.
+  const removedUuids = cancel.length ? await PtWatch.remove(cancel.map(planUuid)) : [];
+  const canceled = cancel.filter((id) => removedUuids.includes(planUuid(id)));
+  const results = workouts.length ? await PtWatch.schedule(workouts.map(toNativePlan)) : [];
+  const body = ackBody(results, canceled);
   if (body) {
     const a = await fetch(`${ORIGIN}/ingest/watch-workouts/ack`, {
       method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -45,6 +48,7 @@ async function syncWatch(token) {
   const full = codes.filter((c) => RETRY_ERRORS.includes(c)).length;
   const failed = codes.filter((c) => !RETRY_ERRORS.includes(c));
   return [
+    canceled.length ? `취소한 운동 ${canceled.length}개를 워치에서 지웠습니다.` : "",
     done ? `워치에 운동 ${done}개를 예약했습니다. Apple Watch '운동' 앱에서 확인하세요.` : "",
     full ? `워치 예약이 가득 차서 ${full}개는 기다리는 중입니다. 지난 운동을 워치에서 지우고 앱을 다시 열어 주세요.` : "",
     failed.length ? `${failed.length}개는 예약하지 못했습니다: ${[...new Set(failed)].join(", ")}` : "",

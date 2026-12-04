@@ -246,3 +246,75 @@ test("send_workout_to_watch schema shares the validator's limits", async () => {
   assert.equal(step.alert.properties.max_sec_per_km.minimum, WATCH_RANGES.pace[0]);
   assert.equal(step.alert.properties.max_bpm.maximum, WATCH_RANGES.bpm[1]);
 });
+
+// --- cancel (#64, user decision 2026-12-05: cancel only, as a destructive dedicated tool) ---
+const cancel = (db, args, userId = "u1", scopes = ALL) => mcp(db, "tools/call", { name: "cancel_watch_workout", arguments: args }, userId, scopes);
+const statusOf = (db, id) => db.s.prepare("SELECT status FROM watch_workouts WHERE id = ?").get(id).status;
+
+test("cancel_watch_workout: destructive dedicated tool, not a feature", async () => {
+  const db = setup();
+  const tool = (await mcp(db, "tools/list", {})).tools.find((t) => t.name === "cancel_watch_workout");
+  assert.equal(tool.annotations.destructiveHint, true);
+  assert.match(errText(await feature(db, "cancel_watch_workout", { id: 1 })), /destructive_feature_requires_dedicated_tool/);
+});
+
+test("cancel: a pending workout is canceled at once and never handed to the app", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  const a = ok(await feature(db, "send_workout_to_watch", intervals()));
+  assert.deepEqual(ok(await cancel(db, { id: a.id })), { id: a.id, status: "canceled" });
+  const g = await get(db, t1);
+  assert.deepEqual(g.json, { workouts: [], cancel: [] });
+  assert.equal(ok(await feature(db, "get_watch_workouts", {}))[0].status, "canceled");
+});
+
+test("cancel: a scheduled workout becomes canceling; the app removes it from the watch and acks canceled", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  const a = ok(await feature(db, "send_workout_to_watch", intervals()));
+  await ack(db, t1, { results: [{ id: a.id, ok: true }] });
+  assert.deepEqual(ok(await cancel(db, { id: a.id })), { id: a.id, status: "canceling" });
+  assert.deepEqual((await get(db, t1)).json.cancel, [a.id]);
+  assert.deepEqual((await ack(db, t1, { canceled: [a.id] })).json, { ok: true, updated: 1 });
+  assert.equal(statusOf(db, a.id), "canceled");
+  assert.deepEqual((await get(db, t1)).json.cancel, []);
+});
+
+test("cancel: a workout the app scheduled after it was canceled goes back to canceling, so it is removed next time", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  const a = ok(await feature(db, "send_workout_to_watch", intervals()));
+  await get(db, t1); // the app has the pending list in hand
+  ok(await cancel(db, { id: a.id })); // canceled while the app is scheduling it
+  await ack(db, t1, { results: [{ id: a.id, ok: true }] });
+  assert.equal(statusOf(db, a.id), "canceling");
+  assert.deepEqual((await get(db, t1)).json.cancel, [a.id]);
+});
+
+test("cancel: other users' ids and finished rows are not_found / not_cancelable; needs mcp:write; id validated", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  const mine = ok(await feature(db, "send_workout_to_watch", intervals()));
+  const theirs = ok(await feature(db, "send_workout_to_watch", intervals(), "u2"));
+  assert.match(errText(await cancel(db, { id: theirs.id })), /^not_found/);
+  assert.equal(statusOf(db, theirs.id), "pending");
+  assert.match(errText(await cancel(db, { id: mine.id }, "u1", ["mcp:read"])), /insufficient_scope/);
+  assert.equal(errText(await cancel(db, { id: "1" })), "invalid_id");
+  await ack(db, t1, { results: [{ id: mine.id, ok: false, error: "unsupported_alert" }] });
+  assert.match(errText(await cancel(db, { id: mine.id })), /^not_cancelable/);
+  ok(await cancel(db, { id: (ok(await feature(db, "send_workout_to_watch", intervals()))).id }));
+});
+
+test("ack: canceled ids only change this user's canceling rows; validation", async () => {
+  const db = setup();
+  const t1 = await token(db, "u1");
+  const t2 = await token(db, "u2");
+  const b = ok(await feature(db, "send_workout_to_watch", intervals(), "u2"));
+  await ack(db, t2, { results: [{ id: b.id, ok: true }] });
+  ok(await cancel(db, { id: b.id }, "u2"));
+  assert.deepEqual((await ack(db, t1, { canceled: [b.id] })).json, { ok: true, updated: 0 });
+  assert.equal(statusOf(db, b.id), "canceling");
+  assert.equal((await ack(db, t1, {})).json.error, "invalid_results");
+  assert.equal((await ack(db, t1, { canceled: [] })).json.error, "invalid_canceled");
+  assert.equal((await ack(db, t1, { canceled: ["1"] })).json.error, "invalid_canceled");
+});

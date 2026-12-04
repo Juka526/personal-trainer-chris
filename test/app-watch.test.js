@@ -76,3 +76,10 @@ test("ackBody: errors become short codes the server accepts; watch_full stays pe
   assert.equal(validateWatchAck(body).ok, true);
   assert.equal(ackBody([{ id: 3, ok: false, error: "watch_full" }]), null);
 });
+
+test("ackBody: canceled ids (removed from the watch) go in canceled, alone or with results", () => {
+  assert.deepEqual(ackBody([], [7, 8]), { canceled: [7, 8] });
+  assert.deepEqual(ackBody([{ id: 1, ok: true }], [7]), { results: [{ id: 1, ok: true }], canceled: [7] });
+  assert.equal(validateWatchAck(ackBody([], [7])).ok, true);
+  assert.equal(ackBody([], []), null);
+});

@@ -32,6 +32,13 @@ public class PtWatchModule: Module {
       }
       return await PtWatchScheduler.schedule(plans)
     }
+
+    // Removes this app's plans with these UUIDs from the watch (cancel_watch_workout). Returns the UUIDs that are
+    // now off the watch, including ones that were not on it; invalid UUIDs are left out.
+    AsyncFunction("remove") { (uuids: [String]) async -> [String] in
+      guard #available(iOS 17.0, *) else { return [] }
+      return await PtWatchScheduler.remove(uuids)
+    }
   }
 }
 
@@ -78,6 +85,14 @@ enum PtWatchScheduler {
       }
     }
     return out
+  }
+
+  static func remove(_ uuids: [String]) async -> [String] {
+    let wanted = Dictionary(uniqueKeysWithValues: uuids.compactMap { u in UUID(uuidString: u).map { ($0, u) } })
+    for s in await WorkoutScheduler.shared.scheduledWorkouts where wanted[s.plan.id] != nil {
+      await WorkoutScheduler.shared.remove(s.plan, at: s.date)
+    }
+    return Array(wanted.values)
   }
 
   static let sports: [String: HKWorkoutActivityType] = [
