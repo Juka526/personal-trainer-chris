@@ -4,8 +4,11 @@ import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
 import { parseToken, tokenHint } from "./src/token";
+import { toNativePlan, ackBody } from "./src/watch";
+import PtWatch from "./modules/pt-watch";
 
-const INGEST_URL = "https://personal-trainer-chris.capomatic.workers.dev/ingest/health";
+const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
+const INGEST_URL = `${ORIGIN}/ingest/health`;
 const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged, and only its length and ends are shown
 const SYNC_DAYS = 7;
 
@@ -15,11 +18,41 @@ const TOKEN_ERRORS = {
   multiple: "토큰이 여러 개 들어 있습니다. 가장 최근에 받은 토큰 하나만 붙여 넣어 주세요.",
 };
 
+// #64: workouts sent from chat ("워치로 보내줘") wait on the server until the app schedules them on the Apple Watch.
+// Runs on launch and after each sync. Returns a status line, or "" when there was nothing to do.
+async function syncWatch(token) {
+  if (!PtWatch || !token || !(await PtWatch.isSupported())) return "";
+  const auth = { Authorization: `Bearer ${token}` };
+  const r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
+  if (!r.ok) return "";
+  const { workouts = [] } = await r.json();
+  if (!workouts.length) return "";
+  const access = await PtWatch.requestAuthorization();
+  if (access !== "authorized") {
+    return `워치로 보낼 운동이 ${workouts.length}개 있습니다. 운동 예약 권한을 허용해 주세요. 거절했다면 iPhone 설정 > PT Chris에서 허용한 뒤 앱을 다시 열어 주세요.`;
+  }
+  const results = await PtWatch.schedule(workouts.map(toNativePlan));
+  const body = ackBody(results);
+  if (body) {
+    await fetch(`${ORIGIN}/ingest/watch-workouts/ack`, {
+      method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  }
+  const done = results.filter((x) => x.ok).length;
+  const failed = results.length - done;
+  return `워치에 운동 ${done}개를 예약했습니다${failed ? ` (${failed}개 실패: ${[...new Set(results.filter((x) => !x.ok).map((x) => x.error))].join(", ")})` : ""}. Apple Watch '운동' 앱에서 확인하세요.`;
+}
+
 export default function App() {
   const [hint, setHint] = useState(null); // null: loading, "": no token saved, else the saved token's hint
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [watchStatus, setWatchStatus] = useState("");
+
+  const runWatch = async (token) => {
+    try { setWatchStatus(await syncWatch(token)); } catch (e) { setWatchStatus(`워치 예약 실패: ${e.message}`); }
+  };
 
   useEffect(() => {
     // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no single token).
@@ -34,6 +67,7 @@ export default function App() {
         }
       }
       setHint(token ? tokenHint(token) : "");
+      if (token) runWatch(token);
     })().catch(() => {
       setHint("");
       setStatus("저장된 토큰을 읽거나 정리하지 못했습니다. 토큰을 다시 붙여 넣어 주세요.");
@@ -72,6 +106,7 @@ export default function App() {
       if (r.status === 401) setStatus("토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.");
       else if (!r.ok) setStatus(`서버가 거절했습니다: ${j.error ?? r.status}`);
       else setStatus(`보냈습니다: ${j.days}일, 운동 ${j.workouts}개`);
+      await runWatch(token);
     } catch (e) {
       setStatus(e.message);
     } finally {
@@ -102,6 +137,7 @@ export default function App() {
         </View>
       )}
       {!!status && <Text style={s.status}>{status}</Text>}
+      {!!watchStatus && <Text style={s.status}>{watchStatus}</Text>}
     </View>
   );
 }

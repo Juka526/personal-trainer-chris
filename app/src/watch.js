@@ -1,0 +1,43 @@
+// Pure: pending workouts from GET /ingest/watch-workouts -> the flat shape the Swift module (modules/pt-watch)
+// maps 1:1 onto Apple WorkoutKit, and the module's results -> the POST /ingest/watch-workouts/ack body (#64).
+// No React Native imports, so node:test runs it against the server's own validator (test/app-watch.test.js).
+
+// WorkoutKit plans need a UUID. Derived from the server id so the same workout is never scheduled twice:
+// the app skips any id whose UUID is already on the watch. Prefix "7074636b" is "ptck".
+export const planUuid = (id) => `7074636b-0000-4000-8000-${id.toString(16).padStart(12, "0")}`;
+
+const r4 = (x) => Math.round(x * 10000) / 10000;
+
+function goal(g) {
+  if (g.type === "time") return { type: "time", value: g.seconds };
+  if (g.type === "distance") return { type: "distance", value: g.meters };
+  return { type: "open" };
+}
+// WorkoutKit has no pace alert, only speed: m/s = 1000 / (s/km). The slower pace (max seconds) is the lower speed.
+function alert(a) {
+  switch (a.type) {
+    case "pace": return { type: "speed", min: r4(1000 / a.max_sec_per_km), max: r4(1000 / a.min_sec_per_km) };
+    case "heart_rate": return { type: "heart_rate", min: a.min_bpm, max: a.max_bpm };
+    case "heart_rate_zone": return { type: "heart_rate_zone", zone: a.zone };
+    case "power": return { type: "power", min: a.min_watts, max: a.max_watts };
+    case "cadence": return { type: "cadence", min: a.min_rpm, max: a.max_rpm };
+    default: return undefined;
+  }
+}
+const step = (s) => ({ ...(s.purpose ? { purpose: s.purpose } : {}), goal: goal(s.goal), ...(s.alert ? { alert: alert(s.alert) } : {}) });
+
+export function toNativePlan(w) {
+  const [year, month, day] = w.date.split("-").map(Number);
+  const p = { id: w.id, uuid: planUuid(w.id), sport: w.sport, location: w.location, title: w.title, year, month, day };
+  if (w.time) [p.hour, p.minute] = w.time.split(":").map(Number);
+  if (w.warmup) p.warmup = step(w.warmup);
+  p.blocks = w.blocks.map((b) => ({ iterations: b.repeat, steps: b.steps.map(step) }));
+  if (w.cooldown) p.cooldown = step(w.cooldown);
+  return p;
+}
+
+// Native results [{id, ok, error?}] -> ack body, or null when there is nothing to report.
+export function ackBody(results) {
+  if (!results.length) return null;
+  return { results: results.map((r) => (r.ok ? { id: r.id, ok: true } : { id: r.id, ok: false, error: r.error ?? "unknown" })) };
+}
