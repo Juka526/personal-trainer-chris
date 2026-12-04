@@ -1,5 +1,6 @@
 import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
+import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
@@ -82,7 +83,7 @@ function summarize(rows, group) {
 
 // Stored profile + age (current year - birth year) + latest weight. Weight comes from whichever is newer:
 // body_measurements (typed or read from a screenshot in chat) or health_daily (Apple Health / Health Connect
-// sync, dated by weight_date when the sync sent one). Same date: body_measurements wins, the user confirmed it (#52).
+// sync, dated by weight_date when the sync sent one; dates past tomorrow are ignored). Same date: body_measurements wins, the user confirmed it (#52).
 async function loadProfile(db, userId) {
   const p = await db.prepare("SELECT sex, birth_year, height_cm, activity, goal FROM profiles WHERE user_id = ?").bind(userId).first();
   const m = await db.prepare(
@@ -91,6 +92,7 @@ async function loadProfile(db, userId) {
   ).bind(userId).first();
   const h = await db.prepare(
     `SELECT weight_kg, COALESCE(weight_date, date) AS date FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
+       AND COALESCE(weight_date, date) <= date('now', '+1 day')
      ORDER BY COALESCE(weight_date, date) DESC, date DESC LIMIT 1`,
   ).bind(userId).first();
   const w = h && (!m || h.date > m.date) ? { ...h, source: "health_sync" } : m ? { ...m, source: "body_measurement" } : null;
@@ -137,16 +139,17 @@ async function mealStatus(db, userId, date) {
   return { total, count: results.length, target, remaining: Object.fromEntries(MACROS.map((k) => [k, round1(target[k] - total[k])])) };
 }
 
-// Weights on the local dates from..today, one per date: chat measurement wins over a synced one on the same date.
-async function weightPoints(db, userId, from) {
+// Weights on the local dates from..to, one per date: chat measurement wins over a synced one on the same date.
+// The upper bound keeps an already stored mistaken-year row out of the trend (review #72).
+async function weightPoints(db, userId, from, to) {
   const { results: bm } = await db.prepare(
-    `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ?
+    `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ? AND date <= ?
      ORDER BY date, measured_at, id`,
-  ).bind(userId, from).all();
+  ).bind(userId, from, to).all();
   const { results: hd } = await db.prepare(
     `SELECT COALESCE(weight_date, date) AS date, weight_kg FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
-     AND COALESCE(weight_date, date) >= ? ORDER BY date`,
-  ).bind(userId, from).all();
+     AND COALESCE(weight_date, date) >= ? AND COALESCE(weight_date, date) <= ? ORDER BY date`,
+  ).bind(userId, from, to).all();
   const by = new Map();
   for (const r of hd) by.set(r.date, { date: r.date, weight_kg: r.weight_kg, source: "health_sync" });
   for (const r of bm) by.set(r.date, { date: r.date, weight_kg: r.weight_kg, source: "body_measurement" }); // last of the day
@@ -647,7 +650,7 @@ export const TOOLS = [
       const meals = await mealStatus(db, userId, date);
       const steps = (await db.prepare("SELECT steps FROM health_daily WHERE user_id = ? AND date = ?").bind(userId, date).first())?.steps ?? null;
       const p = await loadProfile(db, userId);
-      const points = await weightPoints(db, userId, seoulDate(new Date(now.getTime() - 6 * 86400000)));
+      const points = await weightPoints(db, userId, seoulDate(new Date(now.getTime() - 6 * 86400000)), date);
       const weight = {
         latest: p.weight_kg === null ? null : { weight_kg: p.weight_kg, date: p.weight_date, source: p.weight_source },
         last_7_days: points,
@@ -768,7 +771,7 @@ export const TOOLS = [
       const { results: meals } = await db.prepare(
         "SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM meal_logs WHERE user_id = ? AND date >= ? GROUP BY date",
       ).bind(userId, from).all();
-      const weights = await weightPoints(db, userId, from);
+      const weights = await weightPoints(db, userId, from, today);
       const m = await macroInput(db, userId);
       let target = null;
       if (!m.missing.length) try { target = calcMacros(m.input); } catch {}
@@ -800,13 +803,16 @@ export const TOOLS = [
   {
     name: "list_features",
     scope: "mcp:read",
-    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). " + FEATURE_HINT,
+    description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). Also call it when the user asks what pt-chris can do or how to use it: clients with UI show a guide card whose buttons send example requests. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
+    ui: "guide",
     async run() {
-      return text(JSON.stringify(TOOLS.filter(isFeature).map((t) => ({
+      const features = TOOLS.filter(isFeature).map((t) => ({
         name: t.name, description: t.description, inputSchema: t.inputSchema, scope: t.scope, readOnly: t.annotations?.readOnlyHint === true,
-      }))));
+      }));
+      // #80: the text stays the feature array the model reads; the guide card gets it plus the user-facing guide
+      return { ...text(JSON.stringify(features)), structuredContent: { features, guide: GUIDE } };
     },
   },
   {

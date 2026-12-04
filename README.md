@@ -60,7 +60,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 `tools/call` 한 번마다 D1 `usage_events`에 도구 이름과 시각만 1행 남긴다(인자·결과·건강 수치는 남기지 않음). `run_feature`는 실행한 feature 이름으로 남고, 거부된 이름(파괴적 기능, gateway, 없는 이름)은 `run_feature`로 남는다. 성공·실패 모두 남고, 알 수 없는 도구 이름은 남기지 않는다. 기록이 실패해도 도구 호출은 그대로 진행된다. 계정 삭제 시 함께 지워진다. 조회(사용자 식별값은 세기만 하고 보지 않는다):
 ```
 # 주간 활성 사용자(최근 8주, 월요일 시작 UTC)
-./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT date(created_at, '-6 days', 'weekday 1') AS week, COUNT(DISTINCT user_id) AS wau FROM usage_events WHERE created_at >= date('now', '-56 days') GROUP BY week ORDER BY week"
+./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT date(created_at, '-6 days', 'weekday 1') AS week, COUNT(DISTINCT user_id) AS wau FROM usage_events WHERE created_at >= date('now', '-6 days', 'weekday 1', '-49 days') GROUP BY week ORDER BY week"
 # 최근 7일 도구별 호출 수와 사용자 수
 ./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT tool_name, COUNT(*) AS calls, COUNT(DISTINCT user_id) AS users FROM usage_events WHERE created_at >= date('now', '-7 days') GROUP BY tool_name ORDER BY calls DESC"
 ```
@@ -72,10 +72,12 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - 워치나 건강 앱의 운동 기록(`workouts`, #16)과는 자동으로 매칭하지 않는다. 같은 날짜면 모델이 함께 보여 준다. 계정을 삭제하면 같이 지워진다.
 
 ## 채팅 안 UI 카드 (MCP Apps, #62)
-- `get_body_history`·`log_meal`·`get_today`·`get_profile`이 `tools/list`의 `_meta.ui.resourceUri`로 카드(`ui://pt-chris/{weight,meal,today,profile}.html`)를 가리킨다. 호스트는 `resources/read`로 HTML을 받아 채팅 안에 그린다. 스펙상 지원: Claude 웹·데스크톱·모바일, ChatGPT(실기기 미확인). UI를 못 그리는 클라이언트는 기존 텍스트 응답을 그대로 쓴다
+- `get_body_history`·`log_meal`·`get_today`·`get_profile`·`list_features`가 `tools/list`의 `_meta.ui.resourceUri`로 카드(`ui://pt-chris/{weight,meal,today,profile,guide}.html`)를 가리킨다. 호스트는 `resources/read`로 HTML을 받아 채팅 안에 그린다. 스펙상 지원: Claude 웹·데스크톱·모바일, ChatGPT(실기기 미확인). UI를 못 그리는 클라이언트는 기존 텍스트 응답을 그대로 쓴다
 - 기존 도구에 `_meta`만 붙었으므로, 배포 후 카드가 안 보이면 커넥터를 다시 연결한다
 - 운동 카드(`get_today`)는 세트 표로 기록하고, 저장할 때 `run_feature log_sets`를 부른다. 날짜는 저장 순간의 한국 날짜, 30줄이 넘으면 나눠 보낸다
 - 프로필 카드(`get_profile`, #73)는 저장된 값을 요약으로 보이고 빈 항목만 입력칸으로 연다. 저장은 `set_profile`(체중이 없으면 `log_body_measurement`)을 부른 뒤 `get_profile`을 다시 불러 하루 목표(`target`, `calc_macros`와 같은 계산)를 보여 준다
+- 대화 첫 호출은 `get_profile`이라 프로필 카드가 먼저 뜨고, 다 채운 프로필은 한 줄로 접힌다(#78)
+- 가이드 카드(`list_features`, #80)는 기능을 섹션별로 보여 주고, "써보기"가 MCP Apps `ui/message`(content는 `ContentBlock[]`)로 예시 문장을 채팅에 보낸다. 쓰기 도구의 예시는 값 없는 질문이고(누르기만 해도 가짜 기록이 남지 않게), `link_health`는 버튼 없이 설명만 둔다. 호스트가 거절하면 그 문장을 직접 입력하라고 보여 준다. 새 기능을 추가하면 `src/ui/guide.js`에도 넣어야 테스트가 통과한다
 - Apple Watch Claude 앱은 카드 렌더가 확인되지 않아 `get_today`·`log_sets`의 `say` 한 줄로 음성 응답한다
 
 ## 음식 영양 DB (`search_food`)
