@@ -95,6 +95,12 @@ test("link_health: the Shortcut uses an app-open trigger, not a time of day", as
   assert.doesNotMatch(r.shortcut_steps[0], /> Time of Day/);
   assert.match(r.shortcut_steps[0], /protects Health data while/);
 });
+test("link_health: the Shortcut must send weight_date with weight_kg (review #54)", async () => {
+  const r = await link(memDb());
+  const st = r.shortcut_steps.find((x) => /Weight/.test(x));
+  assert.match(st, /always send its date as weight_date/);
+  assert.doesNotMatch(st, /optional; also send/);
+});
 test("link_health needs mcp:write", async () => {
   const db = memDb();
   const r = await call("link_health", {}, ctx(db, "u1", ["mcp:read"]));

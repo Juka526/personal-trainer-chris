@@ -11,7 +11,7 @@ export const FEATURE_HINT = "If no listed tool fits the request, call list_featu
 // Callable through run_feature: every non-destructive entry except the two gateway tools.
 // expose: "tool" (default) is in tools/list; "feature" is only reachable via list_features/run_feature.
 const GATEWAY = ["list_features", "run_feature"];
-const isFeature = (t) => !GATEWAY.includes(t.name) && t.annotations?.destructiveHint !== true;
+export const isFeature = (t) => !GATEWAY.includes(t.name) && t.annotations?.destructiveHint !== true;
 
 // Feature-only entries are invisible in tools/list, and a model with web search never "lacks a tool", so
 // FEATURE_HINT alone never fires (#35). FEATURE_PREFER + the catalog go into initialize.instructions and
@@ -221,7 +221,7 @@ export const TOOLS = [
           "Shortcuts app > Automation > new Personal Automation > App (e.g. KakaoTalk) is Opened > Run Immediately. Not a time of day: iOS protects Health data while the phone is locked, so a timed run can fail.",
           "Find Health Samples: Steps, start date is yesterday; then Calculate Statistics > Sum.",
           "Find Health Samples: Sleep Analysis for last night; sum the asleep durations in hours.",
-          "Find Health Samples: Weight, sort latest first, limit 1 (optional; also send its date as weight_date).",
+          "Find Health Samples: Weight, sort latest first, limit 1 (optional). If you send weight_kg, always send its date as weight_date: without it an old sample counts as the row date and can override a newer weight logged in chat.",
           "Format Date: yesterday as yyyy-MM-dd for date.",
           "Get Contents of URL: the endpoint above, Method POST, Headers Authorization and Content-Type as above, Request Body JSON with date and any of steps, sleep_hours, weight_kg, weight_date.",
           "At least one metric is required. Sending the same date again updates that day.",
@@ -596,7 +596,7 @@ export const TOOLS = [
   {
     name: "delete_my_data",
     scope: "mcp:write",
-    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, strength sets, inquiries, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
+    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, strength sets, inquiries, usage records, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {

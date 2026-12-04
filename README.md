@@ -10,8 +10,9 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - `src/auth/` Google OIDC(`scope=openid`만, 이메일 미저장), 사용자 upsert, 동의 화면
 - `migrations/0001_init.sql` users, ingest_tokens, consents, health_daily, body_measurements
 - `migrations/0002_last_active.sql` `users.last_active_at` (기존 행은 `created_at`으로 채움)
-- `migrations/0003_profiles.sql` `profiles` (성별·출생연도·키. 나이는 저장하지 않고 `올해 - birth_year`로 계산, 체중은 `body_measurements` 최신 값)
+- `migrations/0003_profiles.sql` `profiles` (성별·출생연도·키. 나이는 저장하지 않고 `올해 - birth_year`로 계산, 체중은 `body_measurements`와 `health_daily` 중 최근 값, #52)
 - `migrations/0004_inquiries.sql` `inquiries` (`submit_inquiry`로 받은 문의)
+- `migrations/0009_usage_events.sql` `usage_events` (도구 호출마다 이름·시각만, #52. 아래 "사용 통계")
 
 ## 프로필
 - `set_profile`(`mcp:write`): `sex`·`birth_year`·`height_cm` 중 들어온 필드만 upsert. `get_profile`(`mcp:read`): 저장 값, 나이, 최신 체중·날짜·출처(`weight_source`), 빈 필드 `missing`.
@@ -45,7 +46,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 처리 후 닫기: `... --command "UPDATE inquiries SET status='closed' WHERE id=<번호>"`. 사용자 식별값(`user_id`)은 조회하지 않는다.
 
 ## 사용 통계 (운영자, #52)
-`tools/call` 한 번마다 D1 `usage_events`에 도구 이름과 시각만 1행 남긴다(인자·결과·건강 수치는 남기지 않음). `run_feature`는 실행한 feature 이름으로 남는다. 성공·실패 모두 남고, 알 수 없는 도구 이름은 남기지 않는다. 기록이 실패해도 도구 호출은 그대로 진행된다. 계정 삭제 시 함께 지워진다. 조회(사용자 식별값은 세기만 하고 보지 않는다):
+`tools/call` 한 번마다 D1 `usage_events`에 도구 이름과 시각만 1행 남긴다(인자·결과·건강 수치는 남기지 않음). `run_feature`는 실행한 feature 이름으로 남고, 거부된 이름(파괴적 기능, gateway, 없는 이름)은 `run_feature`로 남는다. 성공·실패 모두 남고, 알 수 없는 도구 이름은 남기지 않는다. 기록이 실패해도 도구 호출은 그대로 진행된다. 계정 삭제 시 함께 지워진다. 조회(사용자 식별값은 세기만 하고 보지 않는다):
 ```
 # 주간 활성 사용자(최근 8주, 월요일 시작 UTC)
 ./node_modules/.bin/wrangler d1 execute DB --remote --command "SELECT date(created_at, '-6 days', 'weekday 1') AS week, COUNT(DISTINCT user_id) AS wau FROM usage_events WHERE created_at >= date('now', '-56 days') GROUP BY week ORDER BY week"

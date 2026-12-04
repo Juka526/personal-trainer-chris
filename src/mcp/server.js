@@ -1,4 +1,4 @@
-import { TOOLS, FEATURE_HINT, FEATURE_PREFER, featureCatalog } from "./tools.js";
+import { TOOLS, isFeature, FEATURE_HINT, FEATURE_PREFER, featureCatalog } from "./tools.js";
 
 // MCP has no onboarding hook, so the server tells the model to ask once. Repeated in tool descriptions
 // because clients may ignore this.
@@ -6,10 +6,10 @@ const INSTRUCTIONS =
   "At the start of a coaching conversation call get_profile. If any field is missing, ask the user for it (sex, birth year, height) and save it with set_profile before giving plans or macros. calc_macros fills sex, age, height and weight from the saved profile and latest measurement, so don't ask again for values already saved. " + FEATURE_HINT;
 
 // #52: one usage_events row per call to a known tool, success or not. Name only, never arguments or results.
-// run_feature is recorded as the feature it runs, when that is a real feature name.
+// run_feature is recorded as the feature it runs, only when run_feature would run it (isFeature: not a
+// gateway, not destructive). Refused names stay "run_feature" so no deletion is counted that never happened.
 const usageName = (tool, args) =>
-  tool.name === "run_feature" && TOOLS.some((t) => t.name === args?.name && t.name !== "run_feature" && t.name !== "list_features")
-    ? args.name : tool.name;
+  tool.name === "run_feature" && TOOLS.some((t) => t.name === args?.name && isFeature(t)) ? args.name : tool.name;
 async function recordUsage(db, userId, toolName) {
   try {
     await db.prepare("INSERT INTO usage_events (user_id, tool_name, created_at) VALUES (?, ?, ?)").bind(userId, toolName, new Date().toISOString()).run();

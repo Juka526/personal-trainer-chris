@@ -39,6 +39,15 @@ test("usage_events: run_feature records the feature it ran", async () => {
   assert.deepEqual(events(db, "u1").map((r) => r.tool_name), ["get_current_plan", "run_feature"]);
 });
 
+test("usage_events: destructive names refused by run_feature are recorded as run_feature (review #54)", async () => {
+  const db = setup();
+  const r = await call(db, "u1", "run_feature", { name: "delete_my_data", arguments: { confirm: true } });
+  assert.match(r.content[0].text, /destructive_feature_requires_dedicated_tool/);
+  await call(db, "u1", "run_feature", { name: "delete_sets", arguments: { date: "2026-12-01", exercise: "b" } });
+  await call(db, "u1", "run_feature", { name: "list_features" });
+  assert.deepEqual(events(db, "u1").map((r) => r.tool_name), ["run_feature", "run_feature", "run_feature"]);
+});
+
 test("usage_events: unknown tools and non-call methods record nothing", async () => {
   const db = setup();
   await call(db, "u1", "no_such_tool");
@@ -57,4 +66,9 @@ test("usage_events: a failing insert does not break the tool call", async () => 
   db.s.exec("DROP TABLE usage_events");
   const r = await call(db, "u1", "get_profile");
   assert.equal(r.isError, undefined);
+});
+
+test("delete_my_data description lists usage records (review #54)", async () => {
+  const r = await (await handleMcp(rpc({ method: "tools/list" }), { env: { DB: setup() }, userId: "u1", scopes: ["mcp:read"] })).json();
+  assert.match(r.result.tools.find((t) => t.name === "delete_my_data").description, /usage records/);
 });

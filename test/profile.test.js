@@ -196,3 +196,13 @@ test("calc_macros: uses the newer synced weight and says where it came from (#52
   assert.equal(out.kcal, calcMacros({ sex: "male", age: 30, height_cm: 180, weight_kg: 80, ...base }).kcal);
   assert.equal(out.used.weight_kg, "health_sync 2026-12-03");
 });
+
+test("body_measurements only: weight_source and calc_macros used label (#52, review #54)", async () => {
+  const db = setup();
+  await call(db, "u1", "set_profile", { sex: "male", birth_year: YEAR - 30, height_cm: 180 });
+  weigh(db, "u1", "2026-12-01", 80);
+  const p = json(await call(db, "u1", "get_profile", {}, ["mcp:read"]));
+  assert.equal(p.weight_source, "body_measurement");
+  const out = json(await call(db, "u1", "calc_macros", base, ["mcp:read"]));
+  assert.equal(out.used.weight_kg, "body_measurement 2026-12-01");
+});
