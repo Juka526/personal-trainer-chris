@@ -15,18 +15,14 @@ export const weightView = () => page({
 .chart .avg { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .dot { fill: var(--accent); }
 .chart text { fill: var(--text3); font-size: 11px; font-variant-numeric: tabular-nums; }
-.legend { display: flex; gap: 16px; }
-.legend span::before { content: ""; display: inline-block; width: 12px; height: 2px; margin-right: 6px; vertical-align: middle; background: var(--accent); }
-.legend span.raw::before { height: 1px; background: var(--text3); }
 `,
   body: `${SKELETON}
 <main id="main" class="stack" hidden>
-  <div class="row"><h1>체중</h1><span id="range" class="cap num"></span></div>
-  <div><div id="latest" class="figure"></div><div id="change" class="cap num"></div></div>
+  <div class="row"><div id="latest" class="figure"></div><span id="change" class="cap num"></span></div>
   <svg id="chart" class="chart" viewBox="0 0 320 160" role="img"></svg>
-  <div class="row cap"><div class="legend"><span>7회 평균</span><span class="raw">측정값</span></div><span id="device"></span></div>
+  <div id="device" class="cap" hidden></div>
 </main>
-<p id="empty" class="muted" hidden>이 기간에 기록한 체중이 없어요</p>`,
+<p id="empty" class="muted" hidden>체중 기록 없음</p>`,
   script: `
 view.onResult = (d) => {
   $("#skel").hidden = true;
@@ -40,12 +36,11 @@ view.onResult = (d) => {
   $("#main").hidden = false;
   const vals = pts.map((p) => p[1]), avg = movingAvg(vals, d.groups ? 1 : 7);
   const first = pts[0], last = pts[pts.length - 1];
-  $("#range").textContent = md(first[0]) + " – " + md(last[0]);
   $("#latest").innerHTML = "";
   $("#latest").append(fmt(last[1], 1), el("small", null, "kg"));
   const diff = Math.round((last[1] - first[1]) * 10) / 10;
-  $("#change").textContent = pts.length > 1 ? signed(diff) + " kg · " + md(first[0]) + " 대비" : md(last[0]) + " 측정";
-  if (d.devices.length > 1) $("#device").textContent = (device || "기기 미지정") + " 기준";
+  $("#change").textContent = pts.length > 1 ? signed(diff) + "kg · " + md(first[0]) + "부터" : md(last[0]);
+  if (d.devices.length > 1) { $("#device").hidden = false; $("#device").textContent = device || "기기 미지정"; }
   const W = 320, H = 160, P = 12, lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
   const svg = $("#chart"), ns = "http://www.w3.org/2000/svg";
   const add = (tag, attrs) => { const n = document.createElementNS(ns, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); svg.appendChild(n); return n; };
@@ -79,13 +74,12 @@ export const mealView = () => page({
 `,
   body: `${SKELETON}
 <main id="main" class="stack" hidden>
-  <div class="row"><h1 id="title"></h1><span id="date" class="cap num"></span></div>
+  <h1 id="title"></h1>
   <ul id="items" class="items"></ul>
   <hr class="hair">
   <div>
-    <div class="row"><span class="muted">오늘</span><span class="num"><b id="eaten" style="font-weight:500"></b> <span id="target" class="muted"></span></span></div>
+    <div class="row"><span class="num"><b id="eaten" style="font-weight:500"></b> <span id="target" class="muted"></span></span><span id="left" class="cap num"></span></div>
     <div id="kbar" class="bar" style="margin-top:8px"><i></i></div>
-    <div id="left" class="cap num" style="margin-top:4px"></div>
   </div>
   <div id="macros" class="macros"></div>
 </main>`,
@@ -95,8 +89,7 @@ view.onResult = (d) => {
   $("#skel").hidden = true;
   if (!d || !d.saved) return;
   $("#main").hidden = false;
-  $("#title").textContent = (MEAL_NAMES[d.meal_type] || "식사") + " 기록";
-  $("#date").textContent = md(d.date);
+  $("#title").textContent = MEAL_NAMES[d.meal_type] || "식사";
   const ul = $("#items"); ul.innerHTML = "";
   for (const it of d.saved) {
     const li = el("li"), left = el("div");
@@ -105,19 +98,19 @@ view.onResult = (d) => {
       const a = el("a", "cap src", (() => { try { return new URL(it.source_url).hostname; } catch { return "출처"; } })());
       a.href = it.source_url; a.addEventListener("click", (e) => { e.preventDefault(); openLink(it.source_url); });
       left.append(a);
-    } else if (it.source_name) left.append(el("span", "cap src", it.source_name));
+    }
     li.append(left, el("span", "num", fmt(it.kcal) + " kcal"));
     ul.append(li);
   }
   const eaten = d.day_total.kcal;
-  $("#eaten").textContent = fmt(eaten) + " kcal";
+  $("#eaten").textContent = fmt(eaten);
   const macros = $("#macros"); macros.innerHTML = "";
   if (d.target) {
-    $("#target").textContent = "/ " + fmt(d.target.kcal);
+    $("#target").textContent = "/ " + fmt(d.target.kcal) + " kcal";
     const over = d.remaining.kcal < 0;
     $("#kbar").classList.toggle("over", over);
     $("#kbar i").style.transform = "scaleX(" + Math.min(1, eaten / d.target.kcal) + ")";
-    $("#left").textContent = over ? fmt(-d.remaining.kcal) + " kcal 초과" : fmt(d.remaining.kcal) + " kcal 남음";
+    $("#left").textContent = over ? fmt(-d.remaining.kcal) + " 초과" : fmt(d.remaining.kcal) + " 남음";
     $("#left").classList.toggle("bad", over);
     for (const [k, label] of [["protein_g", "단백질"], ["carbs_g", "탄수화물"], ["fat_g", "지방"]]) {
       const c = el("div"), b = el("div", "bar"), i = el("i");
@@ -128,7 +121,7 @@ view.onResult = (d) => {
     }
   } else {
     $("#kbar").hidden = true;
-    $("#left").textContent = "목표를 계산하려면 성별, 출생연도, 키, 체중이 필요해요";
+    $("#eaten").textContent = fmt(eaten) + " kcal";
   }
 };
 `,
@@ -155,25 +148,24 @@ export const todayView = () => page({
 .timer b { font-size: var(--fs-figure); font-weight: 500; color: var(--text); display: block; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .add { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.add button { font-size: 20px; color: var(--text2); padding: 0; }
 `,
   body: `${SKELETON}
 <main id="summary" class="stack" hidden>
-  <div class="row"><h1 id="day"></h1><span id="plan" class="cap"></span></div>
+  <h1 id="day"></h1>
   <div class="stats">
-    <div><div class="cap">남은 칼로리</div><div id="kcal" class="v num"></div></div>
+    <div><div id="klabel" class="cap">남은 kcal</div><div id="kcal" class="v num"></div></div>
     <div><div class="cap">걸음</div><div id="steps" class="v num"></div></div>
     <div><div class="cap">체중</div><div id="weight" class="v num"></div><div id="wchange" class="cap num"></div></div>
   </div>
   <div id="kbar" class="bar"><i></i></div>
-  <p id="last" class="muted" style="margin-bottom:0"></p>
   <button id="start" class="primary" style="width:100%">운동 시작</button>
 </main>
 <main id="workout" class="stack" hidden>
-  <div class="row"><h1>운동 기록</h1><span id="wdate" class="cap num"></span></div>
-  <div id="timer" class="timer" hidden><b id="rest">1:30</b>휴식</div>
+  <div id="timer" class="timer" hidden><b id="rest">1:30</b></div>
   <div id="list"></div>
-  <form id="addform" class="add"><input id="newname" placeholder="종목 추가" maxlength="40" autocomplete="off" aria-label="종목 이름"><button>추가</button></form>
-  <div class="actions"><button id="back">요약</button><button id="save" class="primary">기록 저장</button></div>
+  <form id="addform" class="add"><input id="newname" placeholder="종목 추가" maxlength="40" autocomplete="off" aria-label="종목 이름"><button aria-label="종목 추가">+</button></form>
+  <div class="actions"><button id="back">요약</button><button id="save" class="primary">저장</button></div>
   <p id="status" class="cap" role="status" style="margin-bottom:0"></p>
 </main>`,
   script: `
@@ -191,7 +183,6 @@ view.onResult = (d) => {
   today = d;
   const dt = new Date(d.date + "T00:00:00Z");
   $("#day").textContent = md(d.date) + " " + "일월화수목금토"[dt.getUTCDay()] + "요일";
-  $("#plan").textContent = d.plans && d.plans.workout ? "운동 플랜 있음" : "";
   const m = d.meals || {};
   if (m.remaining) {
     const over = m.remaining.kcal < 0;
@@ -199,14 +190,12 @@ view.onResult = (d) => {
     $("#kcal").classList.toggle("bad", over);
     $("#kbar").classList.toggle("over", over);
     $("#kbar i").style.transform = "scaleX(" + Math.min(1, m.total.kcal / m.target.kcal) + ")";
-  } else { $("#kcal").textContent = fmt(m.total && m.total.kcal) + " 섭취"; $("#kbar").hidden = true; }
+  } else { $("#kcal").textContent = fmt(m.total && m.total.kcal); $("#klabel").textContent = "먹은 kcal"; $("#kbar").hidden = true; }
   $("#steps").textContent = fmt(d.steps);
   const w = d.weight || {};
   $("#weight").textContent = w.latest ? fmt(w.latest.weight_kg, 1) + "kg" : "–";
-  $("#wchange").textContent = w.change_kg != null ? signed(w.change_kg) + " · 7일" : "";
-  $("#last").textContent = d.last_sets ? "지난 근력 운동 " + md(d.last_sets.date) + " · " + d.last_sets.exercises.join(", ") : "아직 기록한 근력 운동이 없어요";
+  $("#wchange").textContent = w.change_kg != null ? signed(w.change_kg) : "";
   rows = store.load() || ((d.last_sets && d.last_sets.entries) || []).map((e) => ({ exercise: e.exercise, weight_kg: e.weight_kg, reps: e.reps, done: 0 }));
-  $("#wdate").textContent = md(d.date);
   show(rows.some((r) => r.done) ? "workout" : "summary");
 };
 function show(which) {
@@ -226,7 +215,6 @@ function stepper(label, value, unit, onStep, step) {
 }
 function renderList() {
   const list = $("#list"); list.innerHTML = "";
-  if (!rows.length) list.append(el("p", "muted", "아래에 종목을 추가하세요"));
   rows.forEach((r, i) => {
     const card = el("div", "ex");
     card.append(el("div", "name", r.exercise));
@@ -234,7 +222,7 @@ function renderList() {
     st.append(
       stepper("무게", r.weight_kg ? fmt(r.weight_kg, r.weight_kg % 1 ? 1 : 0) : "맨몸", r.weight_kg ? "kg" : "", (dv) => update(i, "weight_kg", stepValue(r.weight_kg, dv, { min: 0, max: 1000 })), 2.5),
       stepper("횟수", r.reps, "회", (dv) => update(i, "reps", stepValue(r.reps, dv, { min: 1, max: 1000 })), 1));
-    const done = el("div", "done"), b = el("button", r.done ? null : "primary", "세트 완료");
+    const done = el("div", "done"), b = el("button", r.done ? null : "primary", "완료");
     b.type = "button";
     b.onclick = () => { update(i, "done", r.done + 1); startRest(); };
     const count = el("span", "num muted", r.done + "세트");
@@ -270,17 +258,17 @@ $("#save").onclick = async () => {
   const args = setsArgs(today.date, rows);
   if (!args) return;
   $("#save").disabled = true;
-  $("#status").textContent = "저장 중";
+  $("#status").textContent = "";
   try {
     const r = await callTool("run_feature", { name: "log_sets", arguments: args });
     if (r && r.isError) throw new Error(r.content && r.content[0] && r.content[0].text);
     const said = (r.structuredContent && r.structuredContent.say) || saySets(args.entries);
-    $("#status").textContent = said;
+    $("#status").textContent = "저장됨";
     tellModel("사용자가 운동 카드에서 근력 세트를 저장함: " + said);
     rows = rows.map((x) => Object.assign({}, x, { done: 0 }));
     store.clear(); renderList();
   } catch (e) {
-    $("#status").textContent = "저장하지 못했어요. 채팅으로 알려 주시면 대신 기록할게요";
+    $("#status").textContent = "저장 실패. 채팅으로 알려 주세요";
     $("#save").disabled = false;
   }
 };
