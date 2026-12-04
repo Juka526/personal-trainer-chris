@@ -2,9 +2,12 @@ import { validateBody, validateId, validateProfile, validateInquiry, validateHis
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
+import { saySets, sayToday } from "../ui/logic.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+// #62: same data twice: JSON text for clients without UI (and the model), structuredContent for MCP Apps views.
+const json = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj) }], structuredContent: obj });
 
 export const FEATURE_HINT = "If no listed tool fits the request, call list_features — new features are added there without reconnecting.";
 
@@ -183,6 +186,7 @@ export const TOOLS = [
   },
   {
     name: "get_body_history",
+    ui: "weight",
     scope: "mcp:read",
     description:
       "The user's saved body measurements, oldest first. Range: last `days` (default 30, max 3650), or `from`/`to` (YYYY-MM-DD, inclusive; win over days), or `all: true`. `device` keeps one device/app only. For long-term trends start with `group: \"month\"` or `\"year\"`: per period and device you get count, avg/min/max/first/last weight (and avg body fat / muscle where recorded). The response also lists the applied from/to, total rows and the devices with counts. Values from different devices are not directly comparable: compare within one device. More than 1000 rows without group is too_many_rows.",
@@ -216,7 +220,7 @@ export const TOOLS = [
         total: results.length,
         devices: countBy(results, (r) => r.device).map(([device, count]) => ({ device, count })),
       };
-      return text(JSON.stringify(q.group === "none" ? { ...meta, rows: results } : { ...meta, group: q.group, groups: summarize(results, q.group) }));
+      return json(q.group === "none" ? { ...meta, rows: results } : { ...meta, group: q.group, groups: summarize(results, q.group) });
     },
   },
   {
@@ -511,6 +515,7 @@ export const TOOLS = [
   },
   {
     name: "log_meal",
+    ui: "meal",
     scope: "mcp:write",
     // A direct tool, not a feature (#53, user decision): the most frequent action, chosen by its listed name.
     description:
@@ -577,7 +582,7 @@ export const TOOLS = [
         r.protein_g, r.carbs_g, r.fat_g, r.source, r.source_url ?? null, now.toISOString())));
       const saved = rows.map(({ food_code, ...r }) => r);
       const { total, count, ...status } = await mealStatus(env.DB, userId, date);
-      return text(JSON.stringify({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_on_date: count, ...status }));
+      return json({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_on_date: count, ...status });
     },
   },
   {
@@ -618,6 +623,7 @@ export const TOOLS = [
   },
   {
     name: "get_today",
+    ui: "today",
     scope: "mcp:read",
     // A direct tool (#53, user decision): answers "오늘 뭐 해?" in one call.
     description:
@@ -647,10 +653,15 @@ export const TOOLS = [
       const lastSetDate = (await db.prepare("SELECT MAX(date) AS d FROM strength_sets WHERE user_id = ?").bind(userId).first())?.d ?? null;
       let last_sets = null;
       if (lastSetDate) {
-        const { results } = await db.prepare("SELECT DISTINCT exercise FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id").bind(userId, lastSetDate).all();
-        last_sets = { date: lastSetDate, exercises: results.map((r) => r.exercise) };
+        const { results } = await db.prepare("SELECT exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id").bind(userId, lastSetDate).all();
+        // entries: each exercise's last row that day, the starting values of the workout card's steppers (#62)
+        const last = new Map();
+        for (const r of results) { last.delete(r.exercise); last.set(r.exercise, r); }
+        const order = [...new Set(results.map((r) => r.exercise))];
+        last_sets = { date: lastSetDate, exercises: order, entries: order.map((e) => ({ ...last.get(e) })) };
       }
-      return text(JSON.stringify({ date, plans, meals, steps, weight, last_workout, last_sets }));
+      const out = { date, plans, meals, steps, weight, last_workout, last_sets };
+      return json({ ...out, say: sayToday(out) });
     },
   },
   {
@@ -691,7 +702,7 @@ export const TOOLS = [
       if (recent.n + v.value.entries.length > SET_ROWS_PER_DAY) return text("rate_limited", true);
       const insert = env.DB.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
       await env.DB.batch(v.value.entries.map((e) => insert.bind(userId, v.value.date, e.exercise, e.weight_kg, e.reps, e.sets, now.toISOString())));
-      return text(JSON.stringify({ saved: v.value.entries.length, date: v.value.date }));
+      return json({ saved: v.value.entries.length, date: v.value.date, say: saySets(v.value.entries) });
     },
   },
   {

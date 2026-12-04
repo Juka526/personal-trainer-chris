@@ -1,10 +1,12 @@
 import { TOOLS, isFeature, FEATURE_HINT, FEATURE_PREFER, featureCatalog } from "./tools.js";
+import { UI_MIME, UI_RESOURCES, uiUri } from "../ui/index.js";
 
 // MCP has no onboarding hook, so the server tells the model to ask once. Repeated in tool descriptions
 // because clients may ignore this.
 const INSTRUCTIONS =
   "At the start of a coaching conversation call get_profile. If any field is missing, ask the user for it (sex, birth year, height) and save it with set_profile before giving plans or macros. calc_macros fills sex, age, height and weight from the saved profile and latest measurement, so don't ask again for values already saved. " +
-  "For calories or nutrients of a Korean food or dish, call search_food instead of web search. When the user says what they ate, save it with log_meal (search_food first for the food_code; only for foods not in the DB, use values found on the web with their source_url). For '오늘 뭐 해?' or a daily check-in, call get_today. " + FEATURE_HINT;
+  "For calories or nutrients of a Korean food or dish, call search_food instead of web search. When the user says what they ate, save it with log_meal (search_food first for the food_code; only for foods not in the DB, use values found on the web with their source_url). For '오늘 뭐 해?' or a daily check-in, call get_today. " +
+  "get_today and log_sets return a short Korean `say` line: in voice-only clients such as the Apple Watch app, answer with it instead of a long summary. " + FEATURE_HINT;
 
 // #52: one usage_events row per call to a known tool, success or not. Name only, never arguments or results.
 // run_feature is recorded as the feature it runs, only when run_feature would run it (isFeature: not a
@@ -30,7 +32,7 @@ export async function handleMcp(request, { env, userId, scopes }) {
   if (method === "initialize") {
     return reply(id, {
       protocolVersion: params.protocolVersion ?? "2025-06-18",
-      capabilities: { tools: {} },
+      capabilities: { tools: {}, resources: {} },
       serverInfo: { name: "personal-trainer-chris", version: "0.2.0" },
       instructions: `${INSTRUCTIONS}\n${FEATURE_PREFER}\n${featureCatalog()}`,
     });
@@ -39,7 +41,18 @@ export async function handleMcp(request, { env, userId, scopes }) {
   // expose: "feature" entries stay out of tools/list (and direct calls) so adding one never needs a reconnect.
   const tools = TOOLS.filter((t) => (t.expose ?? "tool") === "tool");
   if (method === "tools/list") {
-    return reply(id, { tools: tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })) });
+    // #62: MCP Apps. `ui` links a view; clients without UI support ignore _meta and use the text.
+    return reply(id, { tools: tools.map(({ name, description, inputSchema, annotations, ui }) =>
+      ({ name, description, inputSchema, annotations, ...(ui ? { _meta: { ui: { resourceUri: uiUri(ui) } } } : {}) })) });
+  }
+  if (method === "resources/list") {
+    return reply(id, { resources: [...UI_RESOURCES].map(([uri, r]) => ({ uri, name: r.name, description: r.description, mimeType: UI_MIME })) });
+  }
+  if (method === "resources/read") {
+    if (typeof params.uri !== "string") return fail(id, -32602, "invalid_params");
+    const r = UI_RESOURCES.get(params.uri);
+    if (!r) return fail(id, -32002, "resource_not_found");
+    return reply(id, { contents: [{ uri: params.uri, mimeType: UI_MIME, text: r.html(), _meta: { ui: { prefersBorder: true } } }] });
   }
   if (method === "tools/call") {
     const tool = tools.find((t) => t.name === params.name);

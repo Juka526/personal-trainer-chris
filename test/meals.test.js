@@ -225,7 +225,7 @@ test("get_today: plans, meals vs target, steps, 7-day weight trend, last workout
   assert.deepEqual(out.weight.last_7_days, [{ date: day(5), weight_kg: 81, source: "body_measurement" }, { date: day(1), weight_kg: 80.4, source: "health_sync" }]);
   assert.equal(out.weight.change_kg, -0.6);
   assert.equal(out.last_workout.type, "swimming");
-  assert.deepEqual(out.last_sets, { date: day(2), exercises: ["벤치프레스"] });
+  assert.deepEqual(out.last_sets, { date: day(2), exercises: ["벤치프레스"], entries: [{ exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 3 }] });
 });
 
 // --- registry, consent, deletion ---
