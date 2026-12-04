@@ -1,0 +1,301 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { handleMcp } from "../src/mcp/server.js";
+import { UI_MIME, UI_RESOURCES } from "../src/ui/index.js";
+import { movingAvg, linePath, stepValue, saveBatches, sayToday, saySets, nearestIndex, planRows, seoulToday } from "../src/ui/logic.js";
+import { seoulDate, validateSets, SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS } from "../src/lib/validate.js";
+import { d1 } from "./d1.js";
+import { build } from "esbuild";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// #62: MCP Apps. UI resources linked from tools, structuredContent next to the unchanged text, voice `say` lines.
+const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+const ALL = ["mcp:read", "mcp:write"];
+const mcp = async (db, method, params, scopes = ALL) => (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId: "u1", scopes })).json());
+const call = async (db, name, args = {}) => (await mcp(db, "tools/call", { name, arguments: args })).result;
+function setup() {
+  const db = d1();
+  db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES ('u1', 'google', 's1', 'x')").run();
+  db.s.prepare(`INSERT INTO foods (code, name, origin, brand, unit, kcal, protein_g, fat_g, carbs_g, serving, source, source_version)
+    VALUES ('F-JEYUK', '제육볶음', '가정식', NULL, 'g', 180, 15, 9, 8, 200, '식품의약품안전처', '2026-11-25')`).run();
+  return db;
+}
+const URIS = { get_body_history: "ui://pt-chris/weight.html", log_meal: "ui://pt-chris/meal.html", get_today: "ui://pt-chris/today.html" };
+
+// --- server wiring ---
+test("initialize advertises resources next to tools", async () => {
+  const r = (await mcp(setup(), "initialize", { protocolVersion: "2025-06-18" })).result;
+  assert.deepEqual(r.capabilities, { tools: {}, resources: {} });
+});
+
+test("resources/list: one ui:// resource per view, MCP Apps mime type", async () => {
+  const { resources } = (await mcp(setup(), "resources/list")).result;
+  assert.deepEqual(resources.map((r) => r.uri).sort(), Object.values(URIS).sort());
+  for (const r of resources) {
+    assert.equal(r.mimeType, "text/html;profile=mcp-app");
+    assert.ok(r.name && r.description);
+  }
+  assert.equal(UI_MIME, "text/html;profile=mcp-app");
+});
+
+test("resources/read: self-contained HTML, no external requests, host theme tokens, both color schemes", async () => {
+  for (const uri of Object.values(URIS)) {
+    const { contents } = (await mcp(setup(), "resources/read", { uri })).result;
+    assert.equal(contents.length, 1);
+    const [c] = contents;
+    assert.equal(c.uri, uri);
+    assert.equal(c.mimeType, UI_MIME);
+    assert.match(c.text, /^<!doctype html>/i);
+    assert.doesNotMatch(c.text, /(src|href)\s*=\s*["']?(https?:)?\/\//i, `${uri} loads something external`);
+    assert.doesNotMatch(c.text, /@import|url\(\s*["']?https?:/i);
+    assert.match(c.text, /var\(--color-background-primary/);
+    assert.match(c.text, /prefers-color-scheme: dark/);
+    assert.match(c.text, /ui\/initialize/);
+    assert.match(c.text, /ui\/notifications\/tool-result/);
+    assert.deepEqual(c._meta, { ui: { prefersBorder: true } });
+    assert.doesNotMatch(c.text, /[\u{1F300}-\u{1FAFF}✨]/u, `${uri} has emoji`);
+    assert.doesNotMatch(c.text, /linear-gradient|radial-gradient|box-shadow:\s*0 0 \d+px/, `${uri} has gradients or glows`);
+    assert.doesNotMatch(c.text, /구독|업그레이드|upgrade|subscribe/i, "no upsell inside chat");
+  }
+});
+
+test("resources/read: unknown uri is an error, not an empty page", async () => {
+  const r = await mcp(setup(), "resources/read", { uri: "ui://pt-chris/nope.html" });
+  assert.equal(r.error.code, -32002);
+  assert.equal((await mcp(setup(), "resources/read", {})).error.code, -32602);
+});
+
+test("tools/list: only the three UI tools carry _meta.ui.resourceUri, and each points at a real resource", async () => {
+  const { tools } = (await mcp(setup(), "tools/list")).result;
+  for (const t of tools) {
+    if (URIS[t.name]) assert.deepEqual(t._meta, { ui: { resourceUri: URIS[t.name] } }, t.name);
+    else assert.equal(t._meta, undefined, t.name);
+  }
+  for (const uri of Object.values(URIS)) assert.ok(UI_RESOURCES.has(uri));
+});
+
+test("today view saves sets through run_feature log_sets, the same path the model uses", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /tools\/call/);
+  assert.match(html, /run_feature/);
+  assert.match(html, /log_sets/);
+});
+
+// --- structuredContent: same data as the text, which stays for clients without UI ---
+const same = (r) => {
+  assert.equal(r.isError, undefined, r.content[0].text);
+  assert.deepEqual(r.structuredContent, JSON.parse(r.content[0].text));
+  return r.structuredContent;
+};
+
+test("get_body_history, log_meal and get_today return structuredContent equal to their text JSON", async () => {
+  const db = setup();
+  db.s.prepare("INSERT INTO body_measurements (user_id, date, weight_kg, source, created_at) VALUES ('u1', ?, 80.2, 'chat_text', 'x')").run(seoulDate());
+  same(await call(db, "get_body_history", { days: 30 }));
+  same(await call(db, "log_meal", { meal_type: "lunch", items: [{ name: "제육볶음", amount: 200, food_code: "F-JEYUK" }] }));
+  same(await call(db, "get_today"));
+});
+
+test("errors stay plain text without structuredContent", async () => {
+  const r = await call(setup(), "get_body_history", { days: 0 });
+  assert.equal(r.isError, true);
+  assert.equal(r.structuredContent, undefined);
+});
+
+test("get_today: last_sets.entries lists that session's rows in order, so the set table can prefill each set", async () => {
+  const db = setup();
+  await call(db, "run_feature", { name: "log_sets", arguments: { date: "2026-12-01", entries: [{ exercise: "스쿼트", weight_kg: 60, reps: 8, sets: 3 }] } });
+  await call(db, "run_feature", { name: "log_sets", arguments: { date: "2026-12-02", entries: [
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 }, { exercise: "벤치프레스", weight_kg: 62.5, reps: 8 },
+    { exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3 }] } });
+  const out = same(await call(db, "get_today"));
+  assert.deepEqual(out.last_sets.exercises, ["벤치프레스", "스쿼트"]);
+  assert.deepEqual(out.last_sets.entries, [
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 },
+    { exercise: "벤치프레스", weight_kg: 62.5, reps: 8, sets: 1 },
+    { exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3 }]);
+  assert.equal(typeof out.say, "string");
+});
+
+test("log_sets answers with a short spoken line for voice clients (Apple Watch)", async () => {
+  const db = setup();
+  const r = await call(db, "run_feature", { name: "log_sets", arguments: { date: "2026-12-02", entries: [{ exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3 }] } });
+  const out = same(r);
+  assert.equal(out.saved, 1);
+  assert.equal(out.say, "스쿼트 80kg 5회 3세트 저장했어요.");
+});
+
+// --- pure view logic, shared by the server and the inlined view script ---
+test("movingAvg: trailing average over the last n calendar days (not n measurements), rounded to 0.1", () => {
+  assert.deepEqual(movingAvg([], [], 7), []);
+  assert.deepEqual(movingAvg(["2026-12-01", "2026-12-02", "2026-12-03"], [80, 81, 82], 2), [80, 80.5, 81.5]);
+  // a sparse logger: 11-01 falls outside the 7-day window of 11-20
+  assert.deepEqual(movingAvg(["2026-11-01", "2026-11-15", "2026-11-20"], [84, 80, 81], 7), [84, 80, 80.5]);
+});
+
+test("linePath: SVG path inside the box, higher values drawn higher, flat and single series stay centered", () => {
+  const p = linePath([80, 82], 100, 50, 5);
+  const pts = [...p.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [+m[1], +m[2]]);
+  assert.match(p, /^M/);
+  assert.equal(pts.length, 2);
+  assert.deepEqual(pts[0][0], 5);
+  assert.deepEqual(pts[1][0], 95);
+  assert.ok(pts[1][1] < pts[0][1], "82 sits above 80");
+  for (const [x, y] of pts) assert.ok(x >= 5 && x <= 95 && y >= 5 && y <= 45);
+  assert.equal(linePath([], 100, 50, 5), "");
+  assert.equal(linePath([70], 100, 50, 5), "M50 25");
+  assert.equal(linePath([70, 70], 100, 50, 5), "M5 25 L95 25");
+  assert.equal(linePath([80, 82], 100, 50, 5, [78, 84]), linePath([80, 82], 100, 50, 5, [78, 84])); // explicit domain
+});
+
+test("stepValue: plate steps, clamped, no float drift", () => {
+  assert.equal(stepValue(60, 2.5, { min: 0, max: 1000 }), 62.5);
+  assert.equal(stepValue(0, -2.5, { min: 0, max: 1000 }), 0);
+  assert.equal(stepValue(0.1 + 0.2, 0.1, { min: 0, max: 1 }), 0.4);
+  assert.equal(stepValue(999, 5, { min: 0, max: 1000 }), 1000);
+  assert.equal(stepValue(1, -1, { min: 1, max: 1000 }), 1);
+});
+
+const row = (exercise, ...done) => ({ exercise, sets: done.map(([weight_kg, reps, ok = true]) => ({ weight_kg, reps, done: ok })) });
+
+test("saveBatches: each done set keeps its own weight and reps; consecutive equal sets merge; each batch knows its sets", () => {
+  const batches = saveBatches("2026-12-04", [
+    row(" 벤치프레스 ", [60, 10], [60, 10], [62.5, 8], [62.5, 8, false], [60, 10]),
+    row("스쿼트", [80, 5, false]),
+    row("", [20, 10]),
+  ], 30);
+  assert.deepEqual(batches, [{ args: { date: "2026-12-04", entries: [
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 },
+    { exercise: "벤치프레스", weight_kg: 62.5, reps: 8, sets: 1 },
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 1 }] }, sets: [[0, 0], [0, 1], [0, 2], [0, 4]] }]);
+  assert.deepEqual(saveBatches("2026-12-04", [], 30), []);
+  assert.deepEqual(saveBatches("2026-12-04", [row("스쿼트", [80, 5, false])], 30), []);
+});
+
+test("saveBatches: more entries than log_sets takes in one call split into batches that each pass validateSets", () => {
+  // 7 exercises x 5 sets of a pyramid = 35 entries, over MAX_SET_ENTRIES (review on PR 63)
+  const rows = Array.from({ length: 7 }, (_, i) => row("종목" + i, [60, 10], [62.5, 9], [65, 8], [67.5, 8], [70, 7]));
+  const batches = saveBatches("2026-12-04", rows, MAX_SET_ENTRIES);
+  assert.deepEqual(batches.map((b) => b.args.entries.length), [30, 5]);
+  for (const b of batches) assert.equal(validateSets(b.args, new Date("2026-12-04T03:00:00Z")).ok, true);
+  assert.equal(batches.flatMap((b) => b.sets).length, 35);
+  // a run of equal sets never exceeds the per-entry sets limit
+  const many = saveBatches("2026-12-04", [row("플랭크", ...Array(150).fill([0, 1]))], MAX_SET_ENTRIES);
+  assert.deepEqual(many[0].args.entries.map((e) => e.sets), [SET_LIMITS.sets[1], 50]);
+});
+
+test("seoulToday: the view's own copy of the Korean date matches the server's seoulDate", () => {
+  for (const t of ["2026-12-04T14:59:59Z", "2026-12-04T15:00:00Z", "2026-12-31T20:00:00Z", "2026-03-01T00:00:00Z"]) {
+    assert.equal(seoulToday(new Date(t)), seoulDate(new Date(t)));
+  }
+});
+
+test("today view saves with the date at save time, never the card's date, and only fails on a host error", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /saveBatches\(seoulToday\(\)/);
+  assert.doesNotMatch(html, /setsArgs\(today\.date/);
+  assert.match(html, /callTool = \(name, args\) => request\("tools\/call", \{ name, arguments: args \}, 0\)/);
+});
+
+test("view input limits come from validate.js, not hand copies", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, new RegExp(`maxlength="${MAX_EXERCISE_CHARS}"`));
+  assert.ok(html.includes(`const LIMITS = ${JSON.stringify({ ...SET_LIMITS, entries: MAX_SET_ENTRIES })};`));
+  assert.match(html, /\.check \{[^}]*height: 44px/);
+});
+
+test("a tool error shows a short message instead of an empty card", () => {
+  for (const uri of Object.values(URIS)) assert.match(UI_RESOURCES.get(uri).html(), /result\.isError/);
+});
+
+test("resources/read with params: null is invalid_uri, not a crash", async () => {
+  const r = await (await handleMcp(new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: null }) }),
+    { env: { DB: setup() }, userId: "u1", scopes: ALL })).json();
+  assert.equal(r.error.code, -32602);
+  assert.equal(r.error.message, "invalid_uri");
+});
+
+test("planRows: last session's entries become one row per set, grouped by exercise, with last time's values shown", () => {
+  assert.deepEqual(planRows([
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 },
+    { exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 1 },
+    { exercise: "벤치프레스", weight_kg: 62.5, reps: 8, sets: 1 },
+  ]), [
+    { exercise: "벤치프레스", sets: [
+      { weight_kg: 60, reps: 10, prev: { weight_kg: 60, reps: 10 }, done: false },
+      { weight_kg: 60, reps: 10, prev: { weight_kg: 60, reps: 10 }, done: false },
+      { weight_kg: 62.5, reps: 8, prev: { weight_kg: 62.5, reps: 8 }, done: false }] },
+    { exercise: "스쿼트", sets: [{ weight_kg: 80, reps: 5, prev: { weight_kg: 80, reps: 5 }, done: false }] },
+  ]);
+  assert.deepEqual(planRows([]), []);
+  assert.deepEqual(planRows(undefined), []);
+});
+
+test("today view: set table with a check per row, a selected row the steppers edit, and add-set", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /planRows/);
+  assert.match(html, /class="settable"|"settable"/);
+  assert.match(html, /세트 추가/);
+});
+
+test("saySets / sayToday: one short Korean sentence, fine to read aloud", () => {
+  assert.equal(saySets([{ exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 1 }]), "벤치프레스 60kg 10회 1세트 저장했어요.");
+  assert.equal(saySets([{ exercise: "턱걸이", weight_kg: 0, reps: 8, sets: 3 }, { exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3 }]),
+    "턱걸이 맨몸 8회 3세트, 스쿼트 80kg 5회 3세트 저장했어요.");
+  assert.equal(sayToday({ meals: { total: { kcal: 1200 }, remaining: { kcal: 800 } }, last_sets: { date: "2026-12-02", exercises: ["스쿼트"] } }),
+    "오늘 1200kcal 먹었고 800kcal 남았어요. 마지막 근력 운동은 12월 2일 스쿼트예요.");
+  assert.match(sayToday({ meals: { total: { kcal: 0 } }, last_sets: { date: "2026-12-02", exercises: ["풀업"] } }), /풀업이에요\.$/);
+  assert.equal(sayToday({ meals: { total: { kcal: 0 }, missing_target: ["sex"] }, last_sets: null }),
+    "오늘 기록한 식사는 0kcal예요. 아직 기록한 근력 운동이 없어요.");
+  assert.equal(sayToday({ meals: { total: { kcal: 2300 }, remaining: { kcal: -300 } }, last_sets: null }),
+    "오늘 2300kcal 먹어서 목표보다 300kcal 많아요. 아직 기록한 근력 운동이 없어요.");
+});
+
+test("nearestIndex: the point under the finger, matching linePath's x positions, clamped to the ends", () => {
+  // 5 points over w=100 with pad 10 sit at x = 10, 30, 50, 70, 90
+  assert.equal(nearestIndex(10, 5, 100, 10), 0);
+  assert.equal(nearestIndex(39, 5, 100, 10), 1);
+  assert.equal(nearestIndex(41, 5, 100, 10), 2);
+  assert.equal(nearestIndex(-20, 5, 100, 10), 0);
+  assert.equal(nearestIndex(500, 5, 100, 10), 4);
+  assert.equal(nearestIndex(77, 1, 100, 10), 0);
+  assert.equal(nearestIndex(50, 0, 100, 10), -1);
+});
+
+test("weight view scrubs: pointer events on the chart, a crosshair, and the figure shows the touched date and kg", () => {
+  const html = UI_RESOURCES.get(URIS.get_body_history).html();
+  assert.match(html, /pointermove/);
+  assert.match(html, /nearestIndex/);
+  assert.match(html, /id="cross"|class: "cross"/);
+});
+
+// PR 63 review 2: wrangler bundles with keepNames, so esbuild wraps named arrows in __name(...). The inlined
+// functions must still run inside the iframe, where the bundle's __name helper does not exist.
+test("deployed bundle: the inlined view functions run (keepNames __name wrappers are defined)", async () => {
+  const out = await build({ entryPoints: ["src/ui/index.js"], bundle: true, keepNames: true, format: "esm", platform: "neutral", write: false });
+  const file = join(mkdtempSync(join(tmpdir(), "ui-")), "ui.mjs");
+  writeFileSync(file, out.outputFiles[0].text);
+  const { UI_RESOURCES: bundled } = await import(file);
+  for (const [uri, r] of bundled) {
+    const script = r.html().split("<script>")[1];
+    const logic = script.slice(0, script.indexOf("const view = {"));
+    assert.match(logic, /__name\(/, `${uri}: the bundle should wrap names, or this test checks nothing`);
+    const run = new Function(`${logic}; return [linePath([80, 82], 100, 50, 5), saySets([{ exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 1 }]), movingAvg(["2026-12-01"], [80], 7)];`);
+    assert.deepEqual(run(), ["M5 45 L95 5", "스쿼트 80kg 5회 1세트 저장했어요.", [80]], uri);
+  }
+});
+
+test("today view: while saving, nothing re-enables the save button, and only a fully saved card clears storage", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /\$\("#save"\)\.disabled = saving \|\|/);
+  assert.match(html, /if \(saving\) return;/);
+  assert.match(html, /if \(!rows\.some\(\(r\) => r\.sets\.some\(\(x\) => x\.done\)\)\) store\.clear\(\)/);
+  // one storage key; the date lives inside the value, so a workout across midnight is not lost
+  assert.match(html, /key: "pt-chris-workout"/);
+});
+
+test("meal card shows the date when the meal was logged for another day", () => {
+  assert.match(UI_RESOURCES.get(URIS.log_meal).html(), /d\.date !== seoulToday\(\)/);
+});

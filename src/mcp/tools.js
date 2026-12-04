@@ -1,10 +1,13 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
+import { saySets, sayToday } from "../ui/logic.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+// #62: same data twice: JSON text for clients without UI (and the model), structuredContent for MCP Apps views.
+const json = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj) }], structuredContent: obj });
 
 export const FEATURE_HINT = "If no listed tool fits the request, call list_features — new features are added there without reconnecting.";
 
@@ -28,6 +31,7 @@ export const featureCatalog = () =>
     .join("\n");
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
+const LAST_SET_ROWS = 200; // get_today's last_sets.entries: one day's rows, capped (old dates can keep growing)
 const MAX_ROWS = 1000;
 
 const round2 = (x) => Math.round(x * 100) / 100;
@@ -60,7 +64,7 @@ function summarize(rows, group) {
     const w = rs.filter((r) => r.weight_kg != null);
     const ws = w.map((r) => r.weight_kg);
     const g = {
-      period, device, count: rs.length,
+      period, device, count: rs.length, weight_count: w.length,
       avg_weight_kg: ws.length ? avg(ws) : null,
       min_weight_kg: ws.length ? Math.min(...ws) : null,
       max_weight_kg: ws.length ? Math.max(...ws) : null,
@@ -183,6 +187,7 @@ export const TOOLS = [
   },
   {
     name: "get_body_history",
+    ui: "weight",
     scope: "mcp:read",
     description:
       "The user's saved body measurements, oldest first. Range: last `days` (default 30, max 3650), or `from`/`to` (YYYY-MM-DD, inclusive; win over days), or `all: true`. `device` keeps one device/app only. For long-term trends start with `group: \"month\"` or `\"year\"`: per period and device you get count, avg/min/max/first/last weight (and avg body fat / muscle where recorded). The response also lists the applied from/to, total rows and the devices with counts. Values from different devices are not directly comparable: compare within one device. More than 1000 rows without group is too_many_rows.",
@@ -216,7 +221,7 @@ export const TOOLS = [
         total: results.length,
         devices: countBy(results, (r) => r.device).map(([device, count]) => ({ device, count })),
       };
-      return text(JSON.stringify(q.group === "none" ? { ...meta, rows: results } : { ...meta, group: q.group, groups: summarize(results, q.group) }));
+      return json(q.group === "none" ? { ...meta, rows: results } : { ...meta, group: q.group, groups: summarize(results, q.group) });
     },
   },
   {
@@ -511,6 +516,7 @@ export const TOOLS = [
   },
   {
     name: "log_meal",
+    ui: "meal",
     scope: "mcp:write",
     // A direct tool, not a feature (#53, user decision): the most frequent action, chosen by its listed name.
     description:
@@ -577,7 +583,7 @@ export const TOOLS = [
         r.protein_g, r.carbs_g, r.fat_g, r.source, r.source_url ?? null, now.toISOString())));
       const saved = rows.map(({ food_code, ...r }) => r);
       const { total, count, ...status } = await mealStatus(env.DB, userId, date);
-      return text(JSON.stringify({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_on_date: count, ...status }));
+      return json({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_on_date: count, ...status });
     },
   },
   {
@@ -618,6 +624,7 @@ export const TOOLS = [
   },
   {
     name: "get_today",
+    ui: "today",
     scope: "mcp:read",
     // A direct tool (#53, user decision): answers "오늘 뭐 해?" in one call.
     description:
@@ -647,10 +654,13 @@ export const TOOLS = [
       const lastSetDate = (await db.prepare("SELECT MAX(date) AS d FROM strength_sets WHERE user_id = ?").bind(userId).first())?.d ?? null;
       let last_sets = null;
       if (lastSetDate) {
-        const { results } = await db.prepare("SELECT DISTINCT exercise FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id").bind(userId, lastSetDate).all();
-        last_sets = { date: lastSetDate, exercises: results.map((r) => r.exercise) };
+        const { results } = await db.prepare("SELECT exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id LIMIT ?")
+          .bind(userId, lastSetDate, LAST_SET_ROWS).all();
+        // entries: that session's rows in order, which prefill the workout card's set table (#62)
+        last_sets = { date: lastSetDate, exercises: [...new Set(results.map((r) => r.exercise))], entries: results.map((r) => ({ ...r })) };
       }
-      return text(JSON.stringify({ date, plans, meals, steps, weight, last_workout, last_sets }));
+      const out = { date, plans, meals, steps, weight, last_workout, last_sets };
+      return json({ ...out, say: sayToday(out) });
     },
   },
   {
@@ -670,9 +680,9 @@ export const TOOLS = [
             type: "object",
             properties: {
               exercise: { type: "string", maxLength: MAX_EXERCISE_CHARS, description: "As the user says it, e.g. 벤치프레스" },
-              weight_kg: { type: "number", minimum: 0, maximum: 1000 },
-              reps: { type: "integer", minimum: 1, maximum: 1000 },
-              sets: { type: "integer", minimum: 1, maximum: 100, description: "Default 1" },
+              weight_kg: { type: "number", minimum: SET_LIMITS.weight_kg[0], maximum: SET_LIMITS.weight_kg[1] },
+              reps: { type: "integer", minimum: SET_LIMITS.reps[0], maximum: SET_LIMITS.reps[1] },
+              sets: { type: "integer", minimum: SET_LIMITS.sets[0], maximum: SET_LIMITS.sets[1], description: "Default 1" },
             },
             required: ["exercise", "weight_kg", "reps"],
           },
@@ -691,7 +701,7 @@ export const TOOLS = [
       if (recent.n + v.value.entries.length > SET_ROWS_PER_DAY) return text("rate_limited", true);
       const insert = env.DB.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
       await env.DB.batch(v.value.entries.map((e) => insert.bind(userId, v.value.date, e.exercise, e.weight_kg, e.reps, e.sets, now.toISOString())));
-      return text(JSON.stringify({ saved: v.value.entries.length, date: v.value.date }));
+      return json({ saved: v.value.entries.length, date: v.value.date, say: saySets(v.value.entries) });
     },
   },
   {
