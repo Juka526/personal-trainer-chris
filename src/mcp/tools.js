@@ -180,7 +180,7 @@ export const TOOLS = [
     name: "link_health",
     scope: "mcp:write",
     description:
-      "Issue a new ingest token so an iPhone Shortcut can send daily Apple Health data (steps, sleep, weight) to this server. Any previous token for this user stops working. The token is shown only once: give it to the user with the setup steps and tell them to keep it private.",
+      "Issue a new ingest token for the PT Chris Android app (Health Connect, including Samsung Health) or an iPhone Shortcut (Apple Health), which send steps, sleep, weight and workouts to this server. Any previous token for this user stops working, on every device. The token is shown only once; follow the instructions field in the response. Tell the user to keep it private.",
     inputSchema: { type: "object", properties: {} },
     // Revoking the old token is part of reissuing, not a destructive action.
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -191,6 +191,17 @@ export const TOOLS = [
       await env.DB.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, ?, ?)").bind(await sha256Hex(token), userId, now).run();
       return text(JSON.stringify({
         token,
+        // In the response, not only the tool description: clients may keep an old tools/list (#47 review).
+        instructions:
+          "Ask which the user uses. Android phone: give the token with app_steps only. iPhone with the PT Chris app already installed (a development build): give the token with app_steps too. Other iPhone: give the token with shortcut_steps together with endpoint, method and headers (the PT Chris iPhone app is not released yet, #21). Then give devices_note.",
+        app_steps: [
+          'If the app already has a token, tap "이 기기에서 토큰 지우기" first (the paste box shows only with no token).',
+          'Open the PT Chris app, paste the whole token, and tap "저장".',
+          "If Health Connect is missing or outdated, install or update it from the Play Store.",
+          "Samsung Health users: in Samsung Health > Settings > Health Connect, turn sync on, so Samsung Health data reaches the app.",
+          'Tap "지금 동기화" and allow the health permissions it asks for.',
+        ],
+        devices_note: "One account has one token. Every device that sends data (the app on each phone, an iPhone Shortcut) must use this same token; any previous token stopped working just now.",
         endpoint: `${origin}/ingest/health`,
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -200,7 +211,7 @@ export const TOOLS = [
         // Workouts may be sent without date. Same external_id again updates that workout.
         workouts_example: { workouts: [{ external_id: "source record id", type: "running", start_at: "ISO time", end_at: "ISO time", distance_km: 5.2, energy_kcal: 320, source_app: "Nike Run Club" }] },
         shortcut_steps: [
-          "Shortcuts app > Automation > new Personal Automation > Time of Day (e.g. 09:00, daily) > Run Immediately.",
+          "Shortcuts app > Automation > new Personal Automation > App (e.g. KakaoTalk) is Opened > Run Immediately. Not a time of day: iOS protects Health data while the phone is locked, so a timed run can fail.",
           "Find Health Samples: Steps, start date is yesterday; then Calculate Statistics > Sum.",
           "Find Health Samples: Sleep Analysis for last night; sum the asleep durations in hours.",
           "Find Health Samples: Weight, sort latest first, limit 1 (optional; also send its date as weight_date).",
@@ -214,7 +225,7 @@ export const TOOLS = [
   {
     name: "get_health_history",
     scope: "mcp:read",
-    description: "List the user's daily Apple Health records sent by the iPhone Shortcut (steps, sleep hours, weight) for the last N days (default 30, max 365), oldest first. Empty if the Shortcut isn't set up; suggest link_health.",
+    description: "List the user's daily health records sent by the PT Chris app (Health Connect / Apple Health) or an iPhone Shortcut (steps, sleep hours, weight) for the last N days (default 30, max 365), oldest first. Empty if nothing has been sent; suggest link_health.",
     inputSchema: { type: "object", properties: { days: { type: "integer", minimum: 1, maximum: 365 } } },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {

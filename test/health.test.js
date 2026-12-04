@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
@@ -62,6 +63,36 @@ test("link_health: reissue doesn't touch another user's token", async () => {
   const other = await link(db, "u2");
   await link(db, "u1");
   assert.equal((await ingest(db, other.token)).status, 200);
+});
+// #47: app users (Android Health Connect / iPhone app) got only iPhone Shortcut steps.
+test("link_health: the response itself says which steps to give (clients may hold an old tool description)", async () => {
+  const db = memDb();
+  const r = await link(db);
+  const keys = Object.keys(r);
+  assert.deepEqual(keys.slice(0, 2), ["token", "instructions"]);
+  assert.match(r.instructions, /Android.*app_steps/s);
+  assert.match(r.instructions, /iPhone.*shortcut_steps/s); // the iPhone app isn't released yet (#21)
+  assert.match(r.instructions, /endpoint.*method.*headers/s); // shortcut_steps refer to them
+  assert.match(r.instructions, /development build.*app_steps/s); // the owner's own iPhone app build (#19)
+  for (const key of r.instructions.match(/\b[a-z]+_[a-z_]+\b|\b(endpoint|method|headers)\b/g)) assert.ok(key in r, `instructions names ${key}`);
+  assert.ok(keys.indexOf("app_steps") < keys.indexOf("shortcut_steps"));
+});
+test("link_health: app steps use the app's own button labels and setup hints", async () => {
+  const r = await link(memDb());
+  const steps = r.app_steps.join(" ");
+  const app = readFileSync(new URL("../app/App.js", import.meta.url), "utf8");
+  for (const label of steps.match(/"[^"]+"/g)) assert.ok(app.includes(label.slice(1, -1)), `${label} is a label in app/App.js`);
+  assert.match(r.app_steps[0], /already has a token.*"이 기기에서 토큰 지우기"/); // the paste box only shows with no token
+  assert.match(steps, /Samsung Health/);
+  assert.match(steps, /Health Connect.*Play Store/s);
+  assert.match(r.devices_note, /same token/i);
+  assert.match(r.devices_note, /any previous token/i); // also true for a first-time user
+});
+test("link_health: the Shortcut uses an app-open trigger, not a time of day", async () => {
+  const r = await link(memDb());
+  assert.match(r.shortcut_steps[0], /App.*is Opened/);
+  assert.doesNotMatch(r.shortcut_steps[0], /> Time of Day/);
+  assert.match(r.shortcut_steps[0], /protects Health data while/);
 });
 test("link_health needs mcp:write", async () => {
   const db = memDb();
