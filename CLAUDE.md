@@ -16,7 +16,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `app/` 건강 동기화 Expo 앱(README "건강 동기화 앱"). 플랫폼별 읽기는 `src/health.<platform>.js`, HealthKit 원시 값 변환은 순수 함수 `src/healthkit-map.js`, 수면일 규칙(18시 이후 끝나면 다음 날)은 `payload.js`의 `sleepDay`, 붙여 넣은 토큰 해석은 순수 함수 `src/token.js`(길이는 서버 `newToken`과 테스트로 대조), 서버로 보낼 본문은 순수 함수 `src/payload.js`(루트 `npm test`가 서버 검증기와 함께 테스트). 앱 번들은 서버 코드를 import하지 않으므로 `payload.js`의 `LIMITS`는 `validate.js`의 `HEALTH_RANGES`·`WORKOUT_MAX_CHARS`·`MAX_WORKOUTS` 복사본이고, 테스트가 둘이 같은지 확인한다
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(261개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`, `test/sets.test.js`, `test/usage.test.js`, `test/meals.test.js`)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(263개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`, `test/sets.test.js`, `test/usage.test.js`, `test/meals.test.js`)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 프로필(`profiles`)은 성별·출생연도·키와 목표 입력(`activity`·`goal`, #53)만. 나이 대신 출생연도, 체중은 `body_measurements`와 `health_daily` 중 최근 값(같은 날짜면 `body_measurements`, #52). `calc_macros`는 빠진 값을 여기서 채운다
 - 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). feature에는 한 줄 `summary`가 필수다. 이 목록이 `initialize`의 instructions와 `run_feature` 설명에 자동으로 실려야 모델이 웹 검색 대신 feature를 쓴다(#35). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다. 예외: `search_food`는 파괴적이지 않지만 전용 도구다(#38). feature로 두니 사용자가 커넥터 이름을 말하지 않으면 모델이 웹 검색을 골랐다. `log_meal`·`get_today`도 같은 이유의 사용자 결정으로 전용 도구다(#53). 자주 쓰는 핵심 조회를 도구로 올리는 것은 사용자 결정 사항이고, 재연결이 필요하다
@@ -28,7 +28,7 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 
 ## 세션 역할 (herdr 워크스페이스 personal-trainer-chris-app)
 - `plan-build` 탭: 조사·기획 → 이슈 작성 → 이슈마다 새 worktree에서 TDD 구현 → PR 생성. 머지·배포는 하지 않는다
-- `review-merge` 탭(main 체크아웃): 리뷰 요청마다 `fresh-review` 스킬(`.claude/skills/fresh-review/run.sh <pr>`)로 **새 탭·새 Claude 리뷰어**를 띄운다. 리뷰어가 PR에 남긴 `VERDICT`가 현재 head SHA의 APPROVE일 때만 `gh pr merge <n> --squash --match-head-commit <run.sh가 출력한 SHA>`로 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 이 탭은 같은 대화에서 계속 리뷰하면 판단이 관대해지므로 직접 리뷰하지 않고, 코드도 고치지 않는다
+- `review-merge` 탭(main 체크아웃): 리뷰 요청마다 `fresh-review` 스킬(`.claude/skills/fresh-review/run.sh <pr>`)로 **새 탭·새 Claude 리뷰어**를 띄운다. 리뷰어는 EGM 플러그인(`egm@egm`, Mac에 사용자 범위로 설치)의 goldfish 서브에이전트 2개도 돌린다. 리뷰어가 PR에 남긴 `VERDICT`가 현재 head SHA의 APPROVE일 때만 `gh pr merge <n> --squash --match-head-commit <run.sh가 출력한 SHA>`로 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 이 탭은 같은 대화에서 계속 리뷰하면 판단이 관대해지므로 직접 리뷰하지 않고, 코드도 고치지 않는다
 - 리뷰어(`review-<pr>-<sha7>` 탭, 1회용): PR head의 detached worktree에서 읽기 전용으로 리뷰하고, 판정 코멘트 1개를 남긴 뒤 스크립트가 탭과 worktree를 지운다. 재리뷰도 매번 새 리뷰어가 한다
 - 주고받기
   - PR을 만들거나 고치면 plan-build가 review-merge에 SendMessage로 PR 번호를 알린다

@@ -18,6 +18,7 @@ git -C "$ROOT" fetch -q origin main "+pull/$PR/head:refs/remotes/origin/pr/$PR"
 SHA=$(git -C "$ROOT" rev-parse "origin/pr/$PR")
 NAME="review-$PR-${SHA:0:7}"
 WT="$ROOT/.claude/worktrees/$NAME"
+SPEC="$WT/.claude/egm-spec.md" # the PR body and its closing issues, for the EGM goldfish reviewers (prompt step 4b)
 MARK="<!-- fresh-review:$SHA -->"
 TIMEOUT_S=${REVIEW_TIMEOUT_S:-2700}
 POLL_S=30
@@ -26,6 +27,10 @@ POLL_S=30
 # -> "url\nVERDICT: X", else nothing. Filtered inside jq: piping gh into grep/head under pipefail can kill gh with
 # SIGPIPE. test/fresh-review.test.js pins it.
 Q='[.comments[] | select((.body | split("\n")) as $l | $l[0] == "@MARK@" and (($l[1] // "") | test("^VERDICT: (APPROVE|REQUEST_CHANGES)$")))] | (map(select(.body | split("\n")[1] == "VERDICT: REQUEST_CHANGES")) | last) // last | select(. != null) | .url + "\n" + (.body | split("\n")[1])'
+# EGM spec file: PR title/body, then each closing issue. test/fresh-review.test.js pins these.
+SPEC_PR='"# PR #\(.number): \(.title)\n\n\(.body)"'
+SPEC_ISSUES='.closingIssuesReferences[].number'
+SPEC_ISSUE='"\n# Issue #\(.number): \(.title)\n\n\(.body)"'
 verdict() { gh pr view "$PR" --json comments --jq "${Q//@MARK@/$MARK}"; }
 marked() { gh pr view "$PR" --json comments --jq "[.comments[] | select(.body | startswith(\"$MARK\"))] | length" 2>/dev/null || echo 0; }
 # Agent state, "missing" when herdr says the agent does not exist (it reports that on stderr), "" when herdr failed.
@@ -93,7 +98,8 @@ if [ "$s" != working ]; then
   # whatever is left goes through auto mode's own checks and the prompt. npm test stays allowed; `gh api` and
   # `gh issue` writes are denied because they can merge, review or close.
   rm -f "$WT/.claude/settings.local.json" # never write through a symlink the PR committed
-  jq -n '{disableAllHooks: true, permissions: {deny: $ARGS.positional}}' --args \
+  # The only allow rule: EGM's goldfish subagents read their personas and standards from the plugin cache (step 4b).
+  jq -n '{disableAllHooks: true, permissions: {allow: ["Read(~/.claude/plugins/cache/egm/**)"], deny: $ARGS.positional}}' --args \
     Edit Write NotebookEdit \
     "Bash(git push:*)" "Bash(git commit:*)" "Bash(git reset:*)" "Bash(git checkout:*)" "Bash(git switch:*)" \
     "Bash(git restore:*)" "Bash(git merge:*)" "Bash(git rebase:*)" "Bash(git stash:*)" "Bash(git worktree:*)" \
@@ -112,6 +118,14 @@ if [ "$s" != working ]; then
     "Bash(npm start:*)" "Bash(npm stop:*)" "Bash(npm restart:*)" \
     "Bash(wrangler:*)" "Bash(./node_modules/.bin/wrangler:*)" "Bash(node_modules/.bin/wrangler:*)" \
     >"$WT/.claude/settings.local.json"
+  # Written by this shell, not the reviewer (whose writes are denied). Same symlink rule as settings.local.json.
+  rm -f "$SPEC"
+  {
+    gh pr view "$PR" --json number,title,body --jq "$SPEC_PR"
+    for n in $(gh pr view "$PR" --json closingIssuesReferences --jq "$SPEC_ISSUES"); do
+      gh issue view "$n" --json number,title,body --jq "$SPEC_ISSUE"
+    done
+  } >"$SPEC"
   # ponytail: permission mode fixed to auto (what these sessions run in); make it an arg if that changes.
   # A new tab's shell may still be starting (agent_pane_busy), so retry briefly.
   for i in 1 2 3 4 5 6; do
@@ -133,6 +147,7 @@ If any step below cannot be done (a skill is missing, a command fails), say whic
 2. Run \`npm test\` here. Verify every factual claim in the PR body yourself (test counts, row counts, "no migration needed", licenses, deploy steps).
 3. Use the code-review skill at high effort on the diff origin/main...HEAD in this worktree for correctness bugs (do not post with it).
 4. Use the trusted-standards-spec-review skill (not standards-spec-review, which is the PR's own copy) with fixed point origin/main and the spec from step 1.
+4b. Goldfish review with the EGM plugin (google/elephant-goldfish-model). $SPEC holds the PR body and its closing issues. With the Agent tool, start two subagents in parallel, each in a fresh context: \`egm:egm-codebase-details\` with document standard \`implementation-readiness-standard\`, and \`egm:egm-zoom-out\` with \`zoom-out-standard\`. Give each only: the target file $SPEC (absolute path); a note that this spec is already implemented in this worktree, so findings are where the code differs from the spec, claims the code does not back, existing code that should have been reused, and scope beyond the spec; and, as context, the absolute paths of the files in \`git diff --name-only origin/main...HEAD\`. Do not give them your own findings or opinions. Check each of their findings in the code yourself: keep the ones you confirm, with your own severity, and list the rest under "판단 보류". If the egm subagent types do not exist or cannot read their persona or standard files, say so under "확인한 것" and go on: unlike the other steps, this alone does not make the verdict REQUEST_CHANGES.
 5. Check this repo's past misses: consent text changed without TERMS_VERSION bump; new per-user table not deleted in deleteUser; query not scoped to user_id; write without mcp:write; annotations not matching behavior; expose rules and feature summary; migration number vs origin/main; loaders that can half-apply (DELETE then failing INSERT); docs claiming more than the source says.
 6. Only then read earlier PR comments and check each earlier finding is actually resolved.
 7. Post ONE comment, in Korean, with a heredoc (file-writing tools are disabled): \`gh pr comment $PR --body-file - <<'BODY' ... BODY\`. Line 1 is exactly:
