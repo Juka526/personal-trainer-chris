@@ -14,6 +14,9 @@ export const weightView = () => page({
 .chart .raw { fill: none; stroke: var(--text3); stroke-width: 1; }
 .chart .avg { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .dot { fill: var(--accent); }
+.chart { touch-action: pan-y; cursor: crosshair; -webkit-user-select: none; user-select: none; }
+.chart .cross { stroke: var(--text2); stroke-width: 0.5; }
+.chart .pick { fill: var(--bg); stroke: var(--text); stroke-width: 1.5; }
 .chart text { fill: var(--text3); font-size: 11px; font-variant-numeric: tabular-nums; }
 `,
   body: `${SKELETON}
@@ -36,10 +39,21 @@ view.onResult = (d) => {
   $("#main").hidden = false;
   const vals = pts.map((p) => p[1]), avg = movingAvg(vals, d.groups ? 1 : 7);
   const first = pts[0], last = pts[pts.length - 1];
-  $("#latest").innerHTML = "";
-  $("#latest").append(fmt(last[1], 1), el("small", null, "kg"));
   const diff = Math.round((last[1] - first[1]) * 10) / 10;
-  $("#change").textContent = pts.length > 1 ? signed(diff) + "kg · " + md(first[0]) + "부터" : md(last[0]);
+  const label = (k) => d.groups ? k : md(k);
+  // Like a stock chart: the header shows the latest weight, or the touched point while a finger or cursor is on the chart.
+  const head = (i) => {
+    $("#latest").innerHTML = "";
+    if (i < 0) {
+      $("#latest").append(fmt(last[1], 1), el("small", null, "kg"));
+      $("#change").textContent = pts.length > 1 ? signed(diff) + "kg · " + label(first[0]) + "부터" : label(last[0]);
+    } else {
+      $("#latest").append(fmt(pts[i][1], 1), el("small", null, "kg"));
+      const dd = Math.round((pts[i][1] - first[1]) * 10) / 10;
+      $("#change").textContent = label(pts[i][0]) + (i ? " · " + signed(dd) + "kg" : "");
+    }
+  };
+  head(-1);
   if (d.devices.length > 1) { $("#device").hidden = false; $("#device").textContent = device || "기기 미지정"; }
   const W = 320, H = 160, P = 12, lo = Math.floor(Math.min(...vals) - 0.5), hi = Math.ceil(Math.max(...vals) + 0.5);
   const svg = $("#chart"), ns = "http://www.w3.org/2000/svg";
@@ -54,6 +68,22 @@ view.onResult = (d) => {
   add("path", { class: "avg", d: linePath(avg, plotW, H, P, [lo, hi]) });
   const lastY = P + ((hi - avg[avg.length - 1]) * (H - 2 * P)) / (hi - lo);
   add("circle", { class: "dot", cx: pts.length === 1 ? plotW / 2 : plotW - P, cy: lastY, r: 3 });
+  const yOf = (v) => P + ((hi - v) * (H - 2 * P)) / (hi - lo);
+  const xOf = (i) => (pts.length === 1 ? plotW / 2 : P + (i * (plotW - 2 * P)) / (pts.length - 1));
+  const cross = add("line", { class: "cross", y1: 0, y2: H, visibility: "hidden" });
+  const pick = add("circle", { class: "pick", r: 4, visibility: "hidden" });
+  const at = (e) => {
+    const r = svg.getBoundingClientRect();
+    const i = nearestIndex(((e.clientX - r.left) * W) / r.width, pts.length, plotW, P);
+    for (const n of [cross, pick]) n.setAttribute("visibility", "visible");
+    cross.setAttribute("x1", xOf(i)); cross.setAttribute("x2", xOf(i));
+    pick.setAttribute("cx", xOf(i)); pick.setAttribute("cy", yOf(pts[i][1]));
+    head(i);
+  };
+  const off = () => { for (const n of [cross, pick]) n.setAttribute("visibility", "hidden"); head(-1); };
+  svg.addEventListener("pointerdown", at);
+  svg.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || e.buttons || e.pressure) at(e); });
+  for (const t of ["pointerleave", "pointerup", "pointercancel"]) svg.addEventListener(t, off);
 };
 `,
 });

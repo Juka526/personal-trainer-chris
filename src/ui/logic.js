@@ -54,3 +54,11 @@ export function sayToday(today) {
     : "아직 기록한 근력 운동이 없어요.";
   return `${food} ${lift}`;
 }
+
+// Index of the point nearest to x on a linePath(values, w, h, pad) chart with n points; -1 when empty.
+export function nearestIndex(x, n, w, pad) {
+  if (n < 1) return -1;
+  if (n === 1) return 0;
+  const i = Math.round(((x - pad) * (n - 1)) / (w - 2 * pad));
+  return Math.min(n - 1, Math.max(0, i));
+}

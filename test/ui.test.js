@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
 import { UI_MIME, UI_RESOURCES } from "../src/ui/index.js";
-import { movingAvg, linePath, stepValue, setsArgs, sayToday, saySets } from "../src/ui/logic.js";
+import { movingAvg, linePath, stepValue, setsArgs, sayToday, saySets, nearestIndex } from "../src/ui/logic.js";
 import { seoulDate } from "../src/lib/validate.js";
 import { d1 } from "./d1.js";
 
@@ -173,4 +173,22 @@ test("saySets / sayToday: one short Korean sentence, fine to read aloud", () => 
     "오늘 기록한 식사는 0kcal예요. 아직 기록한 근력 운동이 없어요.");
   assert.equal(sayToday({ meals: { total: { kcal: 2300 }, remaining: { kcal: -300 } }, last_sets: null }),
     "오늘 2300kcal 먹어서 목표보다 300kcal 많아요. 아직 기록한 근력 운동이 없어요.");
+});
+
+test("nearestIndex: the point under the finger, matching linePath's x positions, clamped to the ends", () => {
+  // 5 points over w=100 with pad 10 sit at x = 10, 30, 50, 70, 90
+  assert.equal(nearestIndex(10, 5, 100, 10), 0);
+  assert.equal(nearestIndex(39, 5, 100, 10), 1);
+  assert.equal(nearestIndex(41, 5, 100, 10), 2);
+  assert.equal(nearestIndex(-20, 5, 100, 10), 0);
+  assert.equal(nearestIndex(500, 5, 100, 10), 4);
+  assert.equal(nearestIndex(77, 1, 100, 10), 0);
+  assert.equal(nearestIndex(50, 0, 100, 10), -1);
+});
+
+test("weight view scrubs: pointer events on the chart, a crosshair, and the figure shows the touched date and kg", () => {
+  const html = UI_RESOURCES.get(URIS.get_body_history).html();
+  assert.match(html, /pointermove/);
+  assert.match(html, /nearestIndex/);
+  assert.match(html, /id="cross"|class: "cross"/);
 });
