@@ -3,6 +3,7 @@ import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
+import { coachingStatus } from "./coaching.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -735,6 +736,43 @@ export const TOOLS = [
       ).bind(userId, since, like, MAX_ROWS + 1).all();
       if (results.length > MAX_ROWS) return text(`too_many_rows: more than ${MAX_ROWS} rows. Use a smaller days or an exercise filter.`, true);
       return text(JSON.stringify(results));
+    },
+  },
+  {
+    name: "get_coaching_status",
+    scope: "mcp:read",
+    expose: "feature",
+    summary: "coaching check: training load, strength progress, recovery, weight vs goal and protein, with signals",
+    description:
+      "The coaching check for '요즘 내 운동 어때?', '이번 주 더 해도 돼?', '정체기야?' or before adjusting a plan. One call computes from the user's own data: load (workout minutes last 7 days vs weekly average of 28 days = acwr, flag low/ok/high/spike/no_data), strength (best estimated 1RM per exercise, last 14 days vs the 14 before; best reps for bodyweight), recovery (days since last session, active days, 7-day sleep if synced), body (14-day weight change vs saved goal), nutrition (last 7 logged days vs target). `signals` are the server's judgements with a Korean message: base advice on them and the numbers, do not contradict them, and say which data is missing instead of guessing. Pass on the disclaimer when giving training or diet changes.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(_args, { env, userId }) {
+      const db = env.DB, now = new Date(), today = seoulDate(now);
+      const from = seoulDate(new Date(now.getTime() - 27 * 86400000));
+      // Workouts are UTC instants; the user's local date is UTC+9 (seoulDate).
+      const { results: workouts } = await db.prepare(
+        `SELECT type, date(start_at, '+9 hours') AS date, CAST(ROUND((julianday(end_at) - julianday(start_at)) * 1440) AS INTEGER) AS duration_min
+         FROM workouts WHERE user_id = ? AND date(start_at, '+9 hours') >= ? ORDER BY start_at`,
+      ).bind(userId, from).all();
+      const { results: sets } = await db.prepare(
+        "SELECT date, exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date >= ? ORDER BY date, id LIMIT ?",
+      ).bind(userId, from, MAX_ROWS).all();
+      // The last session may be older than the window: needed for days_since_last_session.
+      const last = await db.prepare(
+        `SELECT MAX(d) AS d FROM (SELECT MAX(date(start_at, '+9 hours')) AS d FROM workouts WHERE user_id = ?1
+         UNION ALL SELECT MAX(date) FROM strength_sets WHERE user_id = ?1)`,
+      ).bind(userId).first();
+      const { results: sleep } = await db.prepare("SELECT date, sleep_hours FROM health_daily WHERE user_id = ? AND date >= ? AND sleep_hours IS NOT NULL")
+        .bind(userId, from).all();
+      const { results: meals } = await db.prepare(
+        "SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM meal_logs WHERE user_id = ? AND date >= ? GROUP BY date",
+      ).bind(userId, from).all();
+      const weights = await weightPoints(db, userId, from);
+      const m = await macroInput(db, userId);
+      let target = null;
+      if (!m.missing.length) try { target = calcMacros(m.input); } catch {}
+      return text(JSON.stringify(coachingStatus({ today, workouts, sets, sleep, weights, meals, goal: m.input.goal ?? null, target, last_session_date: last?.d ?? null })));
     },
   },
   {

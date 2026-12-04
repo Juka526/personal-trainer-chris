@@ -1,0 +1,107 @@
+// #83: coaching numbers and signals, computed here so every chat gets the same judgement.
+// The chat model (Claude/ChatGPT) turns them into advice; the server runs no LLM.
+// Pure: no DB, no clock. Dates are the user's local YYYY-MM-DD; `today` is passed in.
+
+const round1 = (x) => Math.round(x * 10) / 10;
+const round2 = (x) => Math.round(x * 100) / 100;
+const dayNum = (d) => Date.parse(d + "T00:00:00Z") / 86400000;
+const age = (today, d) => dayNum(today) - dayNum(d); // 0 = today
+const within = (today, d, from, to) => { const a = age(today, d); return a >= from && a <= to; };
+
+// Epley estimated 1RM; 1 rep is the weight itself.
+export const e1rm = (weight_kg, reps) => (reps === 1 ? weight_kg : round1(weight_kg * (1 + reps / 30)));
+
+// Acute:chronic workload ratio bands (Gabbett 2016): under 0.8 detraining, 0.8-1.3 sweet spot, over 1.5 injury risk.
+export const acwrFlag = (acwr) => (acwr === null ? "no_data" : acwr < 0.8 ? "low" : acwr <= 1.3 ? "ok" : acwr <= 1.5 ? "high" : "spike");
+
+const MESSAGES = {
+  load_spike: "최근 7일 운동량이 4주 평균의 1.5배를 넘었어요. 부상 위험이 커지는 구간이라 이번 주는 강도나 시간을 줄이는 게 좋아요.",
+  load_high: "최근 7일 운동량이 4주 평균보다 많이 늘었어요(1.3~1.5배). 더 늘리기보다 지금 수준을 유지하세요.",
+  load_low: "최근 7일 운동량이 4주 평균보다 많이 줄었어요. 체력 유지를 위해 가볍게라도 다시 시작해 보세요.",
+  no_rest_7d: "7일 연속 운동했어요. 회복을 위해 하루는 쉬거나 아주 가볍게 하세요.",
+  inactive_7d: "마지막 운동 뒤 7일 이상 지났어요. 짧은 운동으로 다시 시작해 보세요.",
+  short_sleep: "최근 평균 수면이 6시간 미만이에요. 수면이 부족한 날은 고강도 운동을 줄이세요.",
+  strength_progress: "최근 2주 추정 1RM이 그 전 2주보다 올랐어요.",
+  weight_off_goal: "최근 2주 체중 변화가 목표와 반대 방향이에요. 식사량을 점검해 보세요.",
+  low_protein: "최근 식사 기록의 단백질이 목표의 80%에 못 미쳐요.",
+};
+
+// last_session_date: newest session date overall (may be older than the given rows).
+export function coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target, last_session_date = null }) {
+  // --- load: minutes of synced workouts. Strength sets have no duration, so they count as sessions only.
+  const w28 = workouts.filter((w) => within(today, w.date, 0, 27));
+  const w7 = w28.filter((w) => within(today, w.date, 0, 6));
+  const sum = (ws) => ws.reduce((t, w) => t + (w.duration_min ?? 0), 0);
+  const last7 = sum(w7), weekly = sum(w28) / 4;
+  const acwr = weekly > 0 ? round2(last7 / weekly) : null;
+  const byType = new Map();
+  for (const w of w7) {
+    const t = byType.get(w.type) ?? { type: w.type, minutes: 0, count: 0 };
+    t.minutes += w.duration_min ?? 0; t.count += 1; byType.set(w.type, t);
+  }
+  const load = {
+    last_7d_min: last7, weekly_avg_28d_min: round1(weekly), acwr, flag: acwrFlag(acwr), sessions_7d: w7.length,
+    by_type_7d: [...byType.values()].sort((a, b) => b.minutes - a.minutes),
+  };
+
+  // --- strength: best e1RM (or reps for bodyweight) in the last 14 days vs the 14 before, per exercise.
+  const per = new Map();
+  const bump = (x, k, v) => { x[k] = Math.max(x[k] ?? 0, v); };
+  for (const s of sets) {
+    const a = age(today, s.date);
+    if (a < 0 || a > 27) continue;
+    const x = per.get(s.exercise) ?? { exercise: s.exercise, last_date: s.date };
+    const when = a <= 13 ? "recent" : "prev";
+    if (s.weight_kg === 0) bump(x, `${when}_reps`, s.reps);
+    else bump(x, `${when}_e1rm`, s.reps === 1 ? s.weight_kg : s.weight_kg * (1 + s.reps / 30));
+    if (s.date > x.last_date) x.last_date = s.date;
+    per.set(s.exercise, x);
+  }
+  const r1 = (v) => (v === undefined ? null : round1(v));
+  // Any weighted row makes it a weighted exercise (e1RM); only bodyweight rows: best reps.
+  const exercises = [...per.values()].map((x) => (x.recent_e1rm === undefined && x.prev_e1rm === undefined
+    ? { exercise: x.exercise, best_reps_14d: x.recent_reps ?? null, best_reps_prev_14d: x.prev_reps ?? null, last_date: x.last_date }
+    : { exercise: x.exercise, best_e1rm_14d: r1(x.recent_e1rm), best_e1rm_prev_14d: r1(x.prev_e1rm),
+        change_pct: x.recent_e1rm !== undefined && x.prev_e1rm ? round1((x.recent_e1rm / x.prev_e1rm - 1) * 100) : null, last_date: x.last_date }))
+    .sort((a, b) => b.last_date.localeCompare(a.last_date) || a.exercise.localeCompare(b.exercise));
+  const vol = (from, to) => sets.filter((s) => within(today, s.date, from, to)).reduce((t, s) => t + s.weight_kg * s.reps * (s.sets ?? 1), 0);
+  const strength = { volume_7d_kg: round1(vol(0, 6)), volume_prev_7d_kg: round1(vol(7, 13)), exercises };
+
+  // --- recovery
+  const sessionDays = new Set([...workouts.map((w) => w.date), ...sets.map((s) => s.date)].filter((d) => age(today, d) >= 0));
+  const lastSession = [...sessionDays, ...(last_session_date && age(today, last_session_date) >= 0 ? [last_session_date] : [])].sort().at(-1) ?? null;
+  const nights = sleep.filter((s) => s.sleep_hours != null && within(today, s.date, 0, 6));
+  const recovery = {
+    days_since_last_session: lastSession === null ? null : age(today, lastSession),
+    active_days_7d: [...sessionDays].filter((d) => age(today, d) <= 6).length,
+    sleep_avg_7d_h: nights.length ? round1(nights.reduce((t, s) => t + s.sleep_hours, 0) / nights.length) : null,
+    sleep_nights_7d: nights.length,
+  };
+
+  // --- body and nutrition
+  const w14 = weights.filter((w) => within(today, w.date, 0, 13)).sort((a, b) => a.date.localeCompare(b.date));
+  const body = { goal, weight_change_14d_kg: w14.length >= 2 ? round1(w14.at(-1).weight_kg - w14[0].weight_kg) : null };
+  const m7 = meals.filter((m) => within(today, m.date, 0, 6));
+  const mavg = (k) => (m7.length ? round1(m7.reduce((t, m) => t + (m[k] ?? 0), 0) / m7.length) : null);
+  const nutrition = { days_logged_7d: m7.length, avg_kcal: mavg("kcal"), avg_protein_g: mavg("protein_g"),
+    target_kcal: target?.kcal ?? null, target_protein_g: target?.protein_g ?? null };
+
+  // --- signals
+  const sig = [];
+  if (load.flag === "spike") sig.push("load_spike");
+  else if (load.flag === "high") sig.push("load_high");
+  else if (load.flag === "low") sig.push("load_low");
+  if (recovery.active_days_7d >= 7) sig.push("no_rest_7d");
+  if (recovery.days_since_last_session !== null && recovery.days_since_last_session >= 7) sig.push("inactive_7d");
+  if (recovery.sleep_nights_7d >= 3 && recovery.sleep_avg_7d_h < 6) sig.push("short_sleep");
+  if (exercises.some((x) => x.change_pct > 0)) sig.push("strength_progress");
+  const dw = body.weight_change_14d_kg;
+  if (dw !== null && ((goal === "cut" && dw >= 0.5) || (goal === "bulk" && dw <= -0.5))) sig.push("weight_off_goal");
+  if (nutrition.days_logged_7d >= 3 && nutrition.target_protein_g && nutrition.avg_protein_g < 0.8 * nutrition.target_protein_g) sig.push("low_protein");
+
+  return {
+    date: today, load, strength, recovery, body, nutrition,
+    signals: sig.map((code) => ({ code, message: MESSAGES[code] })),
+    disclaimer: "운동·식단 참고용 추정치이며 의료 조언이 아닙니다. 통증이나 질환이 있으면 전문가와 상의하세요.",
+  };
+}

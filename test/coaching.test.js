@@ -1,0 +1,146 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { handleMcp } from "../src/mcp/server.js";
+import { coachingStatus, e1rm, acwrFlag } from "../src/mcp/coaching.js";
+import { d1 } from "./d1.js";
+
+// #83: get_coaching_status. Numbers and signals are computed on the server; the chat model coaches from them.
+const TODAY = "2026-12-05";
+const ago = (n, d = TODAY) => new Date(Date.parse(d + "T00:00:00Z") - n * 86400000).toISOString().slice(0, 10);
+const run = (dateStr, min, type = "running") => ({ type, date: dateStr, duration_min: min });
+const codes = (s) => s.signals.map((x) => x.code);
+const empty = { today: TODAY, workouts: [], sets: [], sleep: [], weights: [], meals: [], goal: null, target: null };
+
+test("e1rm is Epley, and 1 rep is the weight itself", () => {
+  assert.equal(e1rm(100, 1), 100);
+  assert.equal(e1rm(100, 5), 116.7);
+  assert.equal(e1rm(0, 20), 0);
+});
+
+test("acwr flag boundaries", () => {
+  assert.equal(acwrFlag(null), "no_data");
+  assert.equal(acwrFlag(0.79), "low");
+  assert.equal(acwrFlag(0.8), "ok");
+  assert.equal(acwrFlag(1.3), "ok");
+  assert.equal(acwrFlag(1.31), "high");
+  assert.equal(acwrFlag(1.5), "high");
+  assert.equal(acwrFlag(1.51), "spike");
+});
+
+test("no data: no_data load, no signals except inactive is not claimed without any history", () => {
+  const s = coachingStatus(empty);
+  assert.equal(s.load.flag, "no_data");
+  assert.equal(s.load.acwr, null);
+  assert.equal(s.recovery.days_since_last_session, null);
+  assert.deepEqual(s.signals, []);
+  assert.match(s.disclaimer, /의료/);
+});
+
+test("load: acute 7 days vs weekly average of 28 days; a spike is flagged", () => {
+  // 3 weeks before: 60 min per week. Last 7 days: 200 min.
+  const workouts = [run(ago(20), 60), run(ago(14), 60), run(ago(9), 60), run(ago(1), 100), run(ago(0), 100)];
+  const s = coachingStatus({ ...empty, workouts });
+  assert.equal(s.load.last_7d_min, 200);
+  assert.equal(s.load.weekly_avg_28d_min, 95); // 380 / 4
+  assert.equal(s.load.acwr, 2.11);
+  assert.equal(s.load.flag, "spike");
+  assert.equal(s.load.sessions_7d, 2);
+  assert.deepEqual(s.load.by_type_7d, [{ type: "running", minutes: 200, count: 2 }]);
+  assert.ok(codes(s).includes("load_spike"));
+});
+
+test("load: steady weeks are ok, no load signal", () => {
+  const workouts = [0, 7, 14, 21].flatMap((w) => [run(ago(w + 1), 50), run(ago(w + 3), 50)]);
+  const s = coachingStatus({ ...empty, workouts });
+  assert.equal(s.load.flag, "ok");
+  assert.ok(!codes(s).some((c) => c.startsWith("load_")));
+});
+
+test("recovery: days since last session counts strength sets too; 7 straight days and 7 idle days are signals", () => {
+  const sets = [{ date: ago(2), exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3 }];
+  assert.equal(coachingStatus({ ...empty, sets, workouts: [run(ago(5), 30)] }).recovery.days_since_last_session, 2);
+
+  const daily = [0, 1, 2, 3, 4, 5, 6].map((d) => run(ago(d), 30));
+  assert.ok(codes(coachingStatus({ ...empty, workouts: daily })).includes("no_rest_7d"));
+
+  const idle = coachingStatus({ ...empty, workouts: [run(ago(10), 30)] });
+  assert.equal(idle.recovery.days_since_last_session, 10);
+  assert.ok(codes(idle).includes("inactive_7d"));
+});
+
+test("sleep: average only from nights with data; short sleep needs 3 nights", () => {
+  const two = coachingStatus({ ...empty, sleep: [{ date: ago(1), sleep_hours: 5 }, { date: ago(2), sleep_hours: 5 }] });
+  assert.equal(two.recovery.sleep_avg_7d_h, 5);
+  assert.ok(!codes(two).includes("short_sleep"));
+  const three = coachingStatus({ ...empty, sleep: [1, 2, 3].map((d) => ({ date: ago(d), sleep_hours: 5.5 })) });
+  assert.ok(codes(three).includes("short_sleep"));
+  assert.equal(coachingStatus(empty).recovery.sleep_avg_7d_h, null);
+});
+
+test("strength: best e1RM of the last 14 days vs the 14 before, per exercise", () => {
+  const sets = [
+    { date: ago(20), exercise: "벤치프레스", weight_kg: 60, reps: 5, sets: 3 },
+    { date: ago(3), exercise: "벤치프레스", weight_kg: 65, reps: 5, sets: 3 },
+    { date: ago(3), exercise: "푸시업", weight_kg: 0, reps: 20, sets: 2 },
+  ];
+  const s = coachingStatus({ ...empty, sets });
+  const bench = s.strength.exercises.find((x) => x.exercise === "벤치프레스");
+  assert.deepEqual(bench, { exercise: "벤치프레스", best_e1rm_14d: 75.8, best_e1rm_prev_14d: 70, change_pct: 8.3, last_date: ago(3) });
+  assert.equal(s.strength.volume_7d_kg, 975);
+  assert.ok(codes(s).includes("strength_progress"));
+  // bodyweight exercises: no e1RM, best reps instead
+  assert.deepEqual(s.strength.exercises.find((x) => x.exercise === "푸시업"),
+    { exercise: "푸시업", best_reps_14d: 20, best_reps_prev_14d: null, last_date: ago(3) });
+});
+
+test("body and nutrition: weight moving against the goal, low protein over 3+ logged days", () => {
+  const weights = [{ date: ago(13), weight_kg: 70 }, { date: ago(0), weight_kg: 71 }];
+  const meals = [1, 2, 3].map((d) => ({ date: ago(d), kcal: 2000, protein_g: 80 }));
+  const s = coachingStatus({ ...empty, weights, meals, goal: "cut", target: { kcal: 2000, protein_g: 140 } });
+  assert.equal(s.body.weight_change_14d_kg, 1);
+  assert.equal(s.nutrition.days_logged_7d, 3);
+  assert.equal(s.nutrition.avg_kcal, 2000);
+  assert.equal(s.nutrition.avg_protein_g, 80);
+  assert.ok(codes(s).includes("weight_off_goal"));
+  assert.ok(codes(s).includes("low_protein"));
+  // same weight change with a bulk goal is on track
+  assert.ok(!codes(coachingStatus({ ...empty, weights, goal: "bulk" })).includes("weight_off_goal"));
+});
+
+test("every signal has a Korean message", () => {
+  const s = coachingStatus({ ...empty, workouts: [run(ago(10), 30)] });
+  for (const x of s.signals) assert.match(x.message, /[가-힣]/);
+});
+
+// --- through MCP, with real migrations ---
+const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+const call = async (db, userId) => {
+  const r = (await (await handleMcp(rpc("tools/call", { name: "run_feature", arguments: { name: "get_coaching_status", arguments: {} } }),
+    { env: { DB: db }, userId, scopes: ["mcp:read"] })).json()).result;
+  assert.equal(r.isError, undefined, r.content[0].text);
+  return JSON.parse(r.content[0].text);
+};
+
+test("get_coaching_status is a read-only feature and only sees the caller's data", async () => {
+  const db = d1();
+  for (const id of ["u1", "u2"]) db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES (?, 'google', ?, 'x')").run(id, `s-${id}`);
+  const start = new Date(Date.now() - 3600000).toISOString(), end = new Date().toISOString();
+  db.s.prepare("INSERT INTO workouts (user_id, external_id, type, start_at, end_at, received_at) VALUES ('u2', 'w1', 'running', ?, ?, 'x')").run(start, end);
+  db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES ('u2', '2026-01-01', '스쿼트', 80, 5, 1, 'x')").run();
+  const mine = await call(db, "u1");
+  assert.equal(mine.load.last_7d_min, 0);
+  assert.equal(mine.recovery.days_since_last_session, null);
+  const theirs = await call(db, "u2");
+  assert.equal(theirs.load.last_7d_min, 60);
+  assert.equal(theirs.recovery.days_since_last_session, 0);
+
+  const list = (await (await handleMcp(rpc("tools/call", { name: "list_features", arguments: {} }), { env: { DB: db }, userId: "u1", scopes: ["mcp:read"] })).json()).result;
+  const f = JSON.parse(list.content[0].text).find((x) => x.name === "get_coaching_status");
+  assert.equal(f.readOnly, true);
+});
+
+test("last_session_date older than the rows still gives days since last session", () => {
+  const s = coachingStatus({ ...empty, last_session_date: ago(40) });
+  assert.equal(s.recovery.days_since_last_session, 40);
+  assert.ok(codes(s).includes("inactive_7d"));
+});
