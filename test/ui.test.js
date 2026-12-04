@@ -5,6 +5,8 @@ import { UI_MIME, UI_RESOURCES } from "../src/ui/index.js";
 import { movingAvg, linePath, stepValue, saveBatches, sayToday, saySets, nearestIndex, planRows, seoulToday, profileGaps, profileSave } from "../src/ui/logic.js";
 import { seoulDate, validateSets, validateProfile, SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS, PROFILE_LIMITS } from "../src/lib/validate.js";
 import { calcMacros } from "../src/mcp/macros.js";
+import { GUIDE } from "../src/ui/guide.js";
+import { TOOLS } from "../src/mcp/tools.js";
 import { d1 } from "./d1.js";
 import { build } from "esbuild";
 import { writeFileSync, mkdtempSync } from "node:fs";
@@ -24,7 +26,7 @@ function setup() {
   return db;
 }
 const URIS = { get_body_history: "ui://pt-chris/weight.html", log_meal: "ui://pt-chris/meal.html", get_today: "ui://pt-chris/today.html",
-  get_profile: "ui://pt-chris/profile.html" };
+  get_profile: "ui://pt-chris/profile.html", list_features: "ui://pt-chris/guide.html" };
 
 // --- server wiring ---
 test("initialize advertises resources next to tools", async () => {
@@ -367,4 +369,37 @@ test("a complete profile folds the card into one line that opens on tap", () => 
   assert.match(html, /id="fold"/);
   assert.match(html, /aria-expanded/);
   assert.match(html, /const folded = !gaps && !open\.length && !expanded/);
+});
+
+// --- #80: guide card with try-it buttons ---
+test("guide covers every non-destructive tool and feature once, no deletes, no gateways, each with a Korean prompt", () => {
+  const items = GUIDE.flatMap((s) => s.items);
+  const names = items.map((i) => i.tool);
+  assert.equal(new Set(names).size, names.length, "each tool once");
+  const want = TOOLS.filter((t) => !t.annotations?.destructiveHint && !["list_features", "run_feature"].includes(t.name)).map((t) => t.name);
+  assert.deepEqual([...names].sort(), [...want].sort());
+  for (const s of GUIDE) assert.ok(s.title && s.items.length, s.title);
+  for (const i of items) {
+    assert.ok(i.title && i.summary && i.prompt, i.tool);
+    assert.match(i.prompt, /[\uac00-\ud7a3]/, i.tool);
+    assert.doesNotMatch(i.prompt + i.summary + i.title, /pt-chris|run_feature|_/, `${i.tool}: plain words only`);
+  }
+});
+
+test("list_features keeps its text (the feature array) and adds the guide as structuredContent", async () => {
+  const r = await call(setup(), "list_features");
+  const text = JSON.parse(r.content[0].text);
+  assert.ok(Array.isArray(text));
+  assert.deepEqual(r.structuredContent, { features: text, guide: GUIDE });
+});
+
+test("guide card sends the example through ui/message and shows it when the host refuses", () => {
+  const html = UI_RESOURCES.get(URIS.list_features).html();
+  assert.match(html, /request\("ui\/message", \{ role: "user", content: \{ type: "text", text: item\.prompt \} \}\)/);
+  assert.match(html, /직접 입력/);
+});
+
+test("instructions send 'what can you do' questions to list_features", async () => {
+  const { instructions } = (await mcp(setup(), "initialize", { protocolVersion: "2025-06-18" })).result;
+  assert.match(instructions, /what pt-chris can do.*list_features/);
 });
