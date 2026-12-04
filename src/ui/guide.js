@@ -27,7 +27,7 @@ export const GUIDE = [
     { tool: "log_body_measurement", title: "체중·인바디 기록", summary: "체중, 골격근량, 체지방을 기록해요. 인바디 사진도 돼요.", prompt: "체중 기록하고 싶어" },
     { tool: "get_body_history", title: "체중 추이", summary: "체중 그래프를 보고 손가락으로 날짜별 값을 확인해요.", prompt: "최근 체중 보여줘" },
     { tool: "get_health_history", title: "걸음·수면", summary: "건강 앱에서 동기화한 걸음 수, 수면, 체중을 봐요.", prompt: "최근 일주일 걸음 수 보여줘" },
-    { tool: "link_health", title: "건강 앱 연결", summary: "애플 건강·헬스 커넥트 데이터를 자동으로 받도록 연결해요. 새로 연결하면 예전 연결은 끊기니, 채팅에서 직접 요청하세요.", prompt: null },
+    { tool: "link_health", title: "건강 앱 연결", summary: "앱이나 단축어가 애플 건강·헬스 커넥트 데이터를 보낼 수 있게 연결 코드를 받아요. 새 코드를 받으면 예전 코드는 모든 기기에서 멈추니, 필요할 때 채팅에서 직접 요청하세요.", prompt: null },
   ] },
   { title: "도움", items: [
     { tool: "submit_inquiry", title: "문의하기", summary: "불편한 점이나 바라는 기능을 남겨요.", prompt: "문의 남기고 싶어" },

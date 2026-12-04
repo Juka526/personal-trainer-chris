@@ -584,7 +584,8 @@ view.onResult = (d) => {
         b.disabled = true;
         try {
           // content is ContentBlock[] in the ext-apps schema (the spec page's example shows one object)
-          const r = await request("ui/message", { role: "user", content: [{ type: "text", text: item.prompt }] });
+          // no timeout: the host may ask the user first, and giving up early would invite a second send
+          const r = await request("ui/message", { role: "user", content: [{ type: "text", text: item.prompt }] }, 0);
           if (r && r.isError) throw new Error("refused");
           b.textContent = "보냈어요"; b.classList.add("sent");
         } catch {
