@@ -3,7 +3,8 @@ import { TOOLS, isFeature, FEATURE_HINT, FEATURE_PREFER, featureCatalog } from "
 // MCP has no onboarding hook, so the server tells the model to ask once. Repeated in tool descriptions
 // because clients may ignore this.
 const INSTRUCTIONS =
-  "At the start of a coaching conversation call get_profile. If any field is missing, ask the user for it (sex, birth year, height) and save it with set_profile before giving plans or macros. calc_macros fills sex, age, height and weight from the saved profile and latest measurement, so don't ask again for values already saved. " + FEATURE_HINT;
+  "At the start of a coaching conversation call get_profile. If any field is missing, ask the user for it (sex, birth year, height) and save it with set_profile before giving plans or macros. calc_macros fills sex, age, height and weight from the saved profile and latest measurement, so don't ask again for values already saved. " +
+  "For calories or nutrients of a Korean food or dish, call search_food instead of web search. When the user says what they ate, save it with log_meal (search_food first for the food_code; only for foods not in the DB, use values found on the web with their source_url). For '오늘 뭐 해?' or a daily check-in, call get_today. " + FEATURE_HINT;
 
 // #52: one usage_events row per call to a known tool, success or not. Name only, never arguments or results.
 // run_feature is recorded as the feature it runs, only when run_feature would run it (isFeature: not a

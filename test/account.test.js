@@ -26,8 +26,9 @@ function seedUser(db, id, lastActive) {
   db.s.prepare("INSERT INTO plans (user_id, kind, content, created_at) VALUES (?, 'workout', 'p', 'x')").run(id);
   db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, '2026-01-01', 'b', 60, 10, 3, 'x')").run(id);
   db.s.prepare("INSERT INTO usage_events (user_id, tool_name, created_at) VALUES (?, 'get_profile', 'x')").run(id);
+  db.s.prepare("INSERT INTO meal_logs (user_id, date, meal_type, food_name, amount, unit, kcal, source, source_url, created_at) VALUES (?, '2026-01-01', 'lunch', 'm', 100, 'g', 100, 'web', 'https://e.x', 'x')").run(id);
 }
-const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans", "strength_sets", "usage_events"];
+const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans", "strength_sets", "usage_events", "meal_logs"];
 const gone = (db, id) => !userRow(db, id) && TABLES.every((t) => count(db, t, id) === 0);
 // usage_events gains a row per tool call (the delete_my_data attempt itself), so >= 1 there.
 const intact = (db, id) => !!userRow(db, id) && TABLES.every((t) => (t === "usage_events" ? count(db, t, id) >= 1 : count(db, t, id) === 1));
@@ -171,6 +172,11 @@ test("consent page lists feature usage records as stored data (#52)", () => {
   assert.match(html, /기능 사용 기록\(어떤 기능을 언제 썼는지, 입력 내용은 제외\)/);
 });
 
+test("consent page lists meal records as stored data (#53)", () => {
+  const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
+  assert.match(html, /채팅으로 기록한 식사/);
+});
+
 test("consent page lists workout records as stored data", () => {
   const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
   assert.match(html, /운동 기록/);
@@ -186,5 +192,5 @@ test("consent page lists sent inquiries as stored data", () => {
 test("consent text is pinned to TERMS_VERSION", () => {
   const html = consentPage({ scope: ["mcp:read", "mcp:write"], clientName: "c", redirectHost: "h" }, "hd");
   const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
-  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-04-usage-events", hash: "b522273856d040fd" });
+  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-04-meals", hash: "6ab45d2188692a2a" });
 });

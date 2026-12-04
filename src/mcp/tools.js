@@ -1,5 +1,5 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS } from "../lib/validate.js";
-import { calcMacros } from "./macros.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS } from "../lib/validate.js";
+import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 
@@ -79,7 +79,7 @@ function summarize(rows, group) {
 // body_measurements (typed or read from a screenshot in chat) or health_daily (Apple Health / Health Connect
 // sync, dated by weight_date when the sync sent one). Same date: body_measurements wins, the user confirmed it (#52).
 async function loadProfile(db, userId) {
-  const p = await db.prepare("SELECT sex, birth_year, height_cm FROM profiles WHERE user_id = ?").bind(userId).first();
+  const p = await db.prepare("SELECT sex, birth_year, height_cm, activity, goal FROM profiles WHERE user_id = ?").bind(userId).first();
   const m = await db.prepare(
     `SELECT weight_kg, date FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL
      ORDER BY date DESC, measured_at DESC, id DESC LIMIT 1`,
@@ -91,11 +91,61 @@ async function loadProfile(db, userId) {
   const w = h && (!m || h.date > m.date) ? { ...h, source: "health_sync" } : m ? { ...m, source: "body_measurement" } : null;
   const sex = p?.sex ?? null, birth_year = p?.birth_year ?? null, height_cm = p?.height_cm ?? null;
   return {
-    sex, birth_year, height_cm,
+    sex, birth_year, height_cm, activity: p?.activity ?? null, goal: p?.goal ?? null,
     age: birth_year === null ? null : new Date().getUTCFullYear() - birth_year,
     weight_kg: w?.weight_kg ?? null, weight_date: w?.date ?? null, weight_source: w?.source ?? null,
     missing: PROFILE_FIELDS.filter((k) => p?.[k] == null),
   };
+}
+
+// calc_macros input: given values win, the rest come from the profile (activity/goal too, #53) and latest weight.
+const BODY = ["sex", "age", "height_cm", "weight_kg"];
+const MACRO_FIELDS = [...BODY, "activity", "goal"];
+async function macroInput(db, userId, args = {}) {
+  const input = { ...args }, used = {};
+  if (MACRO_FIELDS.some((k) => input[k] == null)) {
+    const p = await loadProfile(db, userId);
+    const from = { sex: "profile", age: `profile (birth_year ${p.birth_year})`, height_cm: "profile", weight_kg: `${p.weight_source} ${p.weight_date}`,
+      activity: "profile", goal: "profile" };
+    for (const k of MACRO_FIELDS) {
+      if (input[k] != null || p[k] == null) continue;
+      input[k] = p[k];
+      used[k] = from[k];
+    }
+  }
+  return { input, used, missing: MACRO_FIELDS.filter((k) => input[k] == null) };
+}
+
+const MACROS = ["kcal", "protein_g", "carbs_g", "fat_g"];
+const round1 = (x) => Math.round(x * 10) / 10;
+const sumMacros = (rows) => Object.fromEntries(MACROS.map((k) => [k, round1(rows.reduce((t, r) => t + (r[k] ?? 0), 0))]));
+
+// A date's meal totals against the saved target: {total, count, target, remaining} or {total, count, missing_target}.
+async function mealStatus(db, userId, date) {
+  const { results } = await db.prepare("SELECT kcal, protein_g, carbs_g, fat_g FROM meal_logs WHERE user_id = ? AND date = ?").bind(userId, date).all();
+  const total = sumMacros(results);
+  const m = await macroInput(db, userId);
+  if (m.missing.length) return { total, count: results.length, missing_target: m.missing };
+  let t;
+  try { t = calcMacros(m.input); } catch (e) { return { total, count: results.length, missing_target: [e.message] }; }
+  const target = { kcal: t.kcal, protein_g: t.protein_g, carbs_g: t.carbs_g, fat_g: t.fat_g };
+  return { total, count: results.length, target, remaining: Object.fromEntries(MACROS.map((k) => [k, round1(target[k] - total[k])])) };
+}
+
+// Weights on the local dates from..today, one per date: chat measurement wins over a synced one on the same date.
+async function weightPoints(db, userId, from) {
+  const { results: bm } = await db.prepare(
+    `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ?
+     ORDER BY date, measured_at, id`,
+  ).bind(userId, from).all();
+  const { results: hd } = await db.prepare(
+    `SELECT COALESCE(weight_date, date) AS date, weight_kg FROM health_daily WHERE user_id = ? AND weight_kg IS NOT NULL
+     AND COALESCE(weight_date, date) >= ? ORDER BY date`,
+  ).bind(userId, from).all();
+  const by = new Map();
+  for (const r of hd) by.set(r.date, { date: r.date, weight_kg: r.weight_kg, source: "health_sync" });
+  for (const r of bm) by.set(r.date, { date: r.date, weight_kg: r.weight_kg, source: "body_measurement" }); // last of the day
+  return [...by.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export const TOOLS = [
@@ -269,7 +319,7 @@ export const TOOLS = [
     name: "get_profile",
     scope: "mcp:read",
     description:
-      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight with its date and `weight_source` (body_measurement = logged in chat, health_sync = Apple Health / Health Connect; the newer one wins), and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
+      "Get the user's saved profile (sex, birth_year, height_cm), age (current year - birth_year), latest weight with its date and `weight_source` (body_measurement = logged in chat, health_sync = Apple Health / Health Connect; the newer one wins), saved `activity` and `goal` (used for daily targets), and `missing` profile fields. Call this at the start of a coaching conversation. If anything is in `missing`, ask the user for it and save it with set_profile before giving plans or macros. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(_args, { env, userId }) {
@@ -280,13 +330,15 @@ export const TOOLS = [
     name: "set_profile",
     scope: "mcp:write",
     description:
-      "Save the user's basic profile. Any subset of sex, birth_year, height_cm; only the given fields change. Store birth year, not age (if the user gives an age, confirm the birth year). Weight is not part of the profile: use log_body_measurement.",
+      "Save the user's basic profile. Any subset of sex, birth_year, height_cm, activity, goal; only the given fields change. Store birth year, not age (if the user gives an age, confirm the birth year). activity and goal are the defaults for calc_macros and the daily target in log_meal / get_today; save them once the user agrees on them. Weight is not part of the profile: use log_body_measurement.",
     inputSchema: {
       type: "object",
       properties: {
         sex: { type: "string", enum: ["male", "female"] },
         birth_year: { type: "integer", description: "e.g. 2003" },
         height_cm: { type: "number", minimum: 100, maximum: 250 },
+        activity: { type: "string", enum: ACTIVITIES },
+        goal: { type: "string", enum: GOALS },
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -295,10 +347,11 @@ export const TOOLS = [
       if (!v.ok) return text(v.error, true);
       const d = v.value;
       await env.DB.prepare(
-        `INSERT INTO profiles (user_id, sex, birth_year, height_cm, updated_at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO profiles (user_id, sex, birth_year, height_cm, activity, goal, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id) DO UPDATE SET sex = COALESCE(excluded.sex, sex), birth_year = COALESCE(excluded.birth_year, birth_year),
-           height_cm = COALESCE(excluded.height_cm, height_cm), updated_at = excluded.updated_at`,
-      ).bind(userId, d.sex ?? null, d.birth_year ?? null, d.height_cm ?? null, new Date().toISOString()).run();
+           height_cm = COALESCE(excluded.height_cm, height_cm), activity = COALESCE(excluded.activity, activity),
+           goal = COALESCE(excluded.goal, goal), updated_at = excluded.updated_at`,
+      ).bind(userId, d.sex ?? null, d.birth_year ?? null, d.height_cm ?? null, d.activity ?? null, d.goal ?? null, new Date().toISOString()).run();
       return text(`saved ${Object.keys(d).join(", ")}`);
     },
   },
@@ -306,31 +359,19 @@ export const TOOLS = [
     name: "calc_macros",
     scope: "mcp:read",
     description:
-      "Estimate daily calories and macros (Mifflin-St Jeor, activity factor, goal adjustment; protein 2.2 g/kg, fat 0.8 g/kg). A rough estimate, not medical advice. Nothing is saved. sex, age, height_cm and weight_kg are optional: omitted ones come from the saved profile (get_profile) and the latest weight (chat measurement or health sync, whichever is newer); given ones win. `used` shows which values were filled in. On missing_<field>, ask the user, save it with set_profile (or log_body_measurement for weight), then call again.",
+      "Estimate daily calories and macros (Mifflin-St Jeor, activity factor, goal adjustment; protein 2.2 g/kg, fat 0.8 g/kg). A rough estimate, not medical advice. Nothing is saved. Every input is optional: omitted sex, age, height_cm, activity and goal come from the saved profile (get_profile), weight_kg from the latest weight (chat measurement or health sync, whichever is newer); given ones win. `used` shows which values were filled in. On missing_<field>, ask the user, save it with set_profile (or log_body_measurement for weight), then call again.",
     inputSchema: {
       type: "object",
       properties: {
         sex: { type: "string", enum: ["male", "female"] },
         age: { type: "integer" }, height_cm: { type: "number" }, weight_kg: { type: "number" },
-        activity: { type: "string", enum: ["sedentary", "light", "moderate", "high", "athlete"] },
-        goal: { type: "string", enum: ["cut", "maintain", "bulk"] },
+        activity: { type: "string", enum: ACTIVITIES },
+        goal: { type: "string", enum: GOALS },
       },
-      required: ["activity", "goal"],
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
-      const input = { ...args }, used = {};
-      const body = ["sex", "age", "height_cm", "weight_kg"];
-      if (body.some((k) => input[k] == null)) {
-        const p = await loadProfile(env.DB, userId);
-        const from = { sex: "profile", age: `profile (birth_year ${p.birth_year})`, height_cm: "profile", weight_kg: `${p.weight_source} ${p.weight_date}` };
-        for (const k of body) {
-          if (input[k] != null || p[k] == null) continue;
-          input[k] = p[k];
-          used[k] = from[k];
-        }
-      }
-      const missing = body.filter((k) => input[k] == null);
+      const { input, used, missing } = await macroInput(env.DB, userId, args);
       if (missing.length) return text(missing.map((k) => `missing_${k}`).join(", "), true);
       try { return text(JSON.stringify({ ...calcMacros(input), used })); } catch (e) { return text(e.message, true); }
     },
@@ -468,6 +509,150 @@ export const TOOLS = [
     },
   },
   {
+    name: "log_meal",
+    scope: "mcp:write",
+    // A direct tool, not a feature (#53, user decision): the most frequent action, chosen by its listed name.
+    description:
+      "Save what the user ate, e.g. '점심에 제육볶음 1인분 먹었어'. For Korean food call search_food first and pass its food_code with the amount in g or ml (one serving = search_food's serving.amount): the server computes kcal and macros from the official DB and ignores numbers you send. Only if the food is not in the DB, find its nutrition on the web and pass kcal (and protein_g, carbs_g, fat_g if known) for the eaten amount, with source_url (https) of the page you used; never invent numbers. If the amount or values are unclear, ask the user. date is the user's local date (default today in Korea). Each call adds rows: do not resend after a success. Returns what was saved with each item's source, the meal and day totals, and the remaining calories and macros against the saved target (or missing_target: ask for those values, save them with set_profile, then use calc_macros).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "YYYY-MM-DD, the user's local date; default today" },
+        meal_type: { type: "string", enum: MEAL_TYPES },
+        items: {
+          type: "array", minItems: 1, maxItems: MAX_MEAL_ITEMS,
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", maxLength: MAX_FOOD_NAME_CHARS, description: "As the user says it" },
+              amount: { type: "number", exclusiveMinimum: 0, maximum: 5000, description: "Eaten amount in g or ml" },
+              unit: { type: "string", enum: ["g", "ml"], description: "DB foods: must match the food's unit (default: the food's). Web foods: default g" },
+              food_code: { type: "string", description: "From search_food. Omit only for foods not in the DB" },
+              kcal: { type: "number", minimum: 0, maximum: 10000, description: "Web foods only: for the eaten amount" },
+              protein_g: { type: "number", minimum: 0, maximum: 1000 },
+              carbs_g: { type: "number", minimum: 0, maximum: 1000 },
+              fat_g: { type: "number", minimum: 0, maximum: 1000 },
+              source_url: { type: "string", description: "Web foods only: the https page the values came from" },
+            },
+            required: ["name", "amount"],
+          },
+        },
+      },
+      required: ["meal_type", "items"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateMeal(args);
+      if (!v.ok) return text(v.error, true);
+      const { date, meal_type, items } = v.value;
+      const codes = [...new Set(items.filter((i) => i.food_code).map((i) => i.food_code))];
+      const foods = new Map();
+      if (codes.length) {
+        const { results } = await env.DB.prepare(
+          `SELECT code, unit, kcal, protein_g, carbs_g, fat_g, source, source_version FROM foods WHERE code IN (${codes.map(() => "?").join(", ")})`,
+        ).bind(...codes).all();
+        for (const f of results) foods.set(f.code, f);
+      }
+      const rows = [];
+      for (const it of items) {
+        if (it.source === "web") { rows.push(it); continue; }
+        const f = foods.get(it.food_code);
+        if (!f) return text("invalid_food_code: not in the DB. Use a code from search_food, or web values with source_url.", true);
+        if (it.unit !== undefined && it.unit !== f.unit) return text(`invalid_unit: ${it.name} is measured in ${f.unit}`, true);
+        const per = (k) => (f[k] === null ? null : round1((f[k] * it.amount) / 100));
+        rows.push({ name: it.name, amount: it.amount, unit: f.unit, food_code: f.code, kcal: per("kcal"), protein_g: per("protein_g"),
+          carbs_g: per("carbs_g"), fat_g: per("fat_g"), source: "food_db", source_name: `${f.source} ${f.source_version}` });
+      }
+      const now = new Date();
+      // ponytail: count-then-insert isn't atomic; parallel calls can slip past by a few, fine for abuse control
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM meal_logs WHERE user_id = ? AND created_at > ?")
+        .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
+      if (recent.n + rows.length > MEAL_ROWS_PER_DAY) return text("rate_limited", true);
+      const insert = env.DB.prepare(
+        `INSERT INTO meal_logs (user_id, date, meal_type, food_name, food_code, amount, unit, kcal, protein_g, carbs_g, fat_g, source, source_url, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      await env.DB.batch(rows.map((r) => insert.bind(userId, date, meal_type, r.name, r.food_code ?? null, r.amount, r.unit, r.kcal,
+        r.protein_g, r.carbs_g, r.fat_g, r.source, r.source_url ?? null, now.toISOString())));
+      const saved = rows.map(({ food_code, ...r }) => r);
+      const { total, count, ...status } = await mealStatus(env.DB, userId, date);
+      return text(JSON.stringify({ date, meal_type, saved, meal_total: sumMacros(rows), day_total: total, meals_logged_today: count, ...status }));
+    },
+  },
+  {
+    name: "get_meal_log",
+    scope: "mcp:read",
+    expose: "feature",
+    summary: "the user's logged meals by date, with daily totals and each item's source",
+    description:
+      "List meals the user logged with log_meal, by local date (oldest first): each day's total kcal / protein / carbs / fat and its items (meal_type, name, amount, values, source: food_db with source_name, or web with source_url). Range: the last `days` dates including today (default 7, max 90), or from/to (inclusive). Use it for questions about past eating or to compare days.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 90 },
+        from: { type: "string", description: "YYYY-MM-DD" },
+        to: { type: "string", description: "YYYY-MM-DD" },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateMealQuery(args);
+      if (!v.ok) return text(v.error, true);
+      const { results } = await env.DB.prepare(
+        `SELECT m.date, m.meal_type, m.food_name AS name, m.amount, m.unit, m.kcal, m.protein_g, m.carbs_g, m.fat_g, m.source, m.source_url,
+                f.source AS db_source, f.source_version
+         FROM meal_logs m LEFT JOIN foods f ON f.code = m.food_code
+         WHERE m.user_id = ? AND m.date >= ? AND m.date <= ? ORDER BY m.date, m.id LIMIT ?`,
+      ).bind(userId, v.value.from, v.value.to, MAX_ROWS + 1).all();
+      if (results.length > MAX_ROWS) return text(`too_many_rows: more than ${MAX_ROWS} rows. Use a smaller range.`, true);
+      const days = new Map();
+      for (const { db_source, source_version, source_url, date, ...r } of results) {
+        const item = { ...r, ...(r.source === "web" ? { source_url } : { source_name: db_source ? `${db_source} ${source_version}` : "food_db" }) };
+        if (!days.has(date)) days.set(date, []);
+        days.get(date).push(item);
+      }
+      return text(JSON.stringify({ from: v.value.from, to: v.value.to,
+        days: [...days].map(([date, items]) => ({ date, total: sumMacros(items), items })) }));
+    },
+  },
+  {
+    name: "get_today",
+    scope: "mcp:read",
+    // A direct tool (#53, user decision): answers "오늘 뭐 해?" in one call.
+    description:
+      "Everything for today in one call, for '오늘 뭐 해?', '오늘 얼마나 먹었어?' or a daily check-in: today's local date (Korea), the current workout and diet plans, today's meals total vs the saved target and what remains (or missing_target), today's synced steps, the latest weight and the last 7 days of weights with the change, the last synced workout and the last logged strength sets. The plan is free text: decide today's session (e.g. A/B/C) from it and the last workout / sets dates. Prefer this over calling the separate history tools one by one.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(_args, { env, userId }) {
+      const db = env.DB, now = new Date();
+      const date = seoulDate(now);
+      const plans = {};
+      for (const kind of PLAN_KINDS) {
+        plans[kind] = await db.prepare("SELECT content, created_at FROM plans WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT 1").bind(userId, kind).first();
+      }
+      const meals = await mealStatus(db, userId, date);
+      const steps = (await db.prepare("SELECT steps FROM health_daily WHERE user_id = ? AND date = ?").bind(userId, date).first())?.steps ?? null;
+      const p = await loadProfile(db, userId);
+      const points = await weightPoints(db, userId, seoulDate(new Date(now.getTime() - 6 * 86400000)));
+      const weight = {
+        latest: p.weight_kg === null ? null : { weight_kg: p.weight_kg, date: p.weight_date, source: p.weight_source },
+        last_7_days: points,
+        ...(points.length >= 2 ? { change_kg: round1(points.at(-1).weight_kg - points[0].weight_kg) } : {}),
+      };
+      const last_workout = await db.prepare(
+        `SELECT type, start_at, end_at, CAST(ROUND((julianday(end_at) - julianday(start_at)) * 1440) AS INTEGER) AS duration_min,
+                distance_km, energy_kcal, source_app FROM workouts WHERE user_id = ? ORDER BY start_at DESC LIMIT 1`,
+      ).bind(userId).first();
+      const lastSetDate = (await db.prepare("SELECT MAX(date) AS d FROM strength_sets WHERE user_id = ?").bind(userId).first())?.d ?? null;
+      let last_sets = null;
+      if (lastSetDate) {
+        const { results } = await db.prepare("SELECT DISTINCT exercise FROM strength_sets WHERE user_id = ? AND date = ? ORDER BY id").bind(userId, lastSetDate).all();
+        last_sets = { date: lastSetDate, exercises: results.map((r) => r.exercise) };
+      }
+      return text(JSON.stringify({ date, plans, meals, steps, weight, last_workout, last_sets }));
+    },
+  },
+  {
     name: "log_sets",
     scope: "mcp:write",
     expose: "feature",
@@ -596,7 +781,7 @@ export const TOOLS = [
   {
     name: "delete_my_data",
     scope: "mcp:write",
-    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, strength sets, inquiries, usage records, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
+    description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, strength sets, meals, inquiries, usage records, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
