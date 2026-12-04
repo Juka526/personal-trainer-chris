@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, validateCoachQuery, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, validateCoachQuery, validateRoutine, MAX_ROUTINE_DAYS, MAX_ROUTINE_EXERCISES, MAX_ROUTINE_NAME, MAX_ROUTINE_DAY_NAME, ROUTINES_PER_DAY, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
@@ -6,6 +6,7 @@ import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
 import { coachingStatus } from "./coaching.js";
 import { COACH_IDS, pickCoach, coachReport } from "./coaches.js";
+import { routineState } from "./routine.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -142,6 +143,21 @@ async function mealStatus(db, userId, date) {
 
 // Weights on the local dates from..to, one per date: chat measurement wins over a synced one on the same date.
 // The upper bound keeps an already stored mistaken-year row out of the trend (review #72).
+// #98: the current routine with the day that is up and each day prefilled from the newest sets; null when none saved.
+const ROUTINE_LOOKBACK_DAYS = 180;
+async function loadRoutine(db, userId, today) {
+  const cur = await db.prepare("SELECT id, content, created_at FROM routines WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(userId).first();
+  if (!cur) return null;
+  const routine = JSON.parse(cur.content);
+  const from = new Date(Date.parse(today + "T00:00:00Z") - ROUTINE_LOOKBACK_DAYS * 86400000).toISOString().slice(0, 10);
+  // the newest rows, oldest first
+  const { results: rows } = await db.prepare(
+    `SELECT date, exercise, weight_kg, reps, sets FROM (SELECT id, date, exercise, weight_kg, reps, sets FROM strength_sets
+     WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT ?) ORDER BY date, id`,
+  ).bind(userId, from, today, MAX_ROWS).all();
+  return { id: cur.id, name: routine.name, created_at: cur.created_at, ...routineState(routine, rows, today) };
+}
+
 async function weightPoints(db, userId, from, to) {
   const { results: bm } = await db.prepare(
     `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ? AND date <= ?
@@ -633,12 +649,76 @@ export const TOOLS = [
     },
   },
   {
+    name: "save_routine",
+    scope: "mcp:write",
+    expose: "feature",
+    summary: "save the user's own workout routine (days of exercises) for the self-trainer",
+    description:
+      "Self-trainer (#98): save the routine the user already follows, e.g. '월 가슴·삼두, 수 하체, 금 등·이두'. Turn what they say into days in their order, each with exercises {exercise, sets, reps, weight_kg (0 or omitted = bodyweight)}; use exercise names already in get_set_history so last time's numbers carry over. Write their routine, not a new program, and confirm it back before saving. Each save adds a version; the newest is current. The workout card (get_today) then starts the day that is up, prefilled from last time.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", maxLength: MAX_ROUTINE_NAME, description: "e.g. 3분할" },
+        days: {
+          type: "array", minItems: 1, maxItems: MAX_ROUTINE_DAYS, description: "In the order the user rotates through them",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", maxLength: MAX_ROUTINE_DAY_NAME, description: "e.g. A 가슴·삼두" },
+              exercises: {
+                type: "array", minItems: 1, maxItems: MAX_ROUTINE_EXERCISES,
+                items: {
+                  type: "object",
+                  properties: {
+                    exercise: { type: "string", maxLength: MAX_EXERCISE_CHARS },
+                    sets: { type: "integer", minimum: SET_LIMITS.sets[0], maximum: SET_LIMITS.sets[1] },
+                    reps: { type: "integer", minimum: SET_LIMITS.reps[0], maximum: SET_LIMITS.reps[1] },
+                    weight_kg: { type: "number", minimum: SET_LIMITS.weight_kg[0], maximum: SET_LIMITS.weight_kg[1], description: "Starting weight; omit for bodyweight" },
+                  },
+                  required: ["exercise", "sets", "reps"],
+                },
+              },
+            },
+            required: ["name", "exercises"],
+          },
+        },
+      },
+      required: ["days"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateRoutine(args);
+      if (!v.ok) return text(v.error, true);
+      const now = new Date();
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM routines WHERE user_id = ? AND created_at > ?")
+        .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
+      if (recent.n >= ROUTINES_PER_DAY) return text("rate_limited", true);
+      const created_at = now.toISOString();
+      const r = await env.DB.prepare("INSERT INTO routines (user_id, content, created_at) VALUES (?, ?, ?)")
+        .bind(userId, JSON.stringify(v.value), created_at).run();
+      return text(JSON.stringify({ id: r.meta.last_row_id, name: v.value.name, days: v.value.days.length, created_at }));
+    },
+  },
+  {
+    name: "get_routine",
+    scope: "mcp:read",
+    expose: "feature",
+    summary: "the user's own routine, the day that is up next, and each day prefilled from last time",
+    description:
+      "Self-trainer (#98): the user's current routine or null. today.index is the day that is up (the one after the newest session that matches a day; done_today when today's sets already match it), and each day's entries are what they did the last time for each exercise (target: true = never done, the routine's own numbers). Use it to answer '오늘 뭐 할 차례야?' and to continue their routine as it is.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(_args, { env, userId }) {
+      return text(JSON.stringify(await loadRoutine(env.DB, userId, seoulDate(new Date()))));
+    },
+  },
+  {
     name: "get_today",
     ui: "today",
     scope: "mcp:read",
     // A direct tool (#53, user decision): answers "오늘 뭐 해?" in one call.
     description:
-      "Everything for today in one call, for '오늘 뭐 해?', '오늘 얼마나 먹었어?' or a daily check-in: today's local date (Korea), the current workout and diet plans, today's meals total vs the saved target and what remains (or missing_target), today's synced steps, the latest weight and the last 7 days of weights with the change, the last synced workout and the last logged strength sets. The plan is free text: decide today's session (e.g. A/B/C) from it and the last workout / sets dates. Prefer this over calling the separate history tools one by one.",
+      "Everything for today in one call, for '오늘 뭐 해?', '오늘 얼마나 먹었어?' or a daily check-in: today's local date (Korea), the current workout and diet plans, today's meals total vs the saved target and what remains (or missing_target), today's synced steps, the latest weight and the last 7 days of weights with the change, the last synced workout, the last logged strength sets, and the user's own routine if saved (routine.today.index = the day that is up, each day's entries prefilled from last time; self-trainer, #98: follow it, don't rewrite it). The plan is free text: decide today's session (e.g. A/B/C) from it and the last workout / sets dates. Prefer this over calling the separate history tools one by one.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(_args, { env, userId }) {
@@ -669,7 +749,8 @@ export const TOOLS = [
         // entries: that session's rows in order, which prefill the workout card's set table (#62)
         last_sets = { date: lastSetDate, exercises: [...new Set(results.map((r) => r.exercise))], entries: results.map((r) => ({ ...r })) };
       }
-      const out = { date, plans, meals, steps, weight, last_workout, last_sets };
+      const routine = await loadRoutine(db, userId, date);
+      const out = { date, plans, meals, steps, weight, last_workout, last_sets, routine };
       return json({ ...out, say: sayToday(out) });
     },
   },
@@ -749,7 +830,7 @@ export const TOOLS = [
     // A direct tool, not a feature (#93, user decision): the coach card is MCP Apps UI, and only tools/list entries
     // carry _meta.ui; a feature answered through run_feature would show no card.
     description:
-      "The user's coach, for '요즘 내 운동 어때?', '코치 불러줘', '이번 주 더 해도 돼?', '정체기야?' or before changing a plan. The saved goal picks the coach (cut = 감량 코치, maintain = 건강·체력 코치, bulk = 근성장 코치; no goal = 건강·체력 코치 and a goal_missing signal); pass `coach` only when the user asks for a different one. Computed from the user's own data: load (workout minutes last 7 days vs weekly average of 28 days = acwr, flag low/ok/high/spike/no_data), strength (best estimated 1RM per exercise, last 14 days vs the 14 before; best reps for bodyweight), recovery (days since last session, active days, 7-day sleep if synced), body (14-day weight change, weekly rate as % of body weight), nutrition (average of the logged days among the last 7 finished days, today excluded, vs target); load needs 28 days of workout history, weight signals need weights at least 7 days apart. `signals` are already ranked by this coach, each with a Korean message and level (warn/good/info): base advice on them in that order, do not contradict them, and say which data is missing instead of guessing. Speak as the coach: follow `coach.brief`, start from its mission. Pass on the disclaimer when giving training or diet changes.",
+      "The user's coach, for '요즘 내 운동 어때?', '코치 불러줘', '이번 주 더 해도 돼?', '정체기야?' or before changing a plan. The saved goal picks the coach (cut = 감량 코치, maintain = 건강·체력 코치, bulk = 근성장 코치; no goal = 건강·체력 코치 and a goal_missing signal); a user with a saved routine gets self = 셀프 트레이너 (#98), who follows their routine (get_routine) instead of changing it; pass `coach` only when the user asks for a different one. Computed from the user's own data: load (workout minutes last 7 days vs weekly average of 28 days = acwr, flag low/ok/high/spike/no_data), strength (best estimated 1RM per exercise, last 14 days vs the 14 before; best reps for bodyweight), recovery (days since last session, active days, 7-day sleep if synced), body (14-day weight change, weekly rate as % of body weight), nutrition (average of the logged days among the last 7 finished days, today excluded, vs target); load needs 28 days of workout history, weight signals need weights at least 7 days apart. `signals` are already ranked by this coach, each with a Korean message and level (warn/good/info): base advice on them in that order, do not contradict them, and say which data is missing instead of guessing. Speak as the coach: follow `coach.brief`, start from its mission. Pass on the disclaimer when giving training or diet changes.",
     inputSchema: {
       type: "object",
       properties: { coach: { type: "string", enum: COACH_IDS, description: "Only when the user asks for a coach other than their goal's" } },
@@ -783,9 +864,10 @@ export const TOOLS = [
       ).bind(userId, from).all();
       const weights = await weightPoints(db, userId, from, today);
       const m = await macroInput(db, userId);
-      const coach = pickCoach(m.input.goal ?? null, v.value.coach);
-      // A requested coach judges by its own goal: weight direction and the calorie target follow it.
-      const goal = coach.chosen_by === "request" ? coach.id : coach.saved_goal;
+      const hasRoutine = !!(await db.prepare("SELECT 1 AS x FROM routines WHERE user_id = ? LIMIT 1").bind(userId).first());
+      const coach = pickCoach(m.input.goal ?? null, v.value.coach, hasRoutine);
+      // A requested goal coach judges by its own goal: weight direction and the calorie target follow it.
+      const goal = coach.chosen_by === "request" && GOALS.includes(coach.id) ? coach.id : coach.saved_goal;
       let target = null;
       if (!m.missing.length) try { target = calcMacros({ ...m.input, goal: goal ?? m.input.goal }); } catch {}
       const status = coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target,

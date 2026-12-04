@@ -3,7 +3,8 @@
 // it ranks every signal in, and a short brief that tells the chat model how this coach talks and what it checks first.
 // Pure: no DB, no clock.
 
-export const COACH_IDS = ["cut", "maintain", "bulk"];
+// self: the self-trainer (#98) for users who keep their own routine; not a profile goal.
+export const COACH_IDS = ["cut", "maintain", "bulk", "self"];
 
 export const COACHES = {
   cut: {
@@ -36,6 +37,16 @@ export const COACHES = {
     brief:
       "Muscle-gain coach. Check first: progressive overload per exercise (estimated 1RM or reps going up), calories at or above target, weekly weight gain of +0.25 to +0.5% of body weight (faster is mostly fat). Suggest the next load from get_set_history. Direct and motivating.",
   },
+  self: {
+    id: "self",
+    name: "셀프 트레이너",
+    mission: "내 루틴을 내 방식대로 꾸준히 이어가요.",
+    rate_pct: null,
+    priority: ["load_spike", "no_rest_7d", "short_sleep", "inactive_7d", "load_high", "load_low", "weight_off_goal", "low_protein",
+      "strength_progress", "goal_missing"],
+    brief:
+      "Self-trainer for a user who keeps their own routine (get_routine). The user leads: do not rewrite or replace the routine, do not push a new program. Help them continue it: say which day is up next and what they did last time. Speak up only for safety signals (load spike, no rest, short sleep) and long breaks; suggest a load change only when asked. Brief and practical.",
+  },
 };
 
 const MESSAGES = {
@@ -54,10 +65,12 @@ const MESSAGES = {
 
 // The coach for a saved goal, or the one the user asked for. chosen_by tells the model why.
 // saved_goal is the profile goal, which a requested coach does not change.
-export function pickCoach(goal, requested) {
+// A saved routine (#98) means the user keeps their own program: the self-trainer, unless they ask for another coach.
+export function pickCoach(goal, requested, hasRoutine = false) {
   const saved_goal = goal ?? null;
   const pick = (id, chosen_by) => { const { rate_pct, ...c } = COACHES[id]; return { ...c, weekly_rate_alert_pct: rate_pct, chosen_by, saved_goal }; };
   if (requested && COACHES[requested]) return pick(requested, "request");
+  if (hasRoutine) return pick("self", "routine");
   if (goal && COACHES[goal]) return pick(goal, "goal");
   return pick("maintain", "default");
 }

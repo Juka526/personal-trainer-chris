@@ -63,7 +63,7 @@ export function planRows(entries) {
   for (const e of entries ?? []) {
     if (!by.has(e.exercise)) by.set(e.exercise, { exercise: e.exercise, sets: [] });
     for (let k = 0; k < (e.sets ?? 1); k++) {
-      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: { weight_kg: e.weight_kg, reps: e.reps }, done: false });
+      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: e.target ? null : { weight_kg: e.weight_kg, reps: e.reps }, done: false });
     }
   }
   return [...by.values()];
@@ -88,7 +88,9 @@ export function sayToday(today) {
   const lift = s?.date
     ? `마지막 근력 운동은 ${Number(s.date.slice(5, 7))}월 ${Number(s.date.slice(8, 10))}일 ${names}${copula(names)}.`
     : "아직 기록한 근력 운동이 없어요.";
-  return `${food} ${lift}`;
+  const rt = today.routine, day = rt?.days?.[rt.today?.index];
+  if (!day) return `${food} ${lift}`;
+  return `${food} ${lift} ${rt.today.done_today ? `오늘 ${day.name} 루틴을 마쳤어요.` : `다음 루틴은 ${day.name} 차례예요.`}`;
 }
 
 // Index of the point nearest to x on a linePath(values, w, h, pad) chart with n points; -1 when empty.

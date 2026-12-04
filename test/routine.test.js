@@ -1,0 +1,120 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { handleMcp } from "../src/mcp/server.js";
+import { validateRoutine, MAX_ROUTINE_DAYS, MAX_ROUTINE_EXERCISES } from "../src/lib/validate.js";
+import { routineState } from "../src/mcp/routine.js";
+import { pickCoach, COACH_IDS } from "../src/mcp/coaches.js";
+import { d1 } from "./d1.js";
+
+// #98 self-trainer: the user's own routine, the day that is up next, and each day prefilled from last time.
+const A = { name: "A 가슴", exercises: [{ exercise: "벤치프레스", sets: 3, reps: 10, weight_kg: 60 }, { exercise: "딥스", sets: 3, reps: 12 }] };
+const B = { name: "B 하체", exercises: [{ exercise: "스쿼트", sets: 5, reps: 5, weight_kg: 80 }, { exercise: "런지", sets: 3, reps: 10, weight_kg: 10 }] };
+const C = { name: "C 등", exercises: [{ exercise: "데드리프트", sets: 3, reps: 5, weight_kg: 100 }] };
+const R = { name: "3분할", days: [A, B, C] };
+const row = (date, exercise, weight_kg, reps, sets = 1) => ({ date, exercise, weight_kg, reps, sets });
+
+test("validateRoutine: 1-7 days, 1-15 exercises a day, the set limits; names trimmed; weight optional (0 = bodyweight)", () => {
+  const v = validateRoutine({ name: " 3분할 ", days: [{ name: " A ", exercises: [{ exercise: " 딥스 ", sets: 3, reps: 12 }] }] });
+  assert.deepEqual(v, { ok: true, value: { name: "3분할", days: [{ name: "A", exercises: [{ exercise: "딥스", sets: 3, reps: 12, weight_kg: 0 }] }] } });
+  assert.equal(validateRoutine({ days: [] }).error, "invalid_days");
+  assert.equal(validateRoutine({ days: Array(MAX_ROUTINE_DAYS + 1).fill(A) }).error, "invalid_days");
+  assert.equal(validateRoutine({ days: [{ name: "", exercises: A.exercises }] }).error, "invalid_day_name");
+  assert.equal(validateRoutine({ days: [{ name: "A", exercises: [] }] }).error, "invalid_exercises");
+  assert.equal(validateRoutine({ days: [{ name: "A", exercises: Array(MAX_ROUTINE_EXERCISES + 1).fill(A.exercises[0]) }] }).error, "invalid_exercises");
+  assert.equal(validateRoutine({ days: [{ name: "A", exercises: [{ exercise: "x", sets: 0, reps: 5 }] }] }).error, "invalid_sets");
+  assert.equal(validateRoutine({ days: [{ name: "A", exercises: [{ exercise: "x", sets: 3, reps: 5, weight_kg: -1 }] }] }).error, "invalid_weight_kg");
+  assert.equal(validateRoutine({ name: "x".repeat(41), days: [A] }).error, "invalid_name");
+  assert.equal(validateRoutine({ days: [A] }).value.name, null);
+});
+
+test("routineState: no history starts at the first day, prefilled from the routine's own targets", () => {
+  const s = routineState(R, [], "2026-12-05");
+  assert.deepEqual(s.today, { index: 0, done_today: false, last_date: null });
+  assert.deepEqual(s.days[0].entries, [
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 3, target: true },
+    { exercise: "딥스", weight_kg: 0, reps: 12, sets: 3, target: true }]);
+  assert.equal(s.days[1].name, "B 하체");
+});
+
+test("routineState: the day after the one the last session matched, wrapping around; spacing and case don't matter", () => {
+  const afterA = routineState(R, [row("2026-12-03", "벤치 프레스", 60, 10, 3), row("2026-12-03", "딥스", 0, 12, 3)], "2026-12-05");
+  assert.deepEqual(afterA.today, { index: 1, done_today: false, last_date: "2026-12-03" });
+  const afterC = routineState(R, [row("2026-12-01", "벤치프레스", 60, 10), row("2026-12-04", "데드리프트", 100, 5, 3)], "2026-12-05");
+  assert.equal(afterC.today.index, 0);
+});
+
+test("routineState: a session that matches no day (under half its exercises) is skipped for the one before it", () => {
+  const rows = [row("2026-12-02", "스쿼트", 80, 5, 5), row("2026-12-02", "런지", 10, 10, 3), row("2026-12-04", "턱걸이", 0, 8, 3)];
+  assert.deepEqual(routineState(R, rows, "2026-12-05").today, { index: 2, done_today: false, last_date: "2026-12-02" });
+});
+
+test("routineState: a day already done today stays on today, marked done; future rows are ignored", () => {
+  const rows = [row("2026-12-05", "스쿼트", 80, 5, 5), row("2026-12-09", "데드리프트", 100, 5)];
+  assert.deepEqual(routineState(R, rows, "2026-12-05").today, { index: 1, done_today: true, last_date: "2026-12-05" });
+});
+
+test("routineState: each exercise is prefilled with what was done the last time it was done, in that order", () => {
+  const rows = [row("2026-11-20", "스쿼트", 70, 5, 5), row("2026-11-27", "스쿼트", 82.5, 5, 3), row("2026-11-27", "스쿼트", 85, 3, 2),
+    row("2026-11-27", "런지", 12, 10, 3)];
+  assert.deepEqual(routineState(R, rows, "2026-12-05").days[1].entries, [
+    { exercise: "스쿼트", weight_kg: 82.5, reps: 5, sets: 3 },
+    { exercise: "스쿼트", weight_kg: 85, reps: 3, sets: 2 },
+    { exercise: "런지", weight_kg: 12, reps: 10, sets: 3 }]);
+});
+
+test("self-trainer coach: picked for a saved routine unless another coach is asked for; follows the routine", () => {
+  assert.ok(COACH_IDS.includes("self"));
+  const c = pickCoach("cut", undefined, true);
+  assert.equal(c.id, "self");
+  assert.equal(c.name, "셀프 트레이너");
+  assert.equal(c.chosen_by, "routine");
+  assert.equal(c.saved_goal, "cut");
+  assert.equal(pickCoach("cut", "bulk", true).id, "bulk");
+  assert.equal(pickCoach("cut").id, "cut");
+  assert.equal(pickCoach(null, "self").chosen_by, "request");
+  assert.match(c.brief, /routine/i);
+});
+
+// --- through MCP, with real migrations ---
+const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+const ALL = ["mcp:read", "mcp:write"];
+const mcp = async (db, method, params, userId = "u1", scopes = ALL) =>
+  (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId, scopes })).json()).result;
+const feature = (db, name, args, userId, scopes) => mcp(db, "tools/call", { name: "run_feature", arguments: { name, arguments: args } }, userId, scopes);
+const seoul = (n = 0) => new Date(Date.now() + 9 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+function setup() {
+  const db = d1();
+  for (const id of ["u1", "u2"]) db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES (?, 'google', ?, 'x')").run(id, `s-${id}`);
+  return db;
+}
+
+test("save_routine needs mcp:write and validates; get_routine returns the newest with today's day, only for the caller", async () => {
+  const db = setup();
+  assert.equal((await feature(db, "get_routine", {}, "u1", ["mcp:read"])).content[0].text, "null");
+  const ro = await feature(db, "save_routine", R, "u1", ["mcp:read"]);
+  assert.equal(ro.isError, true);
+  assert.equal((await feature(db, "save_routine", { days: [] })).content[0].text, "invalid_days");
+  assert.equal((await feature(db, "save_routine", { name: "old", days: [C] })).isError, undefined);
+  const saved = JSON.parse((await feature(db, "save_routine", R)).content[0].text);
+  assert.equal(saved.days, 3);
+  await feature(db, "log_sets", { date: seoul(2), entries: [{ exercise: "벤치프레스", weight_kg: 62.5, reps: 10, sets: 3 }, { exercise: "딥스", weight_kg: 0, reps: 12, sets: 3 }] });
+  const got = JSON.parse((await feature(db, "get_routine", {}, "u1", ["mcp:read"])).content[0].text);
+  assert.equal(got.name, "3분할");
+  assert.equal(got.today.index, 1);
+  assert.equal(got.days[0].entries[0].weight_kg, 62.5);
+  assert.equal((await feature(db, "get_routine", {}, "u2", ["mcp:read"])).content[0].text, "null");
+});
+
+test("get_today carries the routine for the card and says which day is up; get_coaching_status brings the self-trainer", async () => {
+  const db = setup();
+  await feature(db, "save_routine", R);
+  const today = await mcp(db, "tools/call", { name: "get_today", arguments: {} }, "u1", ["mcp:read"]);
+  const out = today.structuredContent;
+  assert.equal(out.routine.today.index, 0);
+  assert.equal(out.routine.days.length, 3);
+  assert.match(out.say, /A 가슴/);
+  const coach = (await mcp(db, "tools/call", { name: "get_coaching_status", arguments: {} }, "u1", ["mcp:read"])).structuredContent;
+  assert.equal(coach.coach.id, "self");
+  const none = (await mcp(db, "tools/call", { name: "get_today", arguments: {} }, "u2", ["mcp:read"])).structuredContent;
+  assert.equal(none.routine, null);
+});

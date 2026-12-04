@@ -13,7 +13,7 @@ const codes = (v) => v.signals.map((s) => s.code);
 const view = (input, coach) => coachReport(coachingStatus(input), pickCoach(input.goal, coach));
 
 test("the saved goal picks the coach; a request wins; no goal is the health coach with goal_missing", () => {
-  assert.deepEqual(COACH_IDS, ["cut", "maintain", "bulk"]);
+  assert.deepEqual(COACH_IDS, ["cut", "maintain", "bulk", "self"]);
   assert.equal(pickCoach("cut").name, "감량 코치");
   assert.equal(pickCoach("bulk").chosen_by, "goal");
   assert.equal(pickCoach("cut", "bulk").id, "bulk");
@@ -29,7 +29,7 @@ test("the saved goal picks the coach; a request wins; no goal is the health coac
 test("every coach has a Korean name and mission, an English brief, and a message for each of its signals", () => {
   for (const id of COACH_IDS) {
     const c = COACHES[id];
-    assert.match(c.name, /코치$/);
+    assert.match(c.name, /(코치|트레이너)$/);
     assert.match(c.mission, /[가-힣]/);
     assert.ok(c.brief.length > 50);
   }

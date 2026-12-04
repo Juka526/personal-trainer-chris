@@ -444,3 +444,23 @@ test("topLifts: the card's strength rows are the biggest moves first, then the r
   assert.deepEqual(topLifts(ex, 9).map((x) => x.exercise), ["b", "e", "a", "c"]);
   assert.deepEqual(topLifts(undefined, 3), []);
 });
+
+test("planRows: a routine target (never done) has no 'last time' value", () => {
+  assert.deepEqual(planRows([{ exercise: "딥스", weight_kg: 0, reps: 12, sets: 1, target: true }]),
+    [{ exercise: "딥스", sets: [{ weight_kg: 0, reps: 12, prev: null, done: false }] }]);
+});
+
+test("today view, self-trainer (#98): day chips, the day that is up preselected, start names the day, mark all done, a hint without a routine", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /셀프 트레이너/);
+  assert.match(html, /id="days"/);
+  assert.match(html, /routine\.today\.index/);
+  assert.match(html, /" 시작"/);
+  assert.match(html, /전부 완료/);
+  assert.match(html, /내 운동 루틴 저장하고 싶어/);
+  assert.match(html, /request\("ui\/message"/);
+});
+
+test("coach card names the self-trainer's reason", () => {
+  assert.match(UI_RESOURCES.get("ui://pt-chris/coach.html").html(), /routine: "내 루틴 기준"/);
+});

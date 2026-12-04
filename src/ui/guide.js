@@ -14,6 +14,10 @@ export const GUIDE = [
   { title: "코치", items: [
     { tool: "get_coaching_status", title: "내 코치", summary: "목표(감량·유지·근성장)에 맞는 코치가 운동량, 근력 변화, 체중, 단백질을 보고 짚어 줘요.", prompt: "코치 불러줘" },
   ] },
+  { title: "셀프 트레이너", items: [
+    { tool: "save_routine", title: "내 루틴 저장", summary: "지금 하고 있는 분할·종목·세트를 그대로 저장해요. 오늘 카드가 다음 차례를 지난번 기록으로 채워 줘요.", prompt: "내 운동 루틴 저장하고 싶어" },
+    { tool: "get_routine", title: "오늘 루틴 차례", summary: "내 루틴에서 오늘 할 차례와 지난번 무게·횟수를 봐요.", prompt: "오늘 루틴 뭐 할 차례야?" },
+  ] },
   { title: "식단", items: [
     { tool: "search_food", title: "음식 칼로리 찾기", summary: "식약처 데이터로 한국 음식의 칼로리와 영양소를 찾아요.", prompt: "김치찌개 1인분 칼로리 알려줘" },
     { tool: "log_meal", title: "식사 기록", summary: "먹은 걸 말하면 기록하고 오늘 남은 칼로리를 알려줘요.", prompt: "먹은 거 기록하고 싶어" },
