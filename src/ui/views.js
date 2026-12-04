@@ -1,7 +1,7 @@
 // #62: the three MCP Apps views. Each renders the tool's structuredContent; the tools still answer in text for
 // clients without UI. Inline cards: one main figure or chart, at most two actions, no nested scrolling.
 import { page } from "./shell.js";
-import { SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS } from "../lib/validate.js";
+import { SET_LIMITS, MAX_SET_ENTRIES, MAX_EXERCISE_CHARS, PROFILE_LIMITS } from "../lib/validate.js";
 
 const SKELETON = `<div id="skel" class="stack" aria-hidden="true"><div class="skel" style="width:40%"></div><div class="skel" style="width:70%"></div><div class="skel" style="height:96px"></div></div>`;
 
@@ -379,5 +379,154 @@ $("#save").onclick = async () => {
   if (said.length) tellModel("사용자가 운동 카드에서 근력 세트를 저장함: " + said.join(" "));
   renderList();
 };
+`,
+});
+
+// #73: get_profile -> what is saved as a summary, only the empty fields open for input, then the daily target.
+// Saves through set_profile (and log_body_measurement when there is no weight yet), then reloads get_profile.
+const ACTIVITY_NAMES = [["sedentary", "적음", "앉아서 일하고 운동은 거의 안 함"], ["light", "가벼움", "주 1–3회 운동"],
+  ["moderate", "보통", "주 3–5회 운동"], ["high", "많음", "주 6–7회 운동"], ["athlete", "선수", "하루 2회 또는 운동이 직업"]];
+const GOAL_NAMES = [["cut", "감량"], ["maintain", "유지"], ["bulk", "증량"]];
+export const profileView = () => page({
+  title: "프로필",
+  css: `
+.rows > div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 0.5px solid var(--line); }
+.label { font-size: var(--fs-caption); color: var(--text2); margin-bottom: 6px; }
+.seg { display: grid; gap: 4px; padding: 4px; background: var(--bg2); border-radius: var(--r-sm); }
+.seg button { background: transparent; border: 0; min-height: 40px; min-width: 0; padding: 0 4px; color: var(--text2); }
+.seg button[aria-pressed="true"] { background: var(--bg); color: var(--text); font-weight: 500; box-shadow: 0 0 0 0.5px var(--line); }
+.field { position: relative; }
+.field input { padding-right: 44px; font-variant-numeric: tabular-nums; }
+.field span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--text3); font-size: var(--fs-caption); pointer-events: none; }
+.field input[aria-invalid="true"] { border-color: var(--danger); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.target { background: var(--bg2); border-radius: var(--r-sm); padding: 12px 14px; }
+.macros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.link { background: transparent; border: 0; min-height: 32px; padding: 0; color: var(--text2); font-size: var(--fs-caption); }
+#save { width: 100%; }
+`,
+  body: `${SKELETON}
+<main id="main" class="stack" hidden>
+  <div class="row"><h1>프로필</h1><span id="left" class="cap num"></span><button id="edit" class="link" hidden>수정</button></div>
+  <div id="rows" class="rows"></div>
+  <div id="form" class="stack"></div>
+  <div id="target" class="target"></div>
+  <button id="save" class="primary" disabled>저장</button>
+  <p id="status" class="cap" hidden></p>
+</main>`,
+  script: `
+const LIMITS = ${JSON.stringify(PROFILE_LIMITS)};
+const ACTIVITY = ${JSON.stringify(ACTIVITY_NAMES)};
+const GOAL = ${JSON.stringify(GOAL_NAMES)};
+const YEAR = Number(seoulToday().slice(0, 4));
+let saved = null, open = [], form = {}, saving = false;
+const name = (list, v) => (list.find((x) => x[0] === v) || [])[1];
+const SUMMARY = {
+  sex: (p) => (p.sex === "male" ? "남성" : "여성"),
+  birth_year: (p) => (p.age != null ? p.age + "세 · " : "") + p.birth_year + "년생",
+  height_cm: (p) => fmt(p.height_cm, p.height_cm % 1 ? 1 : 0) + "cm",
+  weight_kg: (p) => fmt(p.weight_kg, 1) + "kg" + (p.weight_date ? " · " + md(p.weight_date) : ""),
+  activity: (p) => name(ACTIVITY, p.activity),
+  goal: (p) => name(GOAL, p.goal),
+};
+const LABEL = { sex: "성별", birth_year: "나이", height_cm: "키", weight_kg: "체중", activity: "활동량", goal: "목표" };
+
+view.onResult = (d) => { $("#skel").hidden = true; if (d && "missing" in d) render(d, profileGaps(d)); };
+
+function render(d, fields) {
+  saved = d; open = fields; form = {};
+  for (const k of open) form[k] = d[k] == null ? "" : String(d[k]);
+  $("#main").hidden = false;
+  const gaps = profileGaps(d).length;
+  $("#left").textContent = gaps ? gaps + "개 남음" : "";
+  $("#edit").hidden = gaps > 0 || open.length > 0;
+  const rows = $("#rows"); rows.replaceChildren();
+  for (const k of Object.keys(SUMMARY)) {
+    if (open.includes(k) || d[k] == null) continue;
+    const r = el("div"); r.append(el("span", "muted", LABEL[k]), el("span", "num", SUMMARY[k](d))); rows.append(r);
+  }
+  rows.hidden = !rows.children.length;
+  const f = $("#form"); f.replaceChildren();
+  if (open.includes("sex")) f.append(block("성별", seg("sex", [["male", "남성"], ["female", "여성"]])));
+  const nums = [["birth_year", "출생연도", "년", "numeric", String(YEAR - 30)], ["height_cm", "키", "cm", "decimal", "170"], ["weight_kg", "체중", "kg", "decimal", "70.0"]]
+    .filter(([k]) => open.includes(k));
+  for (let i = 0; i < nums.length; i += 2) {
+    const pair = nums.slice(i, i + 2).map((a) => block(a[1], field(...a)));
+    if (pair.length === 2) { const t = el("div", "two"); t.append(...pair); f.append(t); } else f.append(pair[0]);
+  }
+  if (open.includes("activity")) {
+    const b = block("활동량", seg("activity", ACTIVITY));
+    const hint = el("div", "cap"); hint.id = "act-hint"; hint.style.marginTop = "6px"; b.append(hint); f.append(b);
+  }
+  if (open.includes("goal")) f.append(block("목표", seg("goal", GOAL)));
+  f.hidden = !open.length;
+  $("#save").hidden = !open.length;
+  renderTarget(d);
+  update();
+}
+
+function block(label, node) { const b = el("div"); b.append(el("div", "label", label), node); return b; }
+function seg(key, opts) {
+  const s = el("div", "seg"); s.style.gridTemplateColumns = "repeat(" + opts.length + ", 1fr)";
+  for (const [v, text] of opts) {
+    const b = el("button", null, text); b.dataset.v = v;
+    b.addEventListener("click", () => { form[key] = v; update(); });
+    s.append(b);
+  }
+  s.dataset.key = key;
+  return s;
+}
+function field(key, _label, unit, mode, placeholder) {
+  const w = el("div", "field"), i = el("input");
+  i.inputMode = mode; i.placeholder = placeholder; i.value = form[key]; i.dataset.key = key; i.autocomplete = "off";
+  i.addEventListener("input", () => { form[key] = i.value.trim(); update(); });
+  w.append(i, el("span", null, unit));
+  return w;
+}
+
+function update() {
+  for (const s of document.querySelectorAll(".seg")) for (const b of s.children) b.setAttribute("aria-pressed", String(form[s.dataset.key] === b.dataset.v));
+  const hint = $("#act-hint"); if (hint) hint.textContent = (ACTIVITY.find((x) => x[0] === form.activity) || [])[2] || "";
+  const r = profileSave(saved, form, YEAR, LIMITS);
+  for (const i of document.querySelectorAll(".field input")) i.setAttribute("aria-invalid", String(!r.ok && r.error === i.dataset.key));
+  const changes = r.ok && (Object.keys(r.profile).length || r.weight_kg !== null);
+  $("#save").disabled = saving || !changes;
+}
+
+function renderTarget(d) {
+  const t = $("#target"); t.replaceChildren();
+  if (!d.target) { t.append(el("span", "muted", "다 채우면 하루 목표 칼로리를 계산해요.")); return; }
+  const head = el("div", "row"); head.append(el("span", "muted", "하루 목표"), el("span", "cap", "추정치"));
+  const fig = el("div", "figure", fmt(d.target.kcal)); fig.append(el("small", null, "kcal"));
+  const m = el("div", "macros num");
+  for (const [k, label] of [["protein_g", "단백질"], ["carbs_g", "탄수화물"], ["fat_g", "지방"]]) {
+    const c = el("div"); c.append(el("div", "cap", label), el("div", null, fmt(d.target[k]) + "g")); m.append(c);
+  }
+  t.append(head, fig, m);
+}
+
+$("#edit").addEventListener("click", () => render(saved, ["sex", "birth_year", "height_cm", "activity", "goal"]));
+
+$("#save").addEventListener("click", async () => {
+  if (saving) return;
+  const r = profileSave(saved, form, YEAR, LIMITS);
+  if (!r.ok) return;
+  saving = true; update();
+  const status = $("#status"); status.hidden = false; status.classList.remove("bad"); status.textContent = "저장 중";
+  const fail = (res) => { throw new Error(String((res && res.content && res.content[0] && res.content[0].text) || "error").split(":")[0]); };
+  try {
+    if (Object.keys(r.profile).length) { const a = await callTool("set_profile", r.profile); if (!a || a.isError) fail(a); }
+    if (r.weight_kg !== null) { const b = await callTool("log_body_measurement", { date: seoulToday(), weight_kg: r.weight_kg }); if (!b || b.isError) fail(b); }
+    const g = await callTool("get_profile", {});
+    const next = g && (g.structuredContent || JSON.parse(g.content[0].text));
+    saving = false;
+    render(next, profileGaps(next));
+    status.hidden = false; status.textContent = "저장됨";
+    tellModel("사용자가 프로필 카드에서 저장함: " + JSON.stringify({ ...r.profile, ...(r.weight_kg !== null ? { weight_kg: r.weight_kg } : {}) }) + (next.target ? ", 하루 목표 " + next.target.kcal + "kcal" : ""));
+  } catch (e) {
+    saving = false; update();
+    status.classList.add("bad"); status.textContent = "저장하지 못했어요 · " + e.message;
+  }
+});
 `,
 });
