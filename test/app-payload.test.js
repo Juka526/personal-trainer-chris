@@ -54,7 +54,7 @@ test("workouts keep the record id so re-syncing updates instead of duplicating",
   assert.equal(body.days, undefined);
   assert.deepEqual(body.workouts.map((w) => [w.external_id, w.type.length, w.source_app?.length]), [["hc-1", 7, 27], ["hc-3", 50, 60]]);
   assert.deepEqual(accepted(body).workouts[0], {
-    external_id: "hc-1", type: "RUNNING", start_at: "2026-12-02T21:00:00.000Z", end_at: "2026-12-02T21:40:00.000Z", source_app: "com.sec.android.app.shealth",
+    external_id: "hc-1", type: "running", start_at: "2026-12-02T21:00:00.000Z", end_at: "2026-12-02T21:40:00.000Z", source_app: "com.sec.android.app.shealth",
   });
 });
 

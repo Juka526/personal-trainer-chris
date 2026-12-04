@@ -16,6 +16,29 @@ export const localDate = (t) => {
   const d = new Date(t);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
+// Start of a sync window of `days` local dates, today included.
+export const syncStart = (days, now = new Date()) => {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - (days - 1));
+  return d;
+};
+// One name per sport across platforms: iOS gives camelCase (traditionalStrengthTraining), Android UPPER_SNAKE
+// (STRENGTH_TRAINING). Both become snake_case, then the common sports with different names are folded together.
+const WORKOUT_ALIASES = {
+  traditional_strength_training: "strength_training", functional_strength_training: "strength_training", weightlifting: "strength_training",
+  biking: "cycling", biking_stationary: "cycling", running_treadmill: "running",
+  swimming_pool: "swimming", swimming_open_water: "swimming", other_workout: "other",
+};
+export const workoutType = (name) => {
+  const snake = String(name).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  return WORKOUT_ALIASES[snake] ?? snake;
+};
+// The "sleep day" a sleep sample counts toward: the local date of its end, except that anything ending after
+// 18:00 counts toward the next day (the night you are going into). No night-grouping guesswork: a night broken by
+// a long awake stretch, or split into stages around midnight, still lands on the date you wake up.
+const EVENING_SHIFT_MS = 6 * 3600000;
+export const sleepDay = (end) => localDate(new Date(end).getTime() + EVENING_SHIFT_MS);
 const round2 = (x) => Math.round(x * 100) / 100;
 const inRange = (x, [min, max]) => Number.isFinite(x) && x >= min && x <= max;
 const { ranges, chars } = LIMITS;
@@ -29,12 +52,12 @@ export function buildPayload({ steps = [], sleep = [], weights = [], workouts = 
     const n = Math.round(s.count);
     if (inRange(n, ranges.steps)) day(s.date).steps = n;
   }
-  // A night counts on the date you wake up. Two apps often write the same night, so overlapping sessions of a
-  // wake date are merged before summing (steps get the same de-duplication from the platform's aggregate).
+  // Two apps often write the same night, so overlapping sleep of a sleep day is merged before summing
+  // (steps get the same de-duplication from the platform's aggregate).
   const sleepByDate = new Map();
   for (const s of [...sleep].sort((a, b) => ms(a.start) - ms(b.start))) {
     if (!(ms(s.end) > ms(s.start))) continue;
-    const date = localDate(s.end);
+    const date = sleepDay(s.end);
     const spans = sleepByDate.get(date) ?? sleepByDate.set(date, []).get(date);
     const last = spans.at(-1);
     if (last && ms(s.start) <= last[1]) last[1] = Math.max(last[1], ms(s.end));
@@ -57,7 +80,7 @@ export function buildPayload({ steps = [], sleep = [], weights = [], workouts = 
     .slice(0, LIMITS.maxWorkouts) // newest kept, older dropped. ponytail: one request; #20 backfill splits requests
     .map((w) => ({
       external_id: w.id,
-      type: String(w.type).slice(0, chars.type),
+      type: workoutType(w.type).slice(0, chars.type),
       start_at: new Date(w.start).toISOString(),
       end_at: new Date(w.end).toISOString(),
       ...(w.source ? { source_app: String(w.source).slice(0, chars.source_app) } : {}),

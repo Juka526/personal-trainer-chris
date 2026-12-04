@@ -10,10 +10,10 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 - `src/lib/validate.js` 모든 입력 검증의 단일 출처. 에러 이름은 `invalid_<field>`, `invalid_range`, `date_required`, `no_metrics`, `no_fields`, `invalid_json`, `invalid_arguments`(run_feature)
 - `src/auth/` Google OIDC(scope=openid만), 사용자 upsert, 동의 화면
 - `migrations/` D1 스키마. 변경은 새 번호 파일로 추가, 기존 파일 수정 금지
-- `app/` 건강 동기화 Expo 앱(README "건강 동기화 앱"). 플랫폼별 읽기는 `src/health.<platform>.js`, 서버로 보낼 본문은 순수 함수 `src/payload.js`(루트 `npm test`가 서버 검증기와 함께 테스트). 앱 번들은 서버 코드를 import하지 않으므로 `payload.js`의 `LIMITS`는 `validate.js`의 `HEALTH_RANGES`·`WORKOUT_MAX_CHARS`·`MAX_WORKOUTS` 복사본이고, 테스트가 둘이 같은지 확인한다
+- `app/` 건강 동기화 Expo 앱(README "건강 동기화 앱"). 플랫폼별 읽기는 `src/health.<platform>.js`, HealthKit 원시 값 변환은 순수 함수 `src/healthkit-map.js`, 수면일 규칙(18시 이후 끝나면 다음 날)은 `payload.js`의 `sleepDay`, 서버로 보낼 본문은 순수 함수 `src/payload.js`(루트 `npm test`가 서버 검증기와 함께 테스트). 앱 번들은 서버 코드를 import하지 않으므로 `payload.js`의 `LIMITS`는 `validate.js`의 `HEALTH_RANGES`·`WORKOUT_MAX_CHARS`·`MAX_WORKOUTS` 복사본이고, 테스트가 둘이 같은지 확인한다
 
 ## 원칙
-- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(158개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`, `test/sets.test.js`)
+- TDD: 테스트를 먼저 쓰고 실패를 확인한 뒤 구현. `npm test`는 서버 없이 돈다(171개). D1 쿼리 검증은 `node:sqlite`에 실제 마이그레이션을 적용해서(`test/d1.js`, `test/account.test.js`, `test/profile.test.js`, `test/history.test.js`, `test/sets.test.js`)
 - 개인정보 최소화: 이메일 저장 안 함, provider+sub만. 토큰은 해시만 저장
 - 프로필(`profiles`)은 성별·출생연도·키만. 나이 대신 출생연도, 체중은 `body_measurements` 최신 값. `calc_macros`는 빠진 값을 여기서 채운다
 - 도구 목록 고정: 새 기능은 기본 `expose: "feature"`로 추가(`list_features`/`run_feature`로만 노출, 재연결 불필요). feature에는 한 줄 `summary`가 필수다. 이 목록이 `initialize`의 instructions와 `run_feature` 설명에 자동으로 실려야 모델이 웹 검색 대신 feature를 쓴다(#35). 파괴적 기능(`destructiveHint:true`)만 전용 도구 `expose: "tool"`로 추가하고 사용자에게 커넥터 재연결이 필요하다고 알린다. 기존 도구는 `feature`로 옮기지 않는다. 예외: `search_food`는 파괴적이지 않지만 전용 도구다(#38). feature로 두니 사용자가 커넥터 이름을 말하지 않으면 모델이 웹 검색을 골랐다. 자주 쓰는 핵심 조회를 도구로 올리는 것은 사용자 결정 사항이고, 재연결이 필요하다
@@ -48,6 +48,6 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 7. #15 `get_body_history` 범위·기기·기간 요약 확장 완료.
 8. #12 `submit_inquiry`(문의 → D1 `inquiries`) 완료. 남은 것: 커넥터 재연결 후 "문의 등록해줘"로 접수 번호 확인(사용자). 운영자 조회는 README "문의 (운영자)"
 9. #24 도구 목록 고정(`list_features`·`run_feature`, `expose`) 완료. 남은 것: 마지막 1회 커넥터 재연결 후 새 채팅에서 "쓸 수 있는 기능 목록 보여줘"로 `list_features` 호출 확인(사용자)
-10. #10 M5(상위): 건강 데이터 자동 수집. 지금 할 것은 #16(운동 기록)→#17(일괄 ingest)→#18(단축어 7일 측정). iOS 앱 #19~21은 #18 결과로 결정, Android #22는 보류
+10. #10 M5(상위): 건강 데이터 자동 수집. 2026-12-03 사용자 결정으로 #18 결과를 기다리지 않고 앱을 시작했다. #45 Android 수동 동기화(머지, 갤럭시 확인 대기) → #19 iOS 수동 동기화(Apple Developer 가입 후 EAS 빌드) → #20 백그라운드·백필 → #21 요약 카드·TestFlight. #22는 스토어 출시만 남았고 보류다. #18 측정은 계속한다
 
 배포는 완료(2026-12-02): `https://personal-trainer-chris.capomatic.workers.dev`. wrangler는 `./node_modules/.bin/wrangler`로 실행(`npx wrangler`는 RTK 훅이 깨뜨림).

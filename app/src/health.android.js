@@ -3,6 +3,7 @@
 import {
   aggregateGroupByPeriod, ExerciseType, getGrantedPermissions, getSdkStatus, initialize, readRecords, requestPermission, SdkAvailabilityStatus,
 } from "react-native-health-connect";
+import { localDate, sleepDay, syncStart } from "./payload";
 
 const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession"];
 const EXERCISE_NAME = Object.fromEntries(Object.entries(ExerciseType).map(([name, n]) => [n, name]));
@@ -21,9 +22,7 @@ export async function readHealth(days) {
   if (!granted.length) granted = await requestPermission(TYPES.map((recordType) => ({ accessType: "read", recordType })));
   if (!TYPES.some(has)) throw new Error("헬스 커넥트 읽기 권한이 없습니다. 권한을 허용한 뒤 다시 눌러 주세요.");
 
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - (days - 1));
+  const start = syncStart(days);
   const now = new Date().toISOString();
   const timeRangeFilter = { operator: "between", startTime: start.toISOString(), endTime: now };
   const all = async (recordType, from = start) => {
@@ -52,10 +51,10 @@ export async function readHealth(days) {
   ]);
   return {
     steps,
-    sleep: sleep.filter((r) => new Date(r.endTime) >= start).map((r) => ({ start: r.startTime, end: r.endTime })),
+    sleep: sleep.filter((r) => sleepDay(r.endTime) >= localDate(start)).map((r) => ({ start: r.startTime, end: r.endTime })),
     weights: weights.map((r) => ({ time: r.time, kg: r.weight.inKilograms })),
     workouts: workouts.map((r) => ({
-      id: r.metadata?.id, type: EXERCISE_NAME[r.exerciseType] ?? "OTHER", start: r.startTime, end: r.endTime, source: r.metadata?.dataOrigin,
+      id: r.metadata?.id, type: EXERCISE_NAME[r.exerciseType] ?? "OTHER_WORKOUT" /* payload.js workoutType() unifies names with iOS */, start: r.startTime, end: r.endTime, source: r.metadata?.dataOrigin,
     })),
   };
 }
