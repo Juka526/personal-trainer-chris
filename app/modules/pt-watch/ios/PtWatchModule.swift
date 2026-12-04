@@ -146,12 +146,16 @@ enum PtWatchScheduler {
     let lo = (d["min"] as? NSNumber)?.doubleValue ?? 0, hi = (d["max"] as? NSNumber)?.doubleValue ?? 0
     switch d["type"] as? String {
     case "speed":
+      // init(target:metric:) is iOS 17.4+ (EAS build error on 3a88c83); there is no older speed alert.
+      guard #available(iOS 17.4, *) else { throw PlanError(code: "ios_too_old") }
       return SpeedRangeAlert(target: Measurement(value: lo, unit: UnitSpeed.metersPerSecond)...Measurement(value: hi, unit: UnitSpeed.metersPerSecond), metric: .current)
     case "heart_rate":
       return HeartRateRangeAlert(target: Measurement(value: lo, unit: perMinute)...Measurement(value: hi, unit: perMinute))
     case "heart_rate_zone":
       return HeartRateZoneAlert(zone: (d["zone"] as? NSNumber)?.intValue ?? 1)
     case "power":
+      // Same as speed: only the iOS 17.4+ initializer is used, so nothing unverified has to compile.
+      guard #available(iOS 17.4, *) else { throw PlanError(code: "ios_too_old") }
       return PowerRangeAlert(target: Measurement(value: lo, unit: UnitPower.watts)...Measurement(value: hi, unit: UnitPower.watts), metric: .current)
     case "cadence":
       return CadenceRangeAlert(target: Measurement(value: lo, unit: perMinute)...Measurement(value: hi, unit: perMinute))
