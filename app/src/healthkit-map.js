@@ -13,6 +13,12 @@ const STAGES = [3, 4, 5]; // core, deep, REM (Apple Watch)
 // ponytail: a Watch that stops mid-night leaves the rest of that night uncounted; fill gaps if users hit it.
 const PREFERENCE = [STAGES, [ASLEEP_UNSPECIFIED], [IN_BED]];
 
+// HealthKit quantity -> kcal / km. Unknown units give undefined (left out, not guessed).
+const KCAL = { kcal: 1, Cal: 1, cal: 0.001, kJ: 1 / 4.184, J: 1 / 4184 };
+// The library reports workout totals as "kcal" and "meters" (WorkoutProxy.swift); the rest are for safety.
+const KM = { meters: 0.001, m: 0.001, km: 1, mi: 1.609344, yd: 0.0009144, ft: 0.0003048 };
+const inUnit = (q, table) => (q && table[q.unit] ? q.quantity * table[q.unit] : undefined);
+
 // since: the sync window start. Steps before it and sleep days before it are dropped: they were read only to
 // complete the first night, and a partial day would overwrite the server's full value for that date.
 export function fromHealthKit({ stepStats = [], sleepSamples = [], weightSamples = [], workouts = [] }, activityNames, since) {
@@ -36,6 +42,8 @@ export function fromHealthKit({ stepStats = [], sleepSamples = [], weightSamples
       start: w.startDate,
       end: w.endDate,
       source: w.sourceRevision?.source?.bundleIdentifier,
+      kcal: inUnit(w.totalEnergyBurned, KCAL),
+      km: inUnit(w.totalDistance, KM),
     })),
   };
 }
