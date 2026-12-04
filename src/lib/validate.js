@@ -33,13 +33,12 @@ export function validateHealth(body, now = new Date()) {
   const r = HEALTH_RANGES;
   const latest = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
   const day = (v) => isRealDate(v) && v <= latest;
-  const v = run(
+  // weight_date may be after date: the Shortcut sends yesterday's steps with the latest weigh-in, often today's.
+  return run(
     body,
     { date: day, weight_date: day, weight_kg: num(...r.weight_kg), steps: num(...r.steps), sleep_hours: num(...r.sleep_hours) },
     ["weight_kg", "steps", "sleep_hours"],
   );
-  if (v.ok && v.value.weight_date > v.value.date) return { ok: false, error: "invalid_weight_date" };
-  return v;
 }
 
 // Profile card and set_profile / log_body_measurement share these (#73): age bounds the birth year, kg is a weight.

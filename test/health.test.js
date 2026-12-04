@@ -34,8 +34,8 @@ const ctx = (db, userId = "u1", scopes = ["mcp:read", "mcp:write"]) => ({ env: {
 const call = async (name, args, c) => (await (await handleMcp(rpc("tools/call", { name, arguments: args }), c)).json()).result;
 const link = async (db, userId = "u1") => JSON.parse((await call("link_health", {}, ctx(db, userId))).content[0].text);
 const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
-const D1 = daysAgo(1), D0 = daysAgo(0);
-const ingest = (db, token, body = { date: D1, steps: 8000 }) =>
+const yesterday = daysAgo(1), today = daysAgo(0);
+const ingest = (db, token, body = { date: yesterday, steps: 8000 }) =>
   handleIngest(new Request("https://trainer.example/ingest/health", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body) }), { DB: db });
 
 test("link_health: issued token works on /ingest/health, endpoint uses request origin", async () => {
@@ -113,12 +113,12 @@ test("get_health_history: my rows only, oldest first", async () => {
   const db = memDb();
   const mine = await link(db, "u1");
   const theirs = await link(db, "u2");
-  await ingest(db, mine.token, { date: D0, steps: 9000 });
-  await ingest(db, mine.token, { date: D1, sleep_hours: 7 });
-  await ingest(db, theirs.token, { date: D1, steps: 1 });
+  await ingest(db, mine.token, { date: today, steps: 9000 });
+  await ingest(db, mine.token, { date: yesterday, sleep_hours: 7 });
+  await ingest(db, theirs.token, { date: yesterday, steps: 1 });
   const r = await call("get_health_history", { days: 30 }, ctx(db, "u1", ["mcp:read"]));
   const rows = JSON.parse(r.content[0].text);
-  assert.deepEqual(rows.map((x) => x.date), [D1, D0]);
+  assert.deepEqual(rows.map((x) => x.date), [yesterday, today]);
   assert.ok(rows.every((x) => x.steps !== 1));
 });
 test("tools/list: link_health and get_health_history annotations", async () => {
