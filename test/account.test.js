@@ -27,8 +27,9 @@ function seedUser(db, id, lastActive) {
   db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, '2026-01-01', 'b', 60, 10, 3, 'x')").run(id);
   db.s.prepare("INSERT INTO usage_events (user_id, tool_name, created_at) VALUES (?, 'get_profile', 'x')").run(id);
   db.s.prepare("INSERT INTO meal_logs (user_id, date, meal_type, food_name, amount, unit, kcal, source, source_url, created_at) VALUES (?, '2026-01-01', 'lunch', 'm', 100, 'g', 100, 'web', 'https://e.x', 'x')").run(id);
+  db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES (?, 'apple_watch', '2026-01-01', 't', '{}', 'x')").run(id);
 }
-const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans", "strength_sets", "usage_events", "meal_logs"];
+const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans", "strength_sets", "usage_events", "meal_logs", "watch_workouts"];
 const gone = (db, id) => !userRow(db, id) && TABLES.every((t) => count(db, t, id) === 0);
 // usage_events gains a row per tool call (the delete_my_data attempt itself), so >= 1 there.
 const intact = (db, id) => !!userRow(db, id) && TABLES.every((t) => (t === "usage_events" ? count(db, t, id) >= 1 : count(db, t, id) === 1));
