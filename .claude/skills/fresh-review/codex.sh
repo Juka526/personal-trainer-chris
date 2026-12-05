@@ -34,16 +34,18 @@ verdict() { gh pr view "$PR" --json comments --jq "${Q//@MARK@/$MARK}"; }
 
 # Codex has no network, so everything it needs from GitHub is fetched here. A fetch failure stops the run: reviewing
 # without the issue would silently drop the spec.
-gh pr view "$PR" --json title,body,headRefName,comments \
-  --jq '"# PR #'"$PR"' \(.title)\nbranch: \(.headRefName)\n\n\(.body)\n\n# Earlier PR comments\n" + ([.comments[] | "## \(.author.login) \(.createdAt)\n\(.body)\n"] | join("\n"))' \
-  >"$CTX/pr.md" || fail "could not read PR #$PR"
+PRJ=$(gh pr view "$PR" --json title,body,headRefName,comments) || fail "could not read PR #$PR"
+jq -r --arg pr "$PR" '"# PR #\($pr) \(.title)\nbranch: \(.headRefName)\n\n\(.body)\n\n# Earlier PR comments\n" + ([.comments[] | "## \(.author.login) \(.createdAt)\n\(.body)\n"] | join("\n"))' \
+  <<<"$PRJ" >"$CTX/pr.md" || fail "could not parse PR #$PR"
+# Issue refs from the same PR read: "#n" and full issue URLs (gh issue view takes both).
 : >"$CTX/issues.md"
-for n in $(gh pr view "$PR" --json body,title --jq '.title + " " + .body' | grep -oE '#[0-9]+' | tr -d '#' | sort -un || true); do
-  [ "$n" = "$PR" ] && continue
+REFS=$(jq -r '.title + " " + .body' <<<"$PRJ" | grep -oE 'https://github\.com/[^/ ]+/[^/ ]+/issues/[0-9]+|#[0-9]+' | sort -u || true)
+for ref in $REFS; do
+  [ "$ref" = "#$PR" ] && continue
   # A "#n" that is a PR, not an issue, is skipped; any other failure stops the run.
-  if ! out=$(gh issue view "$n" --comments 2>&1); then
-    gh pr view "$n" --json number >/dev/null 2>&1 && continue
-    fail "could not read issue #$n: $out"
+  if ! out=$(gh issue view "${ref#\#}" --comments 2>&1); then
+    case "$ref" in "#"*) gh pr view "${ref#\#}" --json number >/dev/null 2>&1 && continue ;; esac
+    fail "could not read issue $ref: $out"
   fi
   printf '%s\n\n---\n\n' "$out" >>"$CTX/issues.md"
 done
@@ -104,6 +106,8 @@ gh pr comment "$PR" --body-file "$CTX/body.md" >/dev/null || { KEEP=1; fail "pos
 now=$(gh pr view "$PR" --json headRefOid --jq .headRefOid 2>/dev/null || true)
 if [ -n "$now" ] && [ "$now" != "$SHA" ]; then echo "note: PR head moved to ${now:0:7} after this review; rerun for the new head" >&2; fi
 # Report the verdict that counts for this SHA, not just ours: an earlier REQUEST_CHANGES still blocks the merge.
-R=$(verdict) || fail "posted, but could not re-read the verdicts; check PR #$PR by hand"
+R=$(verdict) || R=""
+[ -n "$R" ] || { sleep 5; R=$(verdict || true); }
+[ -n "$R" ] || fail "posted, but could not read back a verdict for ${SHA:0:7}; check PR #$PR by hand"
 [ "${R#*$'\n'}" = "$V" ] || echo "note: an earlier verdict for ${SHA:0:7} wins over this one" >&2
 printf 'SHA=%s\n%s\n' "$SHA" "$R"
