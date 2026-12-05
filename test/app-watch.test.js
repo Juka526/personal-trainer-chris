@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planUuid, toNativePlan, ackBody } from "../app/src/watch.js";
-import { validateWatchWorkout, validateWatchAck, seoulDate } from "../src/lib/validate.js";
+import { planUuid, toNativePlan, ackBody, errorCode, ERROR_CODE_MAX, watchRunner } from "../app/src/watch.js";
+import { validateWatchWorkout, validateWatchAck, seoulDate, WATCH_ACK_ERROR_MAX } from "../src/lib/validate.js";
 
 // #64: the app turns a pending server workout into the flat shape the Swift module maps 1:1 onto WorkoutKit.
 const NOW = new Date("2026-12-04T03:00:00Z");
@@ -82,4 +82,72 @@ test("ackBody: canceled ids (removed from the watch) go in canceled, alone or wi
   assert.deepEqual(ackBody([{ id: 1, ok: true }], [7]), { results: [{ id: 1, ok: true }], canceled: [7] });
   assert.equal(validateWatchAck(ackBody([], [7])).ok, true);
   assert.equal(ackBody([], []), null);
+});
+
+// Review of 1404b2e: the app's error code length must fit the server's ack limit (the app can't import server code).
+test("errorCode length fits the server's ack error limit", () => {
+  assert.ok(ERROR_CODE_MAX <= WATCH_ACK_ERROR_MAX);
+  assert.equal(errorCode("x".repeat(500)).length, ERROR_CODE_MAX);
+});
+
+// Review of 6d6c9f7: a run must use the token generation read with the token, and an overlapping run of the
+// current generation waits for the busy one instead of being dropped.
+const deferred = () => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
+
+test("watchRunner: a run with a token read before reset never starts and never shows", async () => {
+  const calls = [], shown = [];
+  const w = watchRunner(async (t) => { calls.push(t); return `ok ${t}`; }, (l) => shown.push(l));
+  const g = w.gen(); // sync() read the old token...
+  w.reset(); // ...then the user forgot it and saved a new one
+  await w.run("old", g);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(shown, [""]);
+});
+
+test("watchRunner: an old-token run in flight at reset does not show its (401) result", async () => {
+  const shown = [], d = deferred();
+  const w = watchRunner(() => d.p, (l) => shown.push(l));
+  const run = w.run("old", w.gen());
+  w.reset();
+  d.resolve("401 old");
+  await run;
+  assert.deepEqual(shown, [""]);
+});
+
+test("watchRunner: a new-token run waits for the old one to really finish, then runs once", async () => {
+  const calls = [], shown = [], first = deferred();
+  const w = watchRunner(async (t) => { calls.push(t); if (t === "old") return first.p; return `ok ${t}`; }, (l) => shown.push(l));
+  w.run("old", w.gen());
+  w.reset();
+  const g = w.gen();
+  const a = w.run("new", g), b = w.run("new", g); // same generation: one queued run, both wait for it
+  let settled = false;
+  a.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  first.resolve("401 old");
+  await Promise.all([a, b]);
+  assert.deepEqual(calls, ["old", "new"]);
+  assert.deepEqual(shown, ["", "ok new"]);
+});
+
+// Review of e57ea34: launch and "지금 동기화" with the same token share one run, so the second GET (nothing left to
+// do) can't wipe the first run's "예약했습니다" line.
+test("watchRunner: same-token runs share the one in flight", async () => {
+  const shown = [], d = deferred();
+  let n = 0;
+  const w = watchRunner(() => { n += 1; return d.p; }, (l) => shown.push(l));
+  const g = w.gen();
+  const a = w.run("t", g), b = w.run("t", g);
+  d.resolve("워치에 운동 1개를 예약했습니다.");
+  await Promise.all([a, b]);
+  assert.equal(n, 1);
+  assert.deepEqual(shown, ["워치에 운동 1개를 예약했습니다."]);
+});
+
+test("watchRunner: a thrown sync shows a failure line", async () => {
+  const shown = [];
+  const w = watchRunner(async () => { throw new Error("boom"); }, (l) => shown.push(l));
+  await w.run("t", w.gen());
+  assert.deepEqual(shown, ["워치 예약 실패: boom"]);
 });

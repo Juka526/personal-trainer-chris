@@ -34,10 +34,15 @@ export const featureCatalog = () =>
     .map((t) => `- ${t.name}(${signature(t)})${t.scope === "mcp:write" ? " [needs mcp:write]" : ""}: ${t.summary}`)
     .join("\n");
 
+const CANCEL_NEXT =
+  "Tell the user to open the PT Chris app on their iPhone (iOS 17+ with a paired Apple Watch) to finish the cancel. If it was already scheduled and they have more than one iPhone with a watch, use the iPhone paired with the Apple Watch it was scheduled on; one never scheduled can be confirmed by any supported iPhone.";
+
 // One watch workout step (send_workout_to_watch), inlined: some MCP clients do not resolve $ref.
 const R = WATCH_RANGES;
 const rng = (type, [minimum, maximum]) => ({ type, minimum, maximum });
-const WATCH_STEP_SCHEMA = {
+// Optional fields also take null: the validator treats null as omitted (models send it), so the schema says so too.
+const nullable = (s) => ({ ...s, type: [s.type, "null"], ...(s.enum && { enum: [...s.enum, null] }) });
+const WATCH_STEP_SCHEMA = nullable({
   type: "object",
   properties: {
     goal: {
@@ -58,7 +63,9 @@ const WATCH_STEP_SCHEMA = {
       required: ["type"],
     },
   },
-};
+});
+WATCH_STEP_SCHEMA.properties.goal = nullable(WATCH_STEP_SCHEMA.properties.goal);
+WATCH_STEP_SCHEMA.properties.alert = nullable(WATCH_STEP_SCHEMA.properties.alert);
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
 const LAST_SET_ROWS = 200; // get_today's last_sets.entries: one day's rows, capped (old dates can keep growing)
@@ -939,22 +946,22 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        target: { type: "string", enum: WATCH_TARGETS, description: "Default apple_watch" },
+        target: nullable({ type: "string", enum: WATCH_TARGETS, description: "Default apple_watch" }),
         sport: { type: "string", enum: WATCH_SPORTS },
-        location: { type: "string", enum: ["outdoor", "indoor"], description: "Default outdoor; indoor for treadmill / indoor bike" },
+        location: nullable({ type: "string", enum: ["outdoor", "indoor"], description: "Default outdoor; indoor for treadmill / indoor bike" }),
         title: { type: "string", maxLength: WATCH_LIMITS.title, description: "Shown on the watch, e.g. 400m 인터벌 5회" },
         date: { type: "string", description: "YYYY-MM-DD, the user's local date" },
-        time: { type: "string", description: "HH:MM local, optional" },
+        time: nullable({ type: "string", description: "HH:MM local, optional" }),
         warmup: WATCH_STEP_SCHEMA,
         blocks: {
           type: "array", minItems: 1, maxItems: WATCH_LIMITS.blocks,
           items: {
             type: "object",
             properties: {
-              repeat: { type: "integer", minimum: 1, maximum: WATCH_LIMITS.repeat },
+              repeat: nullable({ type: "integer", minimum: 1, maximum: WATCH_LIMITS.repeat }),
               steps: {
                 type: "array", minItems: 1, maxItems: WATCH_LIMITS.steps,
-                items: { ...WATCH_STEP_SCHEMA, properties: { purpose: { type: "string", enum: ["work", "recovery"] }, ...WATCH_STEP_SCHEMA.properties }, required: ["purpose"] },
+                items: { ...WATCH_STEP_SCHEMA, type: "object", properties: { purpose: { type: "string", enum: ["work", "recovery"] }, ...WATCH_STEP_SCHEMA.properties }, required: ["purpose"] },
               },
             },
             required: ["steps"],
@@ -989,7 +996,7 @@ export const TOOLS = [
     expose: "feature",
     summary: "workouts sent to the user's watch and whether each reached it (pending / scheduled / failed / expired)",
     description:
-      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full of upcoming workouts; past PT Chris workouts are cleared from the watch automatically to make room); scheduled = it was put on the watch (a past-dated one may since have been cleared from a full watch to make room); failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed before the app picked it up (send it again with a new date if the user still wants it); canceling / canceled = cancel_watch_workout was called (canceling: removed from the watch the next time the app opens).",
+      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full of upcoming workouts; past PT Chris workouts are cleared from the watch automatically to make room); scheduled = it was put on the watch (a past-dated one may since have been cleared from a full watch to make room); failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed while still pending (usually the app never picked it up, but rarely it is on the watch with its report lost: ask the user to check the watch before sending it again with a new date); canceling / canceled = cancel_watch_workout was called (canceling: finished the next time the app opens on a supported iPhone; one already scheduled is removed by the iPhone paired with the Apple Watch it was scheduled on).",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: WATCH_LIMITS.list } } },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
@@ -1006,7 +1013,7 @@ export const TOOLS = [
     name: "cancel_watch_workout",
     scope: "mcp:write",
     description:
-      "Cancel ONE workout sent with send_workout_to_watch (id from get_watch_workouts or the send response). Pending, expired or scheduled workouts become canceling: they are no longer sent, and the next time the user opens the PT Chris iPhone app it removes them from the Apple Watch (or confirms they are not there) and they become canceled. failed, canceling or canceled workouts are not_cancelable. To change a workout, cancel it and send the corrected one. Confirm the title and date with the user before calling. Cannot be undone.",
+      "Cancel ONE workout sent with send_workout_to_watch (id from get_watch_workouts or the send response). Pending, expired or scheduled workouts become canceling: they are no longer sent, and the next time the user opens the PT Chris app on a supported iPhone (iOS 17+ with a paired Apple Watch) it removes them from that watch, or confirms they are not there, and they become canceled. Usually that is the user's one iPhone. A workout that was never scheduled can be confirmed by any supported iPhone; one already scheduled should be handled on the iPhone paired with the Apple Watch the workout was scheduled on (matters only if the user has two iPhones with watches). If the app is opened only on unsupported iPhones, it stays canceling. failed, canceling or canceled workouts are not_cancelable. To change a workout, cancel it and send the corrected one. Confirm the title and date with the user before calling. Cannot be undone.",
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 } }, required: ["id"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
@@ -1022,7 +1029,8 @@ export const TOOLS = [
       const r = await env.DB.prepare("UPDATE watch_workouts SET status = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = ?")
         .bind(next, new Date().toISOString(), v.value, userId, row.status).run();
       if (!r.meta.changes) return text("conflict: the workout changed just now. Check get_watch_workouts and try again.", true);
-      return text(JSON.stringify({ id: v.value, status: next }));
+      // In the response too: clients may still hold an older description (review of e57ea34).
+      return text(JSON.stringify({ id: v.value, status: next, next: CANCEL_NEXT }));
     },
   },
   {
