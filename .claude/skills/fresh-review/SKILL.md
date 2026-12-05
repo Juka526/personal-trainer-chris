@@ -13,13 +13,16 @@ Run on each review request, from the `review-merge` tab (main checkout):
 ```
 
 ## Codex reviewer (`codex.sh`, default)
-- One `codex exec` run per request, in a detached worktree at the PR head (`.claude/worktrees/codex-review-<pr>-<sha7>`), removed when the script ends.
-- Sandbox `workspace-write`: Codex can run `npm test` but has **no network** and cannot write outside the worktree and temp. So it cannot comment, push, merge or deploy, whatever the PR says.
-- The script fetches the PR body, earlier comments, referenced issues and `origin/main`'s `standards-spec-review` into a temp folder for Codex to read, and posts Codex's final message as the comment: line 1 `<!-- fresh-review:<sha> -->` (added by the script), line 2 the verdict, a last line naming Codex.
-- Same output and merge contract as run.sh: exit 0 prints `SHA=`, the URL and the VERDICT line. Exit 1 = Codex gave no valid verdict line (nothing posted; the raw output path is printed). Exit 2 = setup failed or `codex exec` failed (not installed, not logged in).
+- One `codex exec` run per request, in its own detached worktree at the PR head (`.claude/worktrees/codex-review-<pr>-<sha7>.XXXX`, unique per run so a second run never deletes the first one's), removed when the script ends.
+- Isolation:
+  - Shell commands run in sandbox `workspace-write` with network off: `npm test` works, but nothing can reach GitHub, push, merge or deploy, and writes stay in the worktree and temp.
+  - A private `CODEX_HOME` reuses the login (`auth.json` symlink) and model settings, but loads none of the user's MCP servers (Cloudflare, Vercel, …), plugins or ChatGPT apps. So Codex has no tool that writes outside the sandbox. Checked with a tool listing: only built-ins (shell, file edits, web search, image view, sub-agents).
+- The script fetches the PR body, earlier comments, every referenced issue and `origin/main`'s `standards-spec-review` into a temp folder for Codex to read. If the PR or a referenced issue cannot be read, it stops with exit 2 instead of reviewing without the spec. A `#n` that is a PR is skipped.
+- It posts Codex's final message as the comment: line 1 `<!-- fresh-review:<sha> -->` (added by the script), line 2 the verdict, a last line naming Codex.
+- Then it re-reads all verdicts for that SHA with run.sh's filter (any REQUEST_CHANGES wins; `test/fresh-review.test.js` pins that both scripts use the same filter) and prints `SHA=`, that URL and VERDICT line. So the merge gate is the same as run.sh's.
+- Exit codes: 0 = posted. 1 = Codex gave no valid verdict line (nothing posted; output path printed). 2 = setup, context, `codex exec` or posting failed.
 - `CODEX_REVIEW_DRY=1` prints the comment instead of posting it.
-- Uses the model and effort in `~/.codex/config.toml` (override with `-c` in the script if needed).
-- Known limit: `npm ci --ignore-scripts` still runs in the dispatcher's shell, and `npm test` runs PR code (inside Codex's sandbox). Fine for our own sessions' PRs, not for outside contributors.
+- Known limit: `npm ci --ignore-scripts` still runs in the dispatcher's shell, and `npm test` runs PR code (inside Codex's sandbox). Fine for our own sessions' PRs, not for outside contributors. No timeout (macOS has no `timeout`): Ctrl-C a hung run.
 
 ## Claude reviewer (`run.sh`, fallback)
 

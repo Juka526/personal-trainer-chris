@@ -22,3 +22,9 @@ test("fresh-review verdict filter", { skip: !hasJq && "jq not installed" }, () =
   assert.equal(verdict([`${MARK}\n**VERDICT: APPROVE**`]), "", "decorated line is not a verdict");
   assert.equal(verdict([`<!-- fresh-review:other -->\nVERDICT: APPROVE`]), "", "other SHA");
 });
+
+test("codex.sh uses the same verdict filter as run.sh", () => {
+  // codex.sh re-reads the verdicts after posting, so a stale REQUEST_CHANGES still blocks the merge (review of PR #111).
+  const codexQ = /^Q='(.*)'$/m.exec(readFileSync(".claude/skills/fresh-review/codex.sh", "utf8"))?.[1];
+  assert.equal(codexQ, Q);
+});
