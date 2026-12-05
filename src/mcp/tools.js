@@ -1,4 +1,4 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, validateCoachQuery, validateRoutine, MAX_ROUTINE_DAYS, MAX_ROUTINE_EXERCISES, MAX_ROUTINE_NAME, MAX_ROUTINE_DAY_NAME, ROUTINES_PER_DAY, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, validateCoachQuery, validateRoutine, MAX_ROUTINE_DAYS, MAX_ROUTINE_EXERCISES, MAX_ROUTINE_NAME, MAX_ROUTINE_DAY_NAME, ROUTINES_PER_DAY, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY, WATCH_RANGES, seoulYesterday } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
@@ -33,6 +33,32 @@ export const featureCatalog = () =>
   TOOLS.filter((t) => t.expose === "feature" && isFeature(t))
     .map((t) => `- ${t.name}(${signature(t)})${t.scope === "mcp:write" ? " [needs mcp:write]" : ""}: ${t.summary}`)
     .join("\n");
+
+// One watch workout step (send_workout_to_watch), inlined: some MCP clients do not resolve $ref.
+const R = WATCH_RANGES;
+const rng = (type, [minimum, maximum]) => ({ type, minimum, maximum });
+const WATCH_STEP_SCHEMA = {
+  type: "object",
+  properties: {
+    goal: {
+      type: "object",
+      properties: { type: { type: "string", enum: ["time", "distance", "open"] }, seconds: rng("number", R.seconds), meters: rng("number", R.meters) },
+      required: ["type"],
+    },
+    alert: {
+      type: "object",
+      properties: {
+        type: { type: "string", enum: ["pace", "heart_rate", "heart_rate_zone", "power", "cadence"] },
+        min_sec_per_km: rng("number", R.pace), max_sec_per_km: rng("number", R.pace),
+        min_bpm: rng("integer", R.bpm), max_bpm: rng("integer", R.bpm),
+        zone: rng("integer", R.zone),
+        min_watts: rng("integer", R.watts), max_watts: rng("integer", R.watts),
+        min_rpm: rng("integer", R.rpm), max_rpm: rng("integer", R.rpm),
+      },
+      required: ["type"],
+    },
+  },
+};
 
 const PROFILE_FIELDS = ["sex", "birth_year", "height_cm"];
 const LAST_SET_ROWS = 200; // get_today's last_sets.entries: one day's rows, capped (old dates can keep growing)
@@ -877,6 +903,106 @@ export const TOOLS = [
       const status = coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target,
         last_session_date: last?.d ?? null, first_workout_date: first?.d ?? null });
       return json(coachReport(status, coach));
+    },
+  },
+  {
+    name: "send_workout_to_watch",
+    scope: "mcp:write",
+    expose: "feature",
+    summary: "send a structured workout (intervals, distance/time goals, pace/HR targets) to the user's Apple Watch",
+    description:
+      "Queue a structured workout for the user's watch (#64). Now: Apple Watch only (iPhone iOS 17+, watchOS 10+; pace and power targets need iOS 17.4+, otherwise the workout fails with ios_too_old). The PT Chris iPhone app picks it up the next time the user opens it and schedules it with Apple WorkoutKit; it then shows in the Watch Workout app under PT Chris on that date. Garmin and Galaxy Watch are not supported yet; say so rather than sending. " +
+      "Confirm the plan with the user first (sport, date, steps, targets). Structure: optional warmup, 1-10 blocks each repeated `repeat` times (default 1) with 1-10 steps (purpose work|recovery), optional cooldown. " +
+      "Each step: goal {type:'time', seconds} | {type:'distance', meters} | {type:'open'} (default open) and optional alert: pace {min_sec_per_km (faster end), max_sec_per_km}, heart_rate {min_bpm, max_bpm}, heart_rate_zone {zone 1-5}, power {min_watts, max_watts} or cadence {min_rpm, max_rpm}. " +
+      "date is the user's local date, from yesterday to 60 days ahead in Korea time (yesterday allows for users west of Korea; a date already past on the phone is scheduled for today), time optional HH:MM. Each call queues one more workout, so do not resend after a success; to change one, cancel_watch_workout it and send the corrected workout. " +
+      "If app_linked is false in the response, the user has no app token yet: walk them through link_health and the app first. Check delivery later with get_watch_workouts (pending -> scheduled or failed with an error code).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", enum: WATCH_TARGETS, description: "Default apple_watch" },
+        sport: { type: "string", enum: WATCH_SPORTS },
+        location: { type: "string", enum: ["outdoor", "indoor"], description: "Default outdoor; indoor for treadmill / indoor bike" },
+        title: { type: "string", maxLength: WATCH_LIMITS.title, description: "Shown on the watch, e.g. 400m 인터벌 5회" },
+        date: { type: "string", description: "YYYY-MM-DD, the user's local date" },
+        time: { type: "string", description: "HH:MM local, optional" },
+        warmup: WATCH_STEP_SCHEMA,
+        blocks: {
+          type: "array", minItems: 1, maxItems: WATCH_LIMITS.blocks,
+          items: {
+            type: "object",
+            properties: {
+              repeat: { type: "integer", minimum: 1, maximum: WATCH_LIMITS.repeat },
+              steps: {
+                type: "array", minItems: 1, maxItems: WATCH_LIMITS.steps,
+                items: { ...WATCH_STEP_SCHEMA, properties: { purpose: { type: "string", enum: ["work", "recovery"] }, ...WATCH_STEP_SCHEMA.properties }, required: ["purpose"] },
+              },
+            },
+            required: ["steps"],
+          },
+        },
+        cooldown: WATCH_STEP_SCHEMA,
+      },
+      required: ["sport", "title", "date", "blocks"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateWatchWorkout(args);
+      if (!v.ok) return text(v.error, true);
+      const now = new Date();
+      // ponytail: count-then-insert isn't atomic; parallel calls can slip past by a few, fine for abuse control
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM watch_workouts WHERE user_id = ? AND created_at > ?")
+        .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
+      if (recent.n >= WATCH_WORKOUTS_PER_DAY) return text("rate_limited", true);
+      const w = v.value;
+      const r = await env.DB.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(userId, w.target, w.date, w.title, JSON.stringify(w), now.toISOString()).run();
+      const linked = await env.DB.prepare("SELECT 1 AS x FROM ingest_tokens WHERE user_id = ? AND revoked_at IS NULL LIMIT 1").bind(userId).first();
+      return text(JSON.stringify({
+        id: r.meta.last_row_id, status: "pending", target: w.target, date: w.date, title: w.title, app_linked: !!linked,
+        next: "Tell the user to open the PT Chris app on their iPhone (iOS 17+) and allow workout scheduling; the workout then appears in the Apple Watch Workout app under PT Chris.",
+      }));
+    },
+  },
+  {
+    name: "get_watch_workouts",
+    scope: "mcp:read",
+    expose: "feature",
+    summary: "workouts sent to the user's watch and whether each reached it (pending / scheduled / failed / expired)",
+    description:
+      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full of upcoming workouts; past PT Chris workouts are cleared from the watch automatically to make room); scheduled = it was put on the watch (a past-dated one may since have been cleared from a full watch to make room); failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed before the app picked it up (send it again with a new date if the user still wants it); canceling / canceled = cancel_watch_workout was called (canceling: removed from the watch the next time the app opens).",
+    inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: WATCH_LIMITS.list } } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateWatchQuery(args);
+      if (!v.ok) return text(v.error, true);
+      const { results } = await env.DB.prepare(
+        `SELECT id, target, date, title, CASE WHEN status = 'pending' AND date < ? THEN 'expired' ELSE status END AS status, error, created_at
+         FROM watch_workouts WHERE user_id = ? ORDER BY id DESC LIMIT ?`,
+      ).bind(seoulYesterday(), userId, v.value.limit).all();
+      return text(JSON.stringify(results));
+    },
+  },
+  {
+    name: "cancel_watch_workout",
+    scope: "mcp:write",
+    description:
+      "Cancel ONE workout sent with send_workout_to_watch (id from get_watch_workouts or the send response). Pending, expired or scheduled workouts become canceling: they are no longer sent, and the next time the user opens the PT Chris iPhone app it removes them from the Apple Watch (or confirms they are not there) and they become canceled. failed, canceling or canceled workouts are not_cancelable. To change a workout, cancel it and send the corrected one. Confirm the title and date with the user before calling. Cannot be undone.",
+    inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 } }, required: ["id"] },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateId(args?.id);
+      if (!v.ok) return text(v.error, true);
+      const row = await env.DB.prepare("SELECT status, date FROM watch_workouts WHERE id = ? AND user_id = ?").bind(v.value, userId).first();
+      if (!row) return text("not_found: no workout with that id. Check get_watch_workouts.", true);
+      // Pending goes through the app too: it may already be on the watch with its ack lost (review of e8ea9c3).
+      // The app removes it, or confirms it isn't there, then acks canceled.
+      const next = row.status === "pending" || row.status === "scheduled" ? "canceling" : null;
+      if (!next) return text(`not_cancelable: the workout is ${row.status}.`, true);
+      // Guarded on the status just read, so an app ack landing in between can't be overwritten.
+      const r = await env.DB.prepare("UPDATE watch_workouts SET status = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = ?")
+        .bind(next, new Date().toISOString(), v.value, userId, row.status).run();
+      if (!r.meta.changes) return text("conflict: the workout changed just now. Check get_watch_workouts and try again.", true);
+      return text(JSON.stringify({ id: v.value, status: next }));
     },
   },
   {

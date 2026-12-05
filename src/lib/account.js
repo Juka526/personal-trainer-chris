@@ -30,6 +30,7 @@ export async function deleteUser(db, oauth, userId) {
     "DELETE FROM strength_sets WHERE user_id = ?",
     "DELETE FROM meal_logs WHERE user_id = ?",
     "DELETE FROM routines WHERE user_id = ?",
+    "DELETE FROM watch_workouts WHERE user_id = ?",
     "DELETE FROM ingest_tokens WHERE user_id = ?",
     "DELETE FROM consents WHERE user_id = ?",
     "DELETE FROM profiles WHERE user_id = ?",
