@@ -29,11 +29,11 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 
 ## 세션 역할 (herdr 워크스페이스 personal-trainer-chris-app)
 - `plan-build` 탭: 조사·기획 → 이슈 작성 → 이슈마다 새 worktree에서 TDD 구현 → PR 생성. 머지·배포는 하지 않는다
-  - 큰 이슈(새 테이블·migration, 새 도구, 화면 저장 흐름, 판정 규칙처럼 경계 사례가 많은 것)는 구현 전에 EGM(`egm@egm`, Mac에 사용자 범위 설치)으로 스펙을 검토한다. 작은 수정은 건너뛴다. PR 리뷰(`fresh-review`)에는 EGM을 넣지 않는다. 근거: 2026-12-05까지 리뷰 52회 중 29회가 REQUEST_CHANGES(PR당 2.3회)였고, 다시 리뷰하게 만든 지적은 주로 구현 전에 거를 수 있던 경계 사례였다(#63 30개 초과·중복 저장, #84 기록 없음 판정)
-    1. 스펙을 `docs/specs/<n>.md`에 쓴다. 구현 계획은 `## Detailed Implementation Plan` 제목 하나로만 둔다(`## Implementation Plan`·`## Work Breakdown`·`## Implementation Steps`도 같은 제목으로 쳐서, 둘 이상이면 EGM이 어느 것인지 묻고 멈춘다. 없으면 구현 준비도 단계를 빼자고 제안하며 멈출 수 있다). 스펙은 PR에 함께 커밋한다
-    2. 이슈를 파일로 저장한다: `mkdir -p .egm/<n> && gh issue view <n> --comments > .egm/<n>/issue.md`(리뷰어는 파일만 읽는다. 이슈 URL을 주면 EGM이 페이지 저장을 시도하다 멈출 수 있다)
+  - 큰 이슈(새 테이블·migration, 새 도구, 화면 저장 흐름, 판정 규칙처럼 경계 사례가 많은 것)는 구현 전에 EGM(`egm@egm`, Mac에 사용자 범위 설치, Claude Code 2.1.271 이상이어야 goldfish 격리가 보장된다)으로 스펙을 검토한다. 1-5단계는 그 이슈의 worktree에서 한다(경로는 모두 작업 폴더 기준). 작은 수정은 건너뛴다. PR 리뷰(`fresh-review`)에는 EGM을 넣지 않는다. 근거: 2026-12-05 04:42 UTC 기준 리뷰 52회 중 29회가 REQUEST_CHANGES(PR당 2.3회)였고, 다시 리뷰하게 만든 지적은 주로 구현 전에 거를 수 있던 경계 사례였다(#63 30개 초과·중복 저장, #84 기록 없음 판정)
+    1. 스펙을 `docs/specs/<n>.md`에 쓴다. 구현 계획은 `## Detailed Implementation Plan` 제목 하나로만 둔다(`## Implementation Plan`·`## Work Breakdown`·`## Implementation Steps`도 같은 제목으로 쳐서, 둘 이상이면 EGM이 어느 것인지 묻고 멈춘다. 없으면 구현 준비도 단계를 빼자고 제안하며 멈출 수 있다). 스펙에는 URL이나 작업 폴더 밖(`../`) 링크를 넣지 않는다(EGM이 넣을지 묻고 멈춘다). 스펙은 PR에 함께 커밋한다
+    2. 이슈를 파일로 저장한다: `mkdir -p .egm/<n> && gh issue view <n> --json number,title,body,comments > .egm/<n>/issue.json && test -s .egm/<n>/issue.json`(리뷰어는 파일만 읽는다. `gh issue view --comments`는 파이프로 보내면 본문 없이 댓글만 나오니 쓰지 않는다. 이슈 URL을 주면 EGM이 페이지 저장을 시도하다 멈출 수 있다)
     3. 플러그인 경로를 정한다: `ls -d ~/.claude/plugins/cache/egm/egm/*/`가 정확히 하나면 그것이 `<egm-root>`다. 둘 이상이거나 없으면 사용자에게 묻는다(EGM 문서가 캐시 버전 추측을 금지한다)
-    4. EGM 스킬은 `disable-model-invocation: true`라서 Skill 도구가 거부한다. plan-build가 `<egm-root>/skills/egm-review/SKILL.md`를 읽고 같은 대화에서 그대로 따른다(EGM `docs/claude.md`가 하위 스킬에 쓰라는 방식). `${CLAUDE_PLUGIN_ROOT}`는 `<egm-root>`로 바꿔 읽는다. 입력: `TargetFile=docs/specs/<n>.md`, `GoldfishContext=[.egm/<n>/issue.md, 바꿀 소스 파일 경로]`, `Step=uninterrupted`, 보고서 폴더는 `.egm/<n>/`(사용자가 직접 돌릴 때는 슬래시 명령 `/egm:egm-review`에 같은 값을 주고 `EGM artifact directory: .egm/<n>/` 줄을 함께 적는다)
+    4. EGM 스킬은 `disable-model-invocation: true`라서 Skill 도구가 거부한다. plan-build가 `<egm-root>/skills/egm-review/SKILL.md`를 읽고 같은 대화에서 그대로 따른다(EGM `docs/claude.md`가 하위 스킬에 쓰라는 방식). `${CLAUDE_PLUGIN_ROOT}`는 `<egm-root>`로 바꿔 읽는다. 입력: `TargetFile=docs/specs/<n>.md`, `GoldfishContext=[.egm/<n>/issue.json, 바꿀 소스 파일 경로]`, `Step=uninterrupted`, 그리고 `EGM artifact directory: .egm/<n>/` 줄을 단독 줄로 둔다. 서브에이전트(특히 `egm-synthesizer`)에 주는 task에도 이 줄을 그대로 넣는다(사용자가 직접 돌릴 때는 슬래시 명령 `/egm:egm-review`에 같은 값과 이 줄을 적는다)
     5. `.egm/<n>/consolidated_review_report.md`의 🔴·🟡 지적은 스펙에 반영하거나 이슈에 이유를 남긴 뒤 TDD 테스트 목록으로 옮긴다. `.egm/`는 커밋하지 않는다
 - `review-merge` 탭(main 체크아웃): 리뷰 요청마다 `fresh-review` 스킬(`.claude/skills/fresh-review/run.sh <pr>`)로 **새 탭·새 Claude 리뷰어**를 띄운다. 리뷰어가 PR에 남긴 `VERDICT`가 현재 head SHA의 APPROVE일 때만 `gh pr merge <n> --squash --match-head-commit <run.sh가 출력한 SHA>`로 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 이 탭은 같은 대화에서 계속 리뷰하면 판단이 관대해지므로 직접 리뷰하지 않고, 코드도 고치지 않는다
 - 리뷰어(`review-<pr>-<sha7>` 탭, 1회용): PR head의 detached worktree에서 읽기 전용으로 리뷰하고, 판정 코멘트 1개를 남긴 뒤 스크립트가 탭과 worktree를 지운다. 재리뷰도 매번 새 리뷰어가 한다
@@ -42,10 +42,6 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
   - 수정 요청은 1회용 리뷰어가 남긴 VERDICT 코멘트다. review-merge가 그 URL을 SendMessage로 알리면, plan-build는 `gh pr view <n> --comments`로 읽고 그 PR의 worktree에서 고쳐 push한다. 그러면 새 head로 새 리뷰어가 뜬다
   - 머지·배포가 끝나면 review-merge가 알린다. plan-build는 다음 작업을 최신 `origin/main`에서 새 worktree로 시작한다
   - 세션 이름은 탭 이름과 다르다. `ListAgents`로 확인한다. 상대 탭 화면은 `herdr agent read <pane>`로 읽을 수 있다(읽기만)
-
-EGM 보고서 기본 위치(EGM이 이 줄을 읽는다. 이슈별 폴더를 따로 주지 않았을 때만 쓰인다):
-
-EGM artifact directory: .egm/
 
 ## 미검증 (확인 전까지 가정하지 말 것)
 - Claude 무료 계정에서 커넥터 연결 및 도구 호출
