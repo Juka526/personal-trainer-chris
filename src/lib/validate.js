@@ -327,6 +327,7 @@ export const WATCH_TARGETS = ["apple_watch"]; // garmin (#60) and galaxy_watch c
 export const WATCH_SPORTS = ["running", "cycling", "walking", "hiking", "rowing", "elliptical", "hiit", "strength_training"];
 export const WATCH_LIMITS = { title: 40, blocks: 10, steps: 10, repeat: 50, days_ahead: 60, list: 50 };
 export const WATCH_WORKOUTS_PER_DAY = 20;
+export const WATCH_ACK_ERROR_MAX = 100; // app/src/watch.js ERROR_CODE_MAX must not exceed this (test/app-watch.test.js)
 // Inclusive [min, max]; the send_workout_to_watch inputSchema is built from these too (tools.js).
 export const WATCH_RANGES = { seconds: [1, 86400], meters: [1, 500000], pace: [60, 1800], bpm: [30, 230], zone: [1, 5], watts: [1, 2000], rpm: [1, 300] };
 const W = WATCH_RANGES;
@@ -337,7 +338,7 @@ const range = (a, lo, hi, min, max, int = false) =>
 const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 function watchGoal(g) {
-  if (g === undefined || g?.type === "open") return { type: "open" };
+  if (g == null || g?.type === "open") return { type: "open" };
   if (g?.type === "time" && num(...W.seconds)(g.seconds)) return { type: "time", seconds: g.seconds };
   if (g?.type === "distance" && num(...W.meters)(g.meters)) return { type: "distance", meters: g.meters };
   return null;
@@ -361,14 +362,14 @@ function watchStep(s, withPurpose) {
   }
   out.goal = watchGoal(s.goal);
   if (!out.goal) return { error: "invalid_goal" };
-  if (s.alert !== undefined) {
+  if (s.alert != null) {
     out.alert = watchAlert(s.alert);
     if (!out.alert) return { error: "invalid_alert" };
   }
   return { value: out };
 }
 
-// send_workout_to_watch input. date: the user's local date to do it (yesterday in Seoul .. 60 days ahead; one day of
+// send_workout_to_watch input. null counts as omitted for optional fields (models send it). date: the user's local date to do it (yesterday in Seoul .. 60 days ahead; one day of
 // slack for users west of Korea); time optional "HH:MM" local. Unknown keys are dropped. All or nothing.
 export function validateWatchWorkout(args, now = new Date()) {
   if (!plain(args)) return { ok: false, error: "invalid_json" };
@@ -382,10 +383,10 @@ export function validateWatchWorkout(args, now = new Date()) {
   const first = seoulYesterday(now);
   const last = seoulDate(new Date(now.getTime() + WATCH_LIMITS.days_ahead * 86400000));
   if (!isRealDate(args.date) || args.date < first || args.date > last) return { ok: false, error: "invalid_date" };
-  if (args.time !== undefined && !(typeof args.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(args.time))) return { ok: false, error: "invalid_time" };
+  if (args.time != null && !(typeof args.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(args.time))) return { ok: false, error: "invalid_time" };
   const value = { target, sport: args.sport, location, title: args.title.trim(), date: args.date };
-  if (args.time !== undefined) value.time = args.time;
-  if (args.warmup !== undefined) {
+  if (args.time != null) value.time = args.time;
+  if (args.warmup != null) {
     if (!plain(args.warmup)) return { ok: false, error: "invalid_warmup" };
     const s = watchStep(args.warmup, false);
     if (s.error) return { ok: false, error: s.error };
@@ -407,7 +408,7 @@ export function validateWatchWorkout(args, now = new Date()) {
     }
     value.blocks.push({ repeat, steps });
   }
-  if (args.cooldown !== undefined) {
+  if (args.cooldown != null) {
     if (!plain(args.cooldown)) return { ok: false, error: "invalid_cooldown" };
     const s = watchStep(args.cooldown, false);
     if (s.error) return { ok: false, error: s.error };
@@ -433,7 +434,7 @@ export function validateWatchAck(body) {
     for (const r of body.results) {
       if (!plain(r) || !Number.isSafeInteger(r.id) || r.id < 1) return { ok: false, error: "invalid_id" };
       if (typeof r.ok !== "boolean") return { ok: false, error: "invalid_ok" };
-      if (r.error !== undefined && !(str(100)(r.error) && !/[\u0000-\u001f\u007f]/.test(r.error))) return { ok: false, error: "invalid_error" };
+      if (r.error !== undefined && !(str(WATCH_ACK_ERROR_MAX)(r.error) && !/[\u0000-\u001f\u007f]/.test(r.error))) return { ok: false, error: "invalid_error" };
       results.push({ id: r.id, ok: r.ok, error: r.ok ? null : (r.error ?? "unknown") });
     }
   }

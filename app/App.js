@@ -4,7 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
 import { parseToken, tokenHint } from "./src/token";
-import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS } from "./src/watch";
+import { toNativePlan, ackBody, errorCode, planUuid, unsupportedAck, RETRY_ERRORS } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
 
 const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
@@ -24,11 +24,21 @@ async function syncWatch(token) {
   if (!PtWatch || !token) return ""; // Android, or a build made before the watch module
   const auth = { Authorization: `Bearer ${token}` };
   const r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
-  if (!r.ok) return "";
+  if (r.status === 401) return "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
+  if (!r.ok) return `워치 운동을 받지 못했습니다(${r.status}). 잠시 뒤 앱을 다시 열어 주세요.`;
   const { workouts = [], cancel = [] } = await r.json();
   if (!workouts.length && !cancel.length) return "";
   if (!(await PtWatch.isSupported())) {
-    return `워치로 보낼 운동이 ${workouts.length}개 있지만 이 iPhone에서는 예약할 수 없습니다. iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 필요합니다.`;
+    // Nothing can be on this phone's watch, so cancels are done; pending ones wait for a phone that can schedule.
+    const done = unsupportedAck(cancel);
+    if (done) {
+      await fetch(`${ORIGIN}/ingest/watch-workouts/ack`, {
+        method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(done),
+      }).catch(() => {});
+    }
+    return workouts.length
+      ? `워치로 보낼 운동이 ${workouts.length}개 있지만 이 iPhone에서는 예약할 수 없습니다. iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 필요합니다.`
+      : "";
   }
   const access = await PtWatch.requestAuthorization();
   if (access !== "authorized") {

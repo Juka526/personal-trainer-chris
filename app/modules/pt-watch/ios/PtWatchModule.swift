@@ -53,7 +53,7 @@ enum PtWatchScheduler {
     var count = existing.count
     // Room for new ones: this app's own plans dated before today (missed or already done) are removed first,
     // oldest first, and only when the watch is full. Nothing else on the watch is touched.
-    let cal = Calendar.current
+    let cal = gregorian
     let today = cal.startOfDay(for: Date())
     // Plans in this batch are never cleared: one already on the watch is acked ok just below (review of e8ea9c3).
     let batch = Set(plans.compactMap { UUID(uuidString: $0["uuid"] as? String ?? "") })
@@ -70,14 +70,16 @@ enum PtWatchScheduler {
       do {
         guard let uuid = UUID(uuidString: p["uuid"] as? String ?? "") else { throw PlanError(code: "invalid_plan") }
         if existing.contains(uuid) { out.append(["id": id, "ok": true]); continue } // already on the watch
+        // Build first, so a plan that fails (e.g. ios_too_old) never clears an old workout off the watch.
+        let workout = try customWorkout(p)
+        let when = try dateComponents(p)
         if count >= WorkoutScheduler.maxAllowedScheduledWorkoutCount, !stale.isEmpty {
           let old = stale.removeFirst()
           await scheduler.remove(old.plan, at: old.date)
           count -= 1
         }
         if count >= WorkoutScheduler.maxAllowedScheduledWorkoutCount { throw PlanError(code: "watch_full") }
-        let workout = try customWorkout(p)
-        await scheduler.schedule(WorkoutPlan(.custom(workout), id: uuid), at: try dateComponents(p))
+        await scheduler.schedule(WorkoutPlan(.custom(workout), id: uuid), at: when)
         count += 1
         out.append(["id": id, "ok": true])
       } catch let e as PlanError {
@@ -167,10 +169,17 @@ enum PtWatchScheduler {
 
   // Local date (and time if given) on the user's calendar. The server accepts yesterday in Korea time (for users
   // west of Korea), so a date already past here is moved to today, without a time, rather than scheduled in the past.
+  // Server dates are Gregorian YYYY-MM-DD; Calendar.current may be Buddhist or Japanese (review of 1404b2e).
+  static var gregorian: Calendar {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = TimeZone.current
+    return c
+  }
+
   static func dateComponents(_ p: [String: Any]) throws -> DateComponents {
     guard let y = (p["year"] as? NSNumber)?.intValue, let m = (p["month"] as? NSNumber)?.intValue, let d = (p["day"] as? NSNumber)?.intValue
     else { throw PlanError(code: "invalid_plan") }
-    let cal = Calendar.current
+    let cal = gregorian
     var c = DateComponents(calendar: cal, timeZone: TimeZone.current, year: y, month: m, day: d)
     guard let day = cal.date(from: c) else { throw PlanError(code: "invalid_plan") }
     if day < cal.startOfDay(for: Date()) {

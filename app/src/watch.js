@@ -43,8 +43,9 @@ export function toNativePlan(w) {
 // Errors that clear up on their own: not acked, so the workout stays pending and is tried again on the next run.
 export const RETRY_ERRORS = ["watch_full"];
 // Any error text -> a short code the server accepts (it rejects the whole ack for one bad error string).
+export const ERROR_CODE_MAX = 40; // must fit the server's WATCH_ACK_ERROR_MAX (test/app-watch.test.js)
 export const errorCode = (e) => {
-  const code = String(e ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40).replace(/_+$/, "");
+  const code = String(e ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, ERROR_CODE_MAX).replace(/_+$/, "");
   return code || "unknown";
 };
 
@@ -59,3 +60,7 @@ export function ackBody(results, canceled = []) {
   const body = { ...(out.length ? { results: out } : {}), ...(canceled.length ? { canceled } : {}) };
   return Object.keys(body).length ? body : null;
 }
+
+// A phone that can't schedule (iOS < 17, no paired watch) can't have PT Chris workouts on its watch, so canceled
+// ids are acked as removed instead of staying canceling forever. Pending workouts are left for a capable phone.
+export const unsupportedAck = (cancel) => (cancel.length ? { canceled: cancel } : null);

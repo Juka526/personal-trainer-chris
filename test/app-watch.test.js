@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planUuid, toNativePlan, ackBody } from "../app/src/watch.js";
+import { planUuid, toNativePlan, ackBody, errorCode } from "../app/src/watch.js";
 import { validateWatchWorkout, validateWatchAck, seoulDate } from "../src/lib/validate.js";
 
 // #64: the app turns a pending server workout into the flat shape the Swift module maps 1:1 onto WorkoutKit.
@@ -82,4 +82,20 @@ test("ackBody: canceled ids (removed from the watch) go in canceled, alone or wi
   assert.deepEqual(ackBody([{ id: 1, ok: true }], [7]), { results: [{ id: 1, ok: true }], canceled: [7] });
   assert.equal(validateWatchAck(ackBody([], [7])).ok, true);
   assert.equal(ackBody([], []), null);
+});
+
+// Minor 7: the app's error code length must fit the server's ack limit (the app can't import server code).
+test("errorCode length fits the server's ack error limit", async () => {
+  const { ERROR_CODE_MAX } = await import("../app/src/watch.js");
+  const { WATCH_ACK_ERROR_MAX } = await import("../src/lib/validate.js");
+  assert.ok(ERROR_CODE_MAX <= WATCH_ACK_ERROR_MAX);
+  assert.equal(errorCode("x".repeat(500)).length, ERROR_CODE_MAX);
+});
+
+// Minor 3: on a phone that can't schedule, nothing can be on the watch, so canceled ids are acked as removed.
+test("unsupportedAck: cancels are acked as removed; pending workouts are left alone", async () => {
+  const { unsupportedAck } = await import("../app/src/watch.js");
+  assert.deepEqual(unsupportedAck([3, 4]), { canceled: [3, 4] });
+  assert.equal(unsupportedAck([]), null);
+  assert.equal(validateWatchAck(unsupportedAck([3])).ok, true);
 });
