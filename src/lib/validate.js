@@ -241,7 +241,7 @@ export function validateRoutine(args) {
 
 // get_coaching_status input: an optional coach id (the goals: cut / maintain / bulk).
 export function validateCoachQuery(args) {
-  if (args?.coach === undefined) return { ok: true, value: {} };
+  if (args?.coach == null) return { ok: true, value: {} };
   if (!COACH_IDS.includes(args.coach)) return { ok: false, error: `invalid_coach: one of ${COACH_IDS.join(", ")}` };
   return { ok: true, value: { coach: args.coach } };
 }

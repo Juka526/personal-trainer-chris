@@ -8,8 +8,10 @@ const dayNum = (d) => Date.parse(d + "T00:00:00Z") / 86400000;
 const age = (today, d) => dayNum(today) - dayNum(d); // 0 = today
 const within = (today, d, from, to) => { const a = age(today, d); return a >= from && a <= to; };
 
-// Epley estimated 1RM; 1 rep is the weight itself.
-export const e1rm = (weight_kg, reps) => (reps === 1 ? weight_kg : round1(weight_kg * (1 + reps / 30)));
+// Epley estimated 1RM; 1 rep is the weight itself. Reps are capped at 12: Epley overestimates high-rep sets, and a
+// lighter set of 25 must not read as a stronger lift.
+export const E1RM_MAX_REPS = 12;
+export const e1rm = (weight_kg, reps) => (reps === 1 ? weight_kg : round1(weight_kg * (1 + Math.min(reps, E1RM_MAX_REPS) / 30)));
 
 // Acute:chronic workload ratio bands (Gabbett 2016): under 0.8 detraining, 0.8-1.3 sweet spot, over 1.5 injury risk.
 export const acwrFlag = (acwr) => (acwr === null ? "no_data" : acwr < 0.8 ? "low" : acwr <= 1.3 ? "ok" : acwr <= 1.5 ? "high" : "spike");
@@ -23,11 +25,14 @@ const MESSAGES = {
   short_sleep: "최근 평균 수면이 6시간 미만이에요. 수면이 부족한 날은 고강도 운동을 줄이세요.",
   strength_progress: "최근 2주 추정 1RM이 그 전 2주보다 올랐어요.",
   weight_off_goal: "최근 2주 체중 변화가 목표와 반대 방향이에요. 식사량을 점검해 보세요.",
-  low_protein: "최근 식사 기록의 단백질이 목표의 80%에 못 미쳐요.",
+  low_protein: "기록한 식사 기준으로 단백질이 목표의 80%에 못 미쳐요. 빠뜨린 끼니가 있다면 기록해 주세요.",
 };
 
 // last_session_date: newest session date overall (may be older than the given rows).
 // first_workout_date: oldest workout date overall; without 28 days of history the load ratio is not judged.
+// A lift went up: estimated 1RM, or best reps for a bodyweight exercise with both windows.
+export const liftUp = (x) => x.change_pct > 0 || (x.best_reps_14d != null && x.best_reps_prev_14d != null && x.best_reps_14d > x.best_reps_prev_14d);
+
 export function coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target, last_session_date = null, first_workout_date = null }) {
   // --- load: minutes of synced workouts. Strength sets have no duration, so they count as sessions only.
   const w28 = workouts.filter((w) => within(today, w.date, 0, 27));
@@ -104,7 +109,7 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
   if (recovery.active_days_7d >= 7) sig.push("no_rest_7d");
   if (recovery.days_since_last_session !== null && recovery.days_since_last_session >= 7) sig.push("inactive_7d");
   if (recovery.sleep_nights_7d >= 3 && recovery.sleep_avg_7d_h < 6) sig.push("short_sleep");
-  if (exercises.some((x) => x.change_pct > 0)) sig.push("strength_progress");
+  if (exercises.some(liftUp)) sig.push("strength_progress");
   const dw = body.weight_change_14d_kg;
   if (dw !== null && span >= 7 && ((goal === "cut" && dw >= 0.5) || (goal === "bulk" && dw <= -0.5))) sig.push("weight_off_goal");
   if (nutrition.days_logged_7d >= 3 && nutrition.target_protein_g && nutrition.avg_protein_g < 0.8 * nutrition.target_protein_g) sig.push("low_protein");

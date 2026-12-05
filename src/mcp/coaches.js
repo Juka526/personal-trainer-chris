@@ -3,6 +3,8 @@
 // it ranks every signal in, and a short brief that tells the chat model how this coach talks and what it checks first.
 // Pure: no DB, no clock.
 
+import { liftUp } from "./coaching.js";
+
 // self: the self-trainer (#98) for users who keep their own routine; not a profile goal.
 export const COACH_IDS = ["cut", "maintain", "bulk", "self"];
 
@@ -52,12 +54,12 @@ export const COACHES = {
 const MESSAGES = {
   cut_too_fast: "체중이 주에 체중의 1%보다 빨리 줄고 있어요. 근손실을 막으려면 식사량을 조금 늘리세요.",
   cut_stalled: "최근 2주 체중이 거의 줄지 않았어요. 식사 기록과 활동량을 점검해 보세요.",
-  kcal_over: "최근 식사 기록의 평균 칼로리가 목표보다 10% 이상 많아요.",
+  kcal_over: "기록한 식사 기준으로 평균 칼로리가 목표보다 10% 이상 많아요.",
   strength_drop: "일부 종목의 추정 1RM이 2주 전보다 5% 이상 떨어졌어요. 감량 중 근손실 신호일 수 있어요.",
   bulk_too_fast: "체중이 주에 체중의 0.5%보다 빨리 늘고 있어요. 늘어나는 체중 중 지방 비율이 커질 수 있어요.",
   bulk_stalled: "최근 2주 체중이 거의 늘지 않았어요. 하루 섭취량을 200~300kcal 늘려 보세요.",
-  kcal_under: "최근 식사 기록의 평균 칼로리가 목표보다 10% 이상 적어요.",
-  strength_stall: "최근 2주 동안 추정 1RM이 오른 종목이 없어요. 무게나 횟수를 조금씩 올려 보세요.",
+  kcal_under: "기록한 식사 기준으로 평균 칼로리가 목표보다 10% 이상 적어요. 빠뜨린 끼니가 있다면 기록해 주세요.",
+  strength_stall: "최근 2주 동안 추정 1RM이나 최고 횟수가 오른 종목이 없어요. 무게나 횟수를 조금씩 올려 보세요.",
   below_150min: "최근 7일 운동 시간이 150분보다 적어요(동기화된 운동 기준).",
   weight_drift: "최근 2주 체중이 1.5kg 이상 바뀌었어요. 유지가 목표라면 식사량을 점검하세요.",
   goal_missing: "저장된 목표가 없어서 건강·체력 코치가 맡았어요. 감량·유지·증량 중 목표를 정하면 맞는 코치로 바뀌어요.",
@@ -69,7 +71,7 @@ const MESSAGES = {
 export function pickCoach(goal, requested, hasRoutine = false) {
   const saved_goal = goal ?? null;
   const pick = (id, chosen_by) => { const { rate_pct, ...c } = COACHES[id]; return { ...c, weekly_rate_alert_pct: rate_pct, chosen_by, saved_goal }; };
-  if (requested && COACHES[requested]) return pick(requested, "request");
+  if (requested && COACHES[requested]) return pick(requested, requested === goal ? "goal" : "request");
   if (hasRoutine) return pick("self", "routine");
   if (goal && COACHES[goal]) return pick(goal, "goal");
   return pick("maintain", "default");
@@ -81,6 +83,8 @@ export function coachSignals(status, coach) {
   const rate = status.body.weekly_rate_pct;
   const offGoal = status.signals.some((s) => s.code === "weight_off_goal");
   const n = status.nutrition, ex = status.strength.exercises.filter((x) => x.change_pct != null);
+  // lifts with both windows: weighted by e1RM, bodyweight by best reps
+  const comparable = status.strength.exercises.filter((x) => x.change_pct != null || (x.best_reps_14d != null && x.best_reps_prev_14d != null));
   const enoughMeals = n.days_logged_7d >= 3 && n.target_kcal;
   if (coach.chosen_by === "default") out.push("goal_missing");
   if (coach.id === "cut") {
@@ -93,10 +97,10 @@ export function coachSignals(status, coach) {
     if (rate !== null && rate > coach.weekly_rate_alert_pct[1]) out.push("bulk_too_fast");
     else if (rate !== null && rate < coach.weekly_rate_alert_pct[0] && !offGoal) out.push("bulk_stalled");
     if (enoughMeals && n.avg_kcal < 0.9 * n.target_kcal) out.push("kcal_under");
-    if (ex.length && !ex.some((x) => x.change_pct > 0)) out.push("strength_stall");
+    if (comparable.length && !comparable.some(liftUp)) out.push("strength_stall");
   }
   if (coach.id === "maintain") {
-    if (status.load.flag !== "no_data" && status.load.last_7d_min < 150) out.push("below_150min");
+    if (status.load.weekly_avg_28d_min > 0 && status.load.last_7d_min < 150) out.push("below_150min");
     if (status.body.weight_change_14d_kg !== null && status.body.weight_span_days >= 7 && Math.abs(status.body.weight_change_14d_kg) >= 1.5) out.push("weight_drift");
   }
   return out.map((code) => ({ code, message: MESSAGES[code] }));

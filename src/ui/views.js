@@ -673,13 +673,14 @@ export const coachView = () => page({
 .sig li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 0.5px solid var(--line); }
 .sig li:last-child { border-bottom: 0; }
 .sig .dot { flex: none; width: 8px; height: 8px; border-radius: 4px; margin-top: 6px; background: var(--text3); }
-.sig .warn .dot { background: var(--danger); }
-.sig .good .dot { background: var(--accent); }
+.sig .lv-warn .dot { background: var(--danger); }
+.sig .lv-good .dot { background: var(--accent); }
 .lifts { list-style: none; margin: 0; padding: 0; }
 .lifts li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .ask { width: 100%; }
 `,
   body: `${SKELETON}
+<p id="err" class="cap" hidden>코치 정보를 불러오지 못했어요. 잠시 뒤 다시 불러 주세요.</p>
 <main id="main" class="stack" hidden>
   <div><div class="row"><h1 id="name"></h1><span id="by" class="cap"></span></div><div id="mission" class="mission"></div></div>
   <div>
@@ -707,7 +708,7 @@ const BY = { routine: "내 루틴 기준", goal: "목표에 맞춘 코치", requ
 let prompt = "";
 view.onResult = (d) => {
   $("#skel").hidden = true;
-  if (!d || !d.coach) return;
+  if (!d || !d.coach) { $("#err").hidden = false; return; }
   $("#main").hidden = false;
   $("#name").textContent = d.coach.name;
   $("#by").textContent = BY[d.coach.chosen_by] || "";
@@ -725,7 +726,7 @@ view.onResult = (d) => {
   $("#protein").textContent = n.avg_protein_g == null ? "–" : fmt(n.avg_protein_g) + (n.target_protein_g ? " / " + fmt(n.target_protein_g) + "g" : "g");
   const ul = $("#signals"); ul.replaceChildren();
   for (const s of d.signals || []) {
-    const li = el("li", s.level); li.append(el("span", "dot"), el("span", null, s.message)); ul.append(li);
+    const li = el("li", "lv-" + s.level); li.append(el("span", "dot"), el("span", null, s.message)); ul.append(li);
   }
   $("#nosig").hidden = (d.signals || []).length > 0;
   const lifts = topLifts(d.strength?.exercises, 4);

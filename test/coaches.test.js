@@ -139,3 +139,38 @@ test("weekly_rate_alert_pct is the alert band, the mission states the aim", () =
   assert.deepEqual(pickCoach("bulk").weekly_rate_alert_pct, [0.1, 0.5]);
   assert.equal(pickCoach("maintain").weekly_rate_alert_pct, null);
 });
+
+test("no saved goal: a requested coach and the default coach still get a calorie and protein target (review #84, 0c7131f)", async () => {
+  const db = d1();
+  db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES ('u1', 'google', 's', 'x')").run();
+  db.s.prepare("INSERT INTO profiles (user_id, sex, birth_year, height_cm, activity, updated_at) VALUES ('u1', 'male', 1995, 175, 'moderate', 'x')").run();
+  const d = (n) => new Date(Date.now() + 9 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+  db.s.prepare("INSERT INTO body_measurements (user_id, date, weight_kg, source, created_at) VALUES ('u1', ?, 70, 'chat_text', 'x')").run(d(0));
+  for (const n of [1, 2, 3]) db.s.prepare("INSERT INTO meal_logs (user_id, date, meal_type, food_name, amount, unit, kcal, protein_g, source, source_url, created_at) VALUES ('u1', ?, 'lunch', 'm', 1, 'g', 4000, 20, 'web', 'https://e.x', 'x')").run(d(n));
+  const cut = (await call(db, { coach: "cut" })).structuredContent;
+  assert.ok(cut.nutrition.target_kcal > 0);
+  assert.ok(codes(cut).includes("kcal_over"));
+  assert.ok(codes(cut).includes("low_protein"));
+  const def = (await call(db, {})).structuredContent;
+  assert.ok(def.nutrition.target_protein_g > 0);
+  assert.ok(codes(def).includes("low_protein"));
+});
+
+test("asking for the coach of the saved goal is 'goal', not 'request'; coach: null is no request", async () => {
+  assert.equal(pickCoach("cut", "cut").chosen_by, "goal");
+  const { validateCoachQuery } = await import("../src/lib/validate.js");
+  assert.deepEqual(validateCoachQuery({ coach: null }), { ok: true, value: {} });
+});
+
+test("maintain: under 150 minutes also for a new user (any workout in 28 days), not only with 28 days of history", () => {
+  assert.ok(codes(view({ ...base, goal: "maintain", workouts: [run(ago(2), 30)] })).includes("below_150min"));
+});
+
+test("bulk: bodyweight lifts count for progress and stall by best reps", () => {
+  const same = [{ date: ago(20), exercise: "턱걸이", weight_kg: 0, reps: 8, sets: 3 }, { date: ago(2), exercise: "턱걸이", weight_kg: 0, reps: 8, sets: 3 }];
+  assert.ok(codes(view({ ...base, goal: "bulk", sets: same })).includes("strength_stall"));
+  const up = [same[0], { ...same[1], reps: 10 }];
+  const v = view({ ...base, goal: "bulk", sets: up });
+  assert.ok(!codes(v).includes("strength_stall"));
+  assert.ok(codes(v).includes("strength_progress"));
+});

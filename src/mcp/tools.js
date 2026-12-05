@@ -847,7 +847,9 @@ export const TOOLS = [
          FROM workouts WHERE user_id = ? AND date(start_at, '+9 hours') >= ? ORDER BY start_at`,
       ).bind(userId, from).all();
       const { results: sets } = await db.prepare(
-        "SELECT date, exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date >= ? ORDER BY date DESC, id DESC LIMIT ?",
+        // one row per date, exercise, weight and reps (sets summed) keeps 28 days well under the cap
+        `SELECT date, exercise, weight_kg, reps, SUM(sets) AS sets FROM strength_sets WHERE user_id = ? AND date >= ?
+         GROUP BY date, exercise, weight_kg, reps ORDER BY date DESC LIMIT ?`,
       ).bind(userId, from, MAX_ROWS).all();
       // The last session may be older than the window: needed for days_since_last_session.
       const last = await db.prepare(
@@ -863,13 +865,15 @@ export const TOOLS = [
         "SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM meal_logs WHERE user_id = ? AND date >= ? GROUP BY date",
       ).bind(userId, from).all();
       const weights = await weightPoints(db, userId, from, today);
-      const m = await macroInput(db, userId);
+      const saved = (await db.prepare("SELECT goal FROM profiles WHERE user_id = ?").bind(userId).first())?.goal ?? null;
       const hasRoutine = !!(await db.prepare("SELECT 1 AS x FROM routines WHERE user_id = ? LIMIT 1").bind(userId).first());
-      const coach = pickCoach(m.input.goal ?? null, v.value.coach, hasRoutine);
+      const coach = pickCoach(saved, v.value.coach, hasRoutine);
       // A requested goal coach judges by its own goal: weight direction and the calorie target follow it.
       const goal = coach.chosen_by === "request" && GOALS.includes(coach.id) ? coach.id : coach.saved_goal;
+      // The target needs a goal: the coach's, else maintain (no saved goal), so a missing goal never hides it.
+      const m = await macroInput(db, userId, { goal: goal ?? "maintain" });
       let target = null;
-      if (!m.missing.length) try { target = calcMacros({ ...m.input, goal: goal ?? m.input.goal }); } catch {}
+      if (!m.missing.length) try { target = calcMacros(m.input); } catch {}
       const status = coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target,
         last_session_date: last?.d ?? null, first_workout_date: first?.d ?? null });
       return json(coachReport(status, coach));

@@ -464,3 +464,9 @@ test("today view, self-trainer (#98): day chips, the day that is up preselected,
 test("coach card names the self-trainer's reason", () => {
   assert.match(UI_RESOURCES.get("ui://pt-chris/coach.html").html(), /routine: "내 루틴 기준"/);
 });
+
+test("coach card: signal levels don't reuse the global .good class, and an empty result shows a message", () => {
+  const html = UI_RESOURCES.get("ui://pt-chris/coach.html").html();
+  assert.match(html, /"lv-" \+ s\.level/);
+  assert.match(html, /코치 정보를 불러오지 못했어요/);
+});

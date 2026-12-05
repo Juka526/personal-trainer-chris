@@ -174,3 +174,15 @@ test("nutrition averages finished days only: today's meals so far are left out (
   assert.equal(s.nutrition.avg_kcal, 3000);
   assert.equal(s.nutrition.avg_protein_g, 150);
 });
+
+test("e1RM caps reps at 12: a lighter high-rep set is not 'stronger' (review #84, 0c7131f)", () => {
+  assert.equal(e1rm(40, 25), e1rm(40, 12));
+  const sets = [{ date: ago(20), exercise: "벤치프레스", weight_kg: 60, reps: 5, sets: 1 }, { date: ago(2), exercise: "벤치프레스", weight_kg: 40, reps: 25, sets: 1 }];
+  assert.ok(!codes(coachingStatus({ ...empty, sets })).includes("strength_progress"));
+});
+
+test("nutrition messages say they are based on logged meals", () => {
+  const meals = [1, 2, 3].map((d) => ({ date: ago(d), kcal: 2000, protein_g: 10 }));
+  const s = coachingStatus({ ...empty, meals, target: { kcal: 2000, protein_g: 140 } });
+  assert.match(s.signals.find((x) => x.code === "low_protein").message, /기록한 식사 기준/);
+});
