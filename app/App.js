@@ -4,7 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
 import { parseToken, tokenHint } from "./src/token";
-import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS } from "./src/watch";
+import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS, watchRunner } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
 
 const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
@@ -24,11 +24,18 @@ async function syncWatch(token) {
   if (!PtWatch || !token) return ""; // Android, or a build made before the watch module
   const auth = { Authorization: `Bearer ${token}` };
   const r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
-  if (!r.ok) return "";
+  if (r.status === 401) return "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
+  if (!r.ok) return r.status >= 500 ? "" : `워치 운동을 받지 못했습니다(${r.status}).`; // server outages stay quiet
   const { workouts = [], cancel = [] } = await r.json();
   if (!workouts.length && !cancel.length) return "";
   if (!(await PtWatch.isSupported())) {
-    return `워치로 보낼 운동이 ${workouts.length}개 있지만 이 iPhone에서는 예약할 수 없습니다. iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 필요합니다.`;
+    // Not acked: a canceled workout may be on the watch of another phone with this token, which removes it there.
+    const what = [workouts.length ? `보낼 운동 ${workouts.length}개` : "", cancel.length ? `지울 운동 ${cancel.length}개` : ""].filter(Boolean).join(", ");
+    // Any phone with this token confirms a removal, so cancels must be handled on the phone paired with that watch.
+    const where = cancel.length
+      ? "iOS 17 이상이고 Apple Watch와 페어링된 iPhone에서 앱을 열어 주세요(이미 워치에 예약된 운동이면 그 워치의 iPhone). 그 전까지는 취소가 끝나지 않습니다."
+      : "iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 있는 iPhone에서 앱을 열어 주세요.";
+    return `워치로 ${what}가 있지만 이 iPhone에서는 처리할 수 없습니다. ${where}`;
   }
   const access = await PtWatch.requestAuthorization();
   if (access !== "authorized") {
@@ -70,17 +77,14 @@ export default function App() {
   const [watchStatus, setWatchStatus] = useState("");
 
   // One run at a time: launch and "지금 동기화" can overlap, and two runs would schedule the same pending list twice.
-  const watchBusy = useRef(false);
-  const runWatch = async (token) => {
-    if (watchBusy.current) return;
-    watchBusy.current = true;
-    try { setWatchStatus(await syncWatch(token)); } catch (e) { setWatchStatus(`워치 예약 실패: ${e.message}`); }
-    finally { watchBusy.current = false; }
-  };
+  // Token generation is read with the token, so a run with a token since saved over or forgotten is skipped (app/src/watch.js).
+  const watch = useRef(null);
+  if (!watch.current) watch.current = watchRunner(syncWatch, setWatchStatus);
 
   useEffect(() => {
     // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no single token).
     (async () => {
+      const gen = watch.current.gen();
       const saved = await SecureStore.getItemAsync(TOKEN_KEY);
       const { token = "", error } = saved ? parseToken(saved) : {};
       if (saved && token !== saved) {
@@ -91,7 +95,7 @@ export default function App() {
         }
       }
       setHint(token ? tokenHint(token) : "");
-      if (token) runWatch(token);
+      if (token) watch.current.run(token, gen);
     })().catch(() => {
       setHint("");
       setStatus("저장된 토큰을 읽거나 정리하지 못했습니다. 토큰을 다시 붙여 넣어 주세요.");
@@ -105,10 +109,14 @@ export default function App() {
     setDraft("");
     setHint(tokenHint(token));
     setStatus("토큰을 저장했습니다.");
+    // Not run here: the user just pasted a token and may be on a phone whose watch never had a canceled workout.
+    // The next launch or sync picks the workouts up.
+    watch.current.reset();
   };
 
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
+    watch.current.reset();
     setHint("");
     setStatus("이 기기에서 토큰을 지웠습니다. 서버의 토큰까지 끊으려면 채팅에서 link_health로 새 토큰을 받으세요(이전 토큰은 그때 폐기됩니다).");
   };
@@ -117,9 +125,14 @@ export default function App() {
     setBusy(true);
     setStatus("건강 데이터를 읽는 중…");
     try {
+      const gen = watch.current.gen();
       const token = await SecureStore.getItemAsync(TOKEN_KEY);
       const body = buildPayload(await readHealth(SYNC_DAYS));
-      if (!body) return setStatus(`최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`);
+      // The watch check doesn't depend on there being health data (review of e57ea34).
+      if (!body) {
+        setStatus(`최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`);
+        return await watch.current.run(token, gen);
+      }
       setStatus("보내는 중…");
       const r = await fetch(INGEST_URL, {
         method: "POST",
@@ -127,10 +140,11 @@ export default function App() {
         body: JSON.stringify(body),
       });
       const j = await r.json().catch(() => ({}));
-      if (r.status === 401) setStatus("토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.");
-      else if (!r.ok) setStatus(`서버가 거절했습니다: ${j.error ?? r.status}`);
+      // 401: the same token would fail the watch check too, so it is skipped rather than showing the steps twice.
+      if (r.status === 401) return setStatus("토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.");
+      if (!r.ok) setStatus(`서버가 거절했습니다: ${j.error ?? r.status}`);
       else setStatus(`보냈습니다: ${j.days}일, 운동 ${j.workouts}개`);
-      await runWatch(token);
+      await watch.current.run(token, gen);
     } catch (e) {
       setStatus(e.message);
     } finally {

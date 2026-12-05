@@ -43,8 +43,9 @@ export function toNativePlan(w) {
 // Errors that clear up on their own: not acked, so the workout stays pending and is tried again on the next run.
 export const RETRY_ERRORS = ["watch_full"];
 // Any error text -> a short code the server accepts (it rejects the whole ack for one bad error string).
+export const ERROR_CODE_MAX = 40; // must fit the server's WATCH_ACK_ERROR_MAX (test/app-watch.test.js)
 export const errorCode = (e) => {
-  const code = String(e ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40).replace(/_+$/, "");
+  const code = String(e ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, ERROR_CODE_MAX).replace(/_+$/, "");
   return code || "unknown";
 };
 
@@ -58,4 +59,32 @@ export function ackBody(results, canceled = []) {
   }
   const body = { ...(out.length ? { results: out } : {}), ...(canceled.length ? { canceled } : {}) };
   return Object.keys(body).length ? body : null;
+}
+
+// One watch run at a time, tied to the token it was read with (reviews of 6d6c9f7 and e57ea34). `gen` is read
+// together with the token; reset() (token saved or forgotten) bumps it, so a run with an older token never starts,
+// or never shows its result (an old 401). Runs of the same generation share the one in flight (a second GET would
+// find nothing left and wipe the first one's line). A newer-generation run waits for the older one to finish.
+export function watchRunner(sync, show) {
+  let gen = 0, current = null, queued = null; // { g, p }
+  const start = (token, g) => {
+    if (g !== gen) return Promise.resolve();
+    const p = (async () => {
+      let line;
+      try { line = await sync(token); } catch (e) { line = `워치 예약 실패: ${e.message}`; }
+      if (g === gen) show(line);
+    })().finally(() => { if (current?.p === p) current = null; });
+    current = { g, p };
+    return p;
+  };
+  const run = (token, g) => {
+    if (g !== gen) return Promise.resolve();
+    if (current?.g === g) return current.p;
+    if (!current) return start(token, g);
+    if (queued?.g === g) return queued.p;
+    const p = current.p.then(() => { if (queued?.p === p) queued = null; return start(token, g); });
+    queued = { g, p };
+    return p;
+  };
+  return { gen: () => gen, reset: () => { gen += 1; queued = null; show(""); }, run };
 }
