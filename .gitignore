@@ -5,4 +5,4 @@ node_modules
 .DS_Store
 .claude/worktrees/
 # EGM review reports (plan-build, before implementing)
-*_report.md
+.egm/

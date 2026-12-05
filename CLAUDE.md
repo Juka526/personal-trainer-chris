@@ -29,7 +29,8 @@ Chat(Claude/ChatGPT)에서 호출하는 개인 트레이너 MCP 서버. Cloudfla
 
 ## 세션 역할 (herdr 워크스페이스 personal-trainer-chris-app)
 - `plan-build` 탭: 조사·기획 → 이슈 작성 → 이슈마다 새 worktree에서 TDD 구현 → PR 생성. 머지·배포는 하지 않는다
-  - 큰 이슈(새 테이블·migration, 새 도구, 화면 저장 흐름, 판정 규칙처럼 경계 사례가 많은 것)는 구현 전에 스펙을 `docs/specs/<이슈번호>.md`에 쓰고 EGM(`egm@egm`, Mac에 사용자 범위 설치)으로 검토한다: `/egm:egm-review docs/specs/<n>.md`, 모드는 "Consolidated report"(멈추지 않음). 🔴·🟡 지적은 스펙에 반영하거나 이슈에 이유를 남긴 뒤 TDD 테스트 목록으로 옮긴다. 보고서는 커밋하지 않는다. 작은 수정은 건너뛴다. 근거: 2026-12-05까지 리뷰 52회 중 30회가 REQUEST_CHANGES(PR당 2.3회)였고, 대부분 구현 전에 거를 수 있던 경계 사례였다(#63 30개 초과·중복 저장, #84 기록 없음 판정). PR 리뷰(`fresh-review`)에는 EGM을 넣지 않는다
+  - 큰 이슈(새 테이블·migration, 새 도구, 화면 저장 흐름, 판정 규칙처럼 경계 사례가 많은 것)는 구현 전에 스펙을 `docs/specs/<이슈번호>.md`에 쓰고 EGM(`egm@egm`, Mac에 사용자 범위 설치)으로 검토한다: 스펙에는 `## Detailed Implementation Plan` 절을 둔다(없으면 EGM이 구현 준비도 단계를 건너뛴다). 호출: `/egm:egm-review TargetFile=docs/specs/<n>.md GoldfishContext=[이슈 본문, 바꿀 소스 파일 경로] Step=uninterrupted`(빠뜨리면 EGM이 묻고 멈춘다). 🔴·🟡 지적은 스펙에 반영하거나 이슈에 이유를 남긴 뒤 TDD 테스트 목록으로 옮긴다. 보고서는 `.egm/`에 쓰고 커밋하지 않는다(아래 줄을 EGM이 읽는다). 작은 수정은 건너뛴다. 근거: 2026-12-05까지 리뷰 52회 중 30회가 REQUEST_CHANGES(PR당 2.3회)였고, 대부분 구현 전에 거를 수 있던 경계 사례였다(#63 30개 초과·중복 저장, #84 기록 없음 판정). PR 리뷰(`fresh-review`)에는 EGM을 넣지 않는다
+  - EGM artifact directory: .egm/
 - `review-merge` 탭(main 체크아웃): 리뷰 요청마다 `fresh-review` 스킬(`.claude/skills/fresh-review/run.sh <pr>`)로 **새 탭·새 Claude 리뷰어**를 띄운다. 리뷰어가 PR에 남긴 `VERDICT`가 현재 head SHA의 APPROVE일 때만 `gh pr merge <n> --squash --match-head-commit <run.sh가 출력한 SHA>`로 머지 → 최신 main에서 배포(migration이 있으면 원격 적용 먼저) → 실서버 확인. 이 탭은 같은 대화에서 계속 리뷰하면 판단이 관대해지므로 직접 리뷰하지 않고, 코드도 고치지 않는다
 - 리뷰어(`review-<pr>-<sha7>` 탭, 1회용): PR head의 detached worktree에서 읽기 전용으로 리뷰하고, 판정 코멘트 1개를 남긴 뒤 스크립트가 탭과 worktree를 지운다. 재리뷰도 매번 새 리뷰어가 한다
 - 주고받기
