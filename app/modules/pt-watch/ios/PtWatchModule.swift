@@ -167,15 +167,16 @@ enum PtWatchScheduler {
     }
   }
 
-  // Local date (and time if given) on the Gregorian calendar in the local time zone. The server accepts yesterday in Korea time (for users
-  // west of Korea), so a date already past here is moved to today, without a time, rather than scheduled in the past.
-  // Server dates are Gregorian YYYY-MM-DD; Calendar.current may be Buddhist or Japanese (review of 1404b2e).
+  // Gregorian calendar in the local time zone: server dates are Gregorian YYYY-MM-DD, and Calendar.current may be
+  // Buddhist or Japanese (review of 1404b2e).
   static var gregorian: Calendar {
     var c = Calendar(identifier: .gregorian)
     c.timeZone = TimeZone.current
     return c
   }
 
+  // Local date (and time if given). The server accepts yesterday in Korea time (for users west of Korea), so a date
+  // already past here is moved to today, without a time, rather than scheduled in the past.
   static func dateComponents(_ p: [String: Any]) throws -> DateComponents {
     guard let y = (p["year"] as? NSNumber)?.intValue, let m = (p["month"] as? NSNumber)?.intValue, let d = (p["day"] as? NSNumber)?.intValue
     else { throw PlanError(code: "invalid_plan") }

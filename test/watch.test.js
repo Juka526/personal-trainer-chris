@@ -386,5 +386,8 @@ test("send_workout_to_watch schema: accepts the nulls the validator treats as om
 // on the iPhone paired with the watch the workout was scheduled on.
 test("cancel guidance names the iPhone paired with the watch that has the workout", async () => {
   const { TOOLS } = await import("../src/mcp/tools.js");
-  assert.match(TOOLS.find((t) => t.name === "cancel_watch_workout").description, /paired with the Apple Watch the workout was scheduled on/);
+  const d = TOOLS.find((t) => t.name === "cancel_watch_workout").description;
+  assert.match(d, /paired with the Apple Watch the workout was scheduled on/);
+  assert.match(d, /never scheduled/); // review of 6d6c9f7: any supported iPhone can confirm one that never reached a watch
+  assert.match(d, /stays canceling/); // and only unsupported iPhones leave it canceling
 });

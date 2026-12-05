@@ -60,3 +60,23 @@ export function ackBody(results, canceled = []) {
   const body = { ...(out.length ? { results: out } : {}), ...(canceled.length ? { canceled } : {}) };
   return Object.keys(body).length ? body : null;
 }
+
+// Review of 6d6c9f7: one watch run at a time, tied to the token it was read with. `gen` is read together with the
+// token; reset() (token saved or forgotten) bumps it, so a run with an older token never starts or never shows its
+// result (an old 401). A current run that overlaps a busy one waits and runs after it (latest only), not dropped.
+export function watchRunner(sync, show) {
+  let gen = 0, busy = false, next = null;
+  const run = async (token, g) => {
+    if (g !== gen) return;
+    if (busy) { next = { token, g }; return; }
+    busy = true;
+    let line;
+    try { line = await sync(token); } catch (e) { line = `워치 예약 실패: ${e.message}`; }
+    busy = false;
+    if (g === gen) show(line);
+    const n = next;
+    next = null;
+    if (n) await run(n.token, n.g);
+  };
+  return { gen: () => gen, reset: () => { gen += 1; next = null; show(""); }, run };
+}
