@@ -114,17 +114,35 @@ test("watchRunner: an old-token run in flight at reset does not show its (401) r
   assert.deepEqual(shown, [""]);
 });
 
-test("watchRunner: a current run that overlaps a busy one runs after it, latest only", async () => {
+test("watchRunner: a new-token run waits for the old one to really finish, then runs once", async () => {
   const calls = [], shown = [], first = deferred();
   const w = watchRunner(async (t) => { calls.push(t); if (t === "old") return first.p; return `ok ${t}`; }, (l) => shown.push(l));
-  const r1 = w.run("old", w.gen());
+  w.run("old", w.gen());
   w.reset();
   const g = w.gen();
-  w.run("a", g); w.run("new", g); // both wait; only the latest runs
+  const a = w.run("new", g), b = w.run("new", g); // same generation: one queued run, both wait for it
+  let settled = false;
+  a.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
   first.resolve("401 old");
-  await r1;
+  await Promise.all([a, b]);
   assert.deepEqual(calls, ["old", "new"]);
   assert.deepEqual(shown, ["", "ok new"]);
+});
+
+// Review of e57ea34: launch and "지금 동기화" with the same token share one run, so the second GET (nothing left to
+// do) can't wipe the first run's "예약했습니다" line.
+test("watchRunner: same-token runs share the one in flight", async () => {
+  const shown = [], d = deferred();
+  let n = 0;
+  const w = watchRunner(() => { n += 1; return d.p; }, (l) => shown.push(l));
+  const g = w.gen();
+  const a = w.run("t", g), b = w.run("t", g);
+  d.resolve("워치에 운동 1개를 예약했습니다.");
+  await Promise.all([a, b]);
+  assert.equal(n, 1);
+  assert.deepEqual(shown, ["워치에 운동 1개를 예약했습니다."]);
 });
 
 test("watchRunner: a thrown sync shows a failure line", async () => {

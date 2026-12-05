@@ -33,7 +33,7 @@ async function syncWatch(token) {
     const what = [workouts.length ? `보낼 운동 ${workouts.length}개` : "", cancel.length ? `지울 운동 ${cancel.length}개` : ""].filter(Boolean).join(", ");
     // Any phone with this token confirms a removal, so cancels must be handled on the phone paired with that watch.
     const where = cancel.length
-      ? "그 운동을 예약한 Apple Watch와 페어링된 iPhone(iOS 17 이상)에서 앱을 열어 주세요. 그 전까지는 취소가 끝나지 않습니다."
+      ? "iOS 17 이상이고 Apple Watch와 페어링된 iPhone에서 앱을 열어 주세요(이미 워치에 예약된 운동이면 그 워치의 iPhone). 그 전까지는 취소가 끝나지 않습니다."
       : "iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 있는 iPhone에서 앱을 열어 주세요.";
     return `워치로 ${what}가 있지만 이 iPhone에서는 처리할 수 없습니다. ${where}`;
   }
@@ -128,7 +128,11 @@ export default function App() {
       const gen = watch.current.gen();
       const token = await SecureStore.getItemAsync(TOKEN_KEY);
       const body = buildPayload(await readHealth(SYNC_DAYS));
-      if (!body) return setStatus(`최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`);
+      // The watch check doesn't depend on there being health data (review of e57ea34).
+      if (!body) {
+        setStatus(`최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`);
+        return await watch.current.run(token, gen);
+      }
       setStatus("보내는 중…");
       const r = await fetch(INGEST_URL, {
         method: "POST",
@@ -136,8 +140,9 @@ export default function App() {
         body: JSON.stringify(body),
       });
       const j = await r.json().catch(() => ({}));
-      if (r.status === 401) setStatus("토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.");
-      else if (!r.ok) setStatus(`서버가 거절했습니다: ${j.error ?? r.status}`);
+      // 401: the same token would fail the watch check too, so it is skipped rather than showing the steps twice.
+      if (r.status === 401) return setStatus("토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.");
+      if (!r.ok) setStatus(`서버가 거절했습니다: ${j.error ?? r.status}`);
       else setStatus(`보냈습니다: ${j.days}일, 운동 ${j.workouts}개`);
       await watch.current.run(token, gen);
     } catch (e) {

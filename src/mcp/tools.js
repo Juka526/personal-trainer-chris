@@ -31,6 +31,9 @@ export const featureCatalog = () =>
     .map((t) => `- ${t.name}(${signature(t)})${t.scope === "mcp:write" ? " [needs mcp:write]" : ""}: ${t.summary}`)
     .join("\n");
 
+const CANCEL_NEXT =
+  "Tell the user to open the PT Chris app on their iPhone (iOS 17+ with a paired Apple Watch) to finish the cancel. If it was already scheduled and they have more than one iPhone with a watch, use the iPhone paired with the Apple Watch it was scheduled on; one never scheduled can be confirmed by any supported iPhone.";
+
 // One watch workout step (send_workout_to_watch), inlined: some MCP clients do not resolve $ref.
 const R = WATCH_RANGES;
 const rng = (type, [minimum, maximum]) => ({ type, minimum, maximum });
@@ -834,7 +837,7 @@ export const TOOLS = [
     expose: "feature",
     summary: "workouts sent to the user's watch and whether each reached it (pending / scheduled / failed / expired)",
     description:
-      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full of upcoming workouts; past PT Chris workouts are cleared from the watch automatically to make room); scheduled = it was put on the watch (a past-dated one may since have been cleared from a full watch to make room); failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed while still pending (usually the app never picked it up, but rarely it is on the watch with its report lost: ask the user to check the watch before sending it again with a new date); canceling / canceled = cancel_watch_workout was called (canceling: removed from the watch the next time the app opens on the iPhone paired with that watch).",
+      "List workouts sent with send_workout_to_watch, newest first (limit 1-50, default 20): id, target, date, title, status and error. pending = the PT Chris app has not picked it up yet (ask the user to open the app; it also stays pending while the watch's schedule is full of upcoming workouts; past PT Chris workouts are cleared from the watch automatically to make room); scheduled = it was put on the watch (a past-dated one may since have been cleared from a full watch to make room); failed = the app could not schedule it, with an error code such as unsupported_sport, unsupported_goal, unsupported_alert, ios_too_old or invalid_plan; expired = its date passed while still pending (usually the app never picked it up, but rarely it is on the watch with its report lost: ask the user to check the watch before sending it again with a new date); canceling / canceled = cancel_watch_workout was called (canceling: finished the next time the app opens on a supported iPhone; one already scheduled is removed by the iPhone paired with the Apple Watch it was scheduled on).",
     inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: WATCH_LIMITS.list } } },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(args, { env, userId }) {
@@ -867,7 +870,8 @@ export const TOOLS = [
       const r = await env.DB.prepare("UPDATE watch_workouts SET status = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = ?")
         .bind(next, new Date().toISOString(), v.value, userId, row.status).run();
       if (!r.meta.changes) return text("conflict: the workout changed just now. Check get_watch_workouts and try again.", true);
-      return text(JSON.stringify({ id: v.value, status: next }));
+      // In the response too: clients may still hold an older description (review of e57ea34).
+      return text(JSON.stringify({ id: v.value, status: next, next: CANCEL_NEXT }));
     },
   },
   {

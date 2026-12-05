@@ -249,6 +249,7 @@ test("send_workout_to_watch schema shares the validator's limits", async () => {
 
 // --- cancel (#64, user decision 2026-12-05: cancel only, as a destructive dedicated tool) ---
 const cancel = (db, args, userId = "u1", scopes = ALL) => mcp(db, "tools/call", { name: "cancel_watch_workout", arguments: args }, userId, scopes);
+const pick = (o, ...k) => Object.fromEntries(k.map((x) => [x, o[x]]));
 const statusOf = (db, id) => db.s.prepare("SELECT status FROM watch_workouts WHERE id = ?").get(id).status;
 
 test("cancel_watch_workout: destructive dedicated tool, not a feature", async () => {
@@ -262,7 +263,7 @@ test("cancel: a pending workout is no longer handed out; the app confirms it is 
   const db = setup();
   const t1 = await token(db, "u1");
   const a = ok(await feature(db, "send_workout_to_watch", intervals()));
-  assert.deepEqual(ok(await cancel(db, { id: a.id })), { id: a.id, status: "canceling" });
+  assert.deepEqual(pick(ok(await cancel(db, { id: a.id })), "id", "status"), { id: a.id, status: "canceling" });
   assert.deepEqual((await get(db, t1)).json, { workouts: [], cancel: [a.id] });
   assert.deepEqual((await ack(db, t1, { canceled: [a.id] })).json, { ok: true, updated: 1 });
   assert.equal(ok(await feature(db, "get_watch_workouts", {}))[0].status, "canceled");
@@ -284,7 +285,7 @@ test("cancel: an expired (date passed while pending) workout can be canceled too
   const db = setup();
   db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES ('u1', 'apple_watch', '2020-01-01', 'old', '{}', 'x')").run();
   const id = db.s.prepare("SELECT id FROM watch_workouts").get().id;
-  assert.deepEqual(ok(await cancel(db, { id })), { id, status: "canceling" });
+  assert.deepEqual(pick(ok(await cancel(db, { id })), "id", "status"), { id, status: "canceling" });
 });
 
 test("cancel: a scheduled workout becomes canceling; the app removes it from the watch and acks canceled", async () => {
@@ -292,7 +293,7 @@ test("cancel: a scheduled workout becomes canceling; the app removes it from the
   const t1 = await token(db, "u1");
   const a = ok(await feature(db, "send_workout_to_watch", intervals()));
   await ack(db, t1, { results: [{ id: a.id, ok: true }] });
-  assert.deepEqual(ok(await cancel(db, { id: a.id })), { id: a.id, status: "canceling" });
+  assert.deepEqual(pick(ok(await cancel(db, { id: a.id })), "id", "status"), { id: a.id, status: "canceling" });
   assert.deepEqual((await get(db, t1)).json.cancel, [a.id]);
   assert.deepEqual((await ack(db, t1, { canceled: [a.id] })).json, { ok: true, updated: 1 });
   assert.equal(statusOf(db, a.id), "canceled");
@@ -390,4 +391,10 @@ test("cancel guidance names the iPhone paired with the watch that has the workou
   assert.match(d, /paired with the Apple Watch the workout was scheduled on/);
   assert.match(d, /never scheduled/); // review of 6d6c9f7: any supported iPhone can confirm one that never reached a watch
   assert.match(d, /stays canceling/); // and only unsupported iPhones leave it canceling
+  // Review of e57ea34: clients with a cached description still get the guidance, in the success response.
+  const db = setup();
+  const { id } = ok(await feature(db, "send_workout_to_watch", intervals({ date: day(1) })));
+  const r = ok(await cancel(db, { id }));
+  assert.equal(r.status, "canceling");
+  assert.match(r.next, /paired with the Apple Watch/);
 });
