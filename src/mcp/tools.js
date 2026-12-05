@@ -6,7 +6,7 @@ import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
 import { coachingStatus, E1RM_MAX_REPS } from "./coaching.js";
 import { COACH_IDS, pickCoach, coachReport } from "./coaches.js";
-import { routineState } from "./routine.js";
+import { routineState, exerciseKey } from "./routine.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -174,8 +174,6 @@ async function mealStatus(db, userId, date) {
   return { total, count: results.length, target, remaining: Object.fromEntries(MACROS.map((k) => [k, round1(target[k] - total[k])])) };
 }
 
-// Weights on the local dates from..to, one per date: chat measurement wins over a synced one on the same date.
-// The upper bound keeps an already stored mistaken-year row out of the trend (review #72).
 // #98: the current routine with the day that is up and each day prefilled from the newest sets; null when none saved.
 const ROUTINE_LOOKBACK_DAYS = 180;
 async function loadRoutine(db, userId, today) {
@@ -189,18 +187,33 @@ async function loadRoutine(db, userId, today) {
      WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT ?) ORDER BY date, id`,
   ).bind(userId, from, today, MAX_ROWS).all();
   // Prefill: each routine exercise's rows from the last date it was done, with no window, so an exercise done long ago
-  // isn't shown as new. Names compare without spaces and case, as in routine.js.
-  const keys = [...new Set(routine.days.flatMap((d) => d.exercises.map((e) => e.exercise.replace(/\s+/g, "").toLowerCase())))];
-  const norm = "REPLACE(LOWER(exercise), ' ', '')";
-  const { results: lastRows } = await db.prepare(
+  // isn't shown as new. The newest date per stored name comes from SQL; names are compared in JS with exerciseKey
+  // (SQL LOWER/REPLACE would miss non-ASCII case and other whitespace), then those dates' rows are read.
+  const keys = new Set(routine.days.flatMap((d) => d.exercises.map((e) => exerciseKey(e.exercise))));
+  const { results: names } = await db.prepare("SELECT exercise, MAX(date) AS d FROM strength_sets WHERE user_id = ? AND date <= ? GROUP BY exercise LIMIT ?")
+    .bind(userId, today, MAX_ROWS).all();
+  const newest = new Map();
+  for (const n of names) { const k = exerciseKey(n.exercise); if (keys.has(k) && !(newest.get(k) >= n.d)) newest.set(k, n.d); }
+  const pairs = names.filter((n) => newest.get(exerciseKey(n.exercise)) === n.d).map((n) => [n.exercise, n.d]);
+  const { results: lastRows } = pairs.length ? await db.prepare(
     `SELECT s.date, s.exercise, s.weight_kg, s.reps, s.sets FROM strength_sets s
-     JOIN (SELECT ${norm} AS k, MAX(date) AS d FROM strength_sets WHERE user_id = ?1 AND date <= ?2 AND ${norm} IN (SELECT value FROM json_each(?3)) GROUP BY k) m
-       ON REPLACE(LOWER(s.exercise), ' ', '') = m.k AND s.date = m.d
-     WHERE s.user_id = ?1 ORDER BY s.date, s.id LIMIT ?4`,
-  ).bind(userId, today, JSON.stringify(keys), MAX_ROWS).all();
-  return { id: cur.id, name: routine.name, created_at: cur.created_at, ...routineState(routine, rows, today, { routineId: cur.id, lastRows }) };
+     JOIN json_each(?2) j ON s.exercise = json_extract(j.value, '$[0]') AND s.date = json_extract(j.value, '$[1]')
+     WHERE s.user_id = ?1 ORDER BY s.date, s.id LIMIT ?3`,
+  ).bind(userId, JSON.stringify(pairs), MAX_ROWS).all() : { results: [] };
+  // Tags from earlier versions of the routine count when that version's day has the same name and exercises.
+  const tagged = [...new Set(rows.map((r) => r.routine_id).filter((id) => id != null && id !== cur.id))];
+  const sig = (d) => d.name + "|" + d.exercises.map((e) => exerciseKey(e.exercise)).sort().join(",");
+  const now = routine.days.map(sig), map = new Map();
+  for (const id of tagged) {
+    const old = await db.prepare("SELECT content FROM routines WHERE id = ? AND user_id = ?").bind(id, userId).first();
+    if (old) JSON.parse(old.content).days.forEach((d, i) => { const j = now.indexOf(sig(d)); if (j >= 0) map.set(id + ":" + i, j); });
+  }
+  const dayOf = (id, d) => (id === cur.id ? d : map.get(id + ":" + d) ?? null);
+  return { id: cur.id, name: routine.name, created_at: cur.created_at, ...routineState(routine, rows, today, { routineId: cur.id, lastRows, dayOf }) };
 }
 
+// Weights on the local dates from..to, one per date: chat measurement wins over a synced one on the same date.
+// The upper bound keeps an already stored mistaken-year row out of the trend (review #72).
 async function weightPoints(db, userId, from, to) {
   const { results: bm } = await db.prepare(
     `SELECT date, weight_kg FROM body_measurements WHERE user_id = ? AND weight_kg IS NOT NULL AND date >= ? AND date <= ?

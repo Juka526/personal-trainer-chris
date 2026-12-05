@@ -489,3 +489,14 @@ test("today card: saved sets are marked saved, all-done uses markAllDone, and sa
 test("coach card shows reps for bodyweight lifts", () => {
   assert.match(UI_RESOURCES.get("ui://pt-chris/coach.html").html(), /best_reps_14d/);
 });
+
+test("planRows: entries saved today come back as saved sets", () => {
+  assert.deepEqual(planRows([{ exercise: "a", weight_kg: 10, reps: 5, sets: 1, saved: true }])[0].sets[0].saved, true);
+});
+
+test("today card: day chips lock after any change, and the routine tag needs the same routine id (review f51475f)", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /routineId: routine \? routine\.id : null/);
+  assert.match(html, /if \(tagged\) for \(const b of batches\)/);
+  assert.match(html, /const locked = \(\) =>/);
+});

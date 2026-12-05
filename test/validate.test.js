@@ -56,6 +56,6 @@ test("validateCoachQuery: coach is optional and one of the coach ids", async () 
   const { validateCoachQuery } = await import("../src/lib/validate.js");
   assert.deepEqual(validateCoachQuery({}), { ok: true, value: {} });
   assert.deepEqual(validateCoachQuery({ coach: "bulk" }), { ok: true, value: { coach: "bulk" } });
-  assert.match(validateCoachQuery({ coach: "yoga" }).error, /^invalid_coach/);
+  assert.equal(validateCoachQuery({ coach: "yoga" }).error, "invalid_coach");
   assert.match(validateCoachQuery({ coach: 3 }).error, /^invalid_coach/);
 });

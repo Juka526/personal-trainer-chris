@@ -244,14 +244,15 @@ const REST_SEC = 90;
 const LIMITS = ${JSON.stringify({ ...SET_LIMITS, entries: MAX_SET_ENTRIES })};
 let rows = [], basis = null, restEnd = 0, timerId = 0, saving = false;
 // #98 self-trainer: the saved routine and the day the table was built from (-1 = no routine, last session instead).
-let routine = null, day = -1, lastEntries = null;
+// tagged: saves carry {routine id, day} only when the table really was built for this routine's day; dirty: any edit.
+let routine = null, day = -1, lastEntries = null, tagged = false, dirty = false;
 const ROUTINE_PROMPT = "내 운동 루틴 저장하고 싶어";
 // The in-progress workout survives a reload of the card (storage may be blocked in the sandbox). One fixed key, so a
 // workout that crosses midnight is not lost; the value remembers which last_sets it started from.
 const store = {
   key: "pt-chris-workout",
   load() { try { return JSON.parse(localStorage.getItem(this.key)); } catch { return null; } },
-  save() { try { localStorage.setItem(this.key, JSON.stringify({ basis, rows, day })); } catch {} },
+  save() { try { localStorage.setItem(this.key, JSON.stringify({ basis, rows, day, dirty, routineId: routine ? routine.id : null })); } catch {} },
   clear() { try { localStorage.removeItem(this.key); } catch {} },
 };
 view.onResult = (d) => {
@@ -281,7 +282,13 @@ view.onResult = (d) => {
   const saved = store.load();
   const ok = saved && Array.isArray(saved.rows) && saved.rows.every((r) => Array.isArray(r.sets));
   const resume = ok && (saved.basis === basis || saved.rows.some((r) => r.sets.some((x) => x.done)));
-  if (resume && routine && Number.isInteger(saved.day) && routine.days[saved.day]) { day = saved.day; basis = basisOf(day, d); }
+  // A resumed table keeps its routine tag only when it was built for this same routine (id) and a valid day.
+  tagged = !!routine;
+  if (resume) {
+    tagged = !!routine && saved.routineId === routine.id && Number.isInteger(saved.day) && !!routine.days[saved.day];
+    if (tagged) { day = saved.day; basis = basisOf(day, d); }
+    dirty = !!saved.dirty;
+  } else dirty = false;
   rows = resume ? saved.rows : freshRows();
   renderRoutine();
   show(rows.some((r) => r.sets.some((x) => x.done)) ? "workout" : "summary");
@@ -291,7 +298,9 @@ function basisOf(i, d) {
 }
 const freshRows = () => planRows(routine ? routine.days[day].entries : lastEntries);
 const anyDone = () => rows.some((r) => r.sets.some((x) => x.done));
-// Day chips: the day that is up is preselected; another chip rebuilds the table, but not once a set is checked.
+// Chips lock once the table holds anything of the user's: a checked or saved set, or any edit.
+const locked = () => dirty || rows.some((r) => r.sets.some((x) => x.done || x.saved)) || (routine && !tagged);
+// Day chips: the day that is up is preselected; another chip rebuilds the table, but not once the table is locked().
 function renderRoutine() {
   $("#routine").hidden = !routine;
   $("#rhint").hidden = !!routine;
@@ -302,8 +311,8 @@ function renderRoutine() {
     const b = el("button", null, x.name);
     b.type = "button";
     b.setAttribute("aria-pressed", String(i === day));
-    b.disabled = anyDone() && i !== day;
-    b.onclick = () => { if (anyDone() || i === day) return; day = i; basis = "routine:" + routine.id + ":" + i + ":" + (routine.today.last_date || ""); rows = freshRows(); store.save(); renderRoutine(); };
+    b.disabled = locked() && i !== day;
+    b.onclick = () => { if (locked() || i === day) return; day = i; basis = "routine:" + routine.id + ":" + i + ":" + (routine.today.last_date || ""); rows = freshRows(); store.save(); renderRoutine(); };
     box.append(b);
   });
   const t = routine.today;
@@ -375,13 +384,13 @@ function renderList() {
     });
     const add = el("button", "addset", "+ 세트 추가");
     add.type = "button";
-    add.onclick = () => { const last = r.sets[r.sets.length - 1] || { weight_kg: 20, reps: 10 }; r.sets.push({ weight_kg: last.weight_kg, reps: last.reps, prev: null, done: false }); r.sel = r.sets.length - 1; commit(); };
+    add.onclick = () => { const last = r.sets[r.sets.length - 1] || { weight_kg: 20, reps: 10 }; r.sets.push({ weight_kg: last.weight_kg, reps: last.reps, prev: null, done: false }); r.sel = r.sets.length - 1; dirty = true; commit(); };
     card.append(t, add);
     list.append(card);
   });
   $("#save").disabled = saving || !rows.some((r) => r.sets.some((x) => x.done));
 }
-function edit(set, k, v) { set[k] = v; commit(); }
+function edit(set, k, v) { set[k] = v; dirty = true; commit(); }
 function commit() { store.save(); renderList(); }
 function startRest() {
   restEnd = Date.now() + REST_SEC * 1000;
@@ -402,6 +411,7 @@ $("#addform").onsubmit = (e) => {
   const name = $("#newname").value.trim();
   if (!name) return;
   rows.push({ exercise: name, sets: [{ weight_kg: 20, reps: 10, prev: null, done: false }] });
+  dirty = true;
   $("#newname").value = "";
   store.save(); renderList();
 };
@@ -413,7 +423,7 @@ $("#save").onclick = async () => {
   const batches = saveBatches(seoulToday(), rows, LIMITS.entries, LIMITS.sets[1]);
   if (!batches.length) return;
   // #98: the routine day this table follows, so the next day is known even when days share exercises
-  if (routine && day >= 0) for (const b of batches) b.args.routine = { id: routine.id, day };
+  if (tagged) for (const b of batches) b.args.routine = { id: routine.id, day };
   saving = true;
   $("#save").disabled = true;
   $("#status").textContent = "저장 중";

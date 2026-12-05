@@ -63,7 +63,7 @@ export function planRows(entries) {
   for (const e of entries ?? []) {
     if (!by.has(e.exercise)) by.set(e.exercise, { exercise: e.exercise, sets: [] });
     for (let k = 0; k < (e.sets ?? 1); k++) {
-      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: e.target ? null : { weight_kg: e.weight_kg, reps: e.reps }, done: false });
+      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: e.target ? null : { weight_kg: e.weight_kg, reps: e.reps }, done: false, ...(e.saved ? { saved: true } : {}) });
     }
   }
   return [...by.values()];

@@ -163,3 +163,46 @@ test("get_routine prefills an exercise last done long ago instead of calling it 
   const got = JSON.parse((await feature(db, "get_routine", {}, "u1", ["mcp:read"])).content[0].text);
   assert.deepEqual(got.days[1].entries[0], { exercise: "스쿼트", weight_kg: 150, reps: 4, sets: 1 });
 });
+
+// --- review of f51475f ---
+test("routineState: an exercise twice in a day (top set + back-off) gets last time's rows once", () => {
+  const D = { name: "벤치", days: [{ name: "A", exercises: [{ exercise: "벤치프레스", sets: 3, reps: 5, weight_kg: 80 }, { exercise: "벤치프레스", sets: 2, reps: 12, weight_kg: 50 }] }] };
+  const rows = [row("2026-12-01", "벤치프레스", 80, 5, 3), row("2026-12-01", "벤치프레스", 50, 12, 2)];
+  assert.deepEqual(routineState(D, rows, "2026-12-05").days[0].entries, [
+    { exercise: "벤치프레스", weight_kg: 80, reps: 5, sets: 3 }, { exercise: "벤치프레스", weight_kg: 50, reps: 12, sets: 2 }]);
+  // never done: both routine entries as targets
+  assert.equal(routineState(D, [], "2026-12-05").days[0].entries.length, 2);
+});
+
+test("routineState: rows already saved today are marked saved, so the card doesn't send them again", () => {
+  const e = routineState(R, [row("2026-12-05", "스쿼트", 80, 5, 3)], "2026-12-05").days[1].entries;
+  assert.deepEqual(e[0], { exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 3, saved: true });
+});
+
+test("routineState: dayOf maps a tag from an earlier version of the routine", () => {
+  const rows = [{ ...row("2026-12-04", "스쿼트", 80, 5, 5), routine_id: 3, routine_day: 1 }];
+  const dayOf = (id, d) => (id === 3 ? d : null);
+  assert.equal(routineState(SAME, rows, "2026-12-05", { routineId: 9, dayOf }).today.index, 0);
+});
+
+test("re-saving the same days keeps the card's day tags: the next day survives a rename", async () => {
+  const db = setup();
+  const { id } = JSON.parse((await feature(db, "save_routine", SAME)).content[0].text);
+  await feature(db, "log_sets", { date: seoul(1), routine: { id, day: 1 }, entries: [{ exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 5 }] });
+  await feature(db, "save_routine", { ...SAME, name: "새 이름" });
+  const got = JSON.parse((await feature(db, "get_routine", {}, "u1", ["mcp:read"])).content[0].text);
+  assert.equal(got.today.index, 0);
+  assert.equal(got.today.uncertain, undefined);
+});
+
+test("prefill finds names that differ only by any whitespace or case (NBSP, ideographic space)", async () => {
+  const db = setup();
+  await feature(db, "save_routine", R);
+  db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES ('u1', ?, ?, 90, 5, 3, 'x')").run(seoul(3), "스 쿼　트");
+  const got = JSON.parse((await feature(db, "get_routine", {}, "u1", ["mcp:read"])).content[0].text);
+  assert.equal(got.days[1].entries[0].weight_kg, 90);
+});
+
+test("validateRoutine: an empty name is no name", () => {
+  assert.equal(validateRoutine({ name: "", days: [A] }).value.name, null);
+});

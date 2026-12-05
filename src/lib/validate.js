@@ -225,7 +225,7 @@ export const ROUTINES_PER_DAY = 30;
 const isLabel = (v, max) => typeof v === "string" && v.trim().length >= 1 && [...v.trim()].length <= max && !/[\u0000-\u001f\u007f]/.test(v);
 
 export function validateRoutine(args) {
-  if (args?.name != null && !isLabel(args.name, MAX_ROUTINE_NAME)) return { ok: false, error: "invalid_name" };
+  if (args?.name != null && args.name !== "" && !isLabel(args.name, MAX_ROUTINE_NAME)) return { ok: false, error: "invalid_name" };
   if (!Array.isArray(args?.days) || args.days.length < 1 || args.days.length > MAX_ROUTINE_DAYS) return { ok: false, error: "invalid_days" };
   const days = [];
   for (const d of args.days) {
@@ -242,13 +242,13 @@ export function validateRoutine(args) {
     }
     days.push({ name: d.name.trim(), exercises });
   }
-  return { ok: true, value: { name: args.name?.trim() ?? null, days } };
+  return { ok: true, value: { name: args.name ? args.name.trim() : null, days } };
 }
 
-// get_coaching_status input: an optional coach id (the goals: cut / maintain / bulk).
+// get_coaching_status input: an optional coach id (cut / maintain / bulk, or self for the self-trainer).
 export function validateCoachQuery(args) {
   if (args?.coach == null) return { ok: true, value: {} };
-  if (!COACH_IDS.includes(args.coach)) return { ok: false, error: `invalid_coach: one of ${COACH_IDS.join(", ")}` };
+  if (!COACH_IDS.includes(args.coach)) return { ok: false, error: "invalid_coach" };
   return { ok: true, value: { coach: args.coach } };
 }
 
