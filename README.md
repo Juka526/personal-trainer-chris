@@ -3,7 +3,7 @@
 Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 로그인(OAuth) 뼈대. MCP 도구 4개는 M2에서 추가.
 
 ## 구조
-- `src/index.js` 진입점 (OAuthProvider, `/authorize` `/callback` `/oauth/*` `/ingest/health`, `/mcp`는 자리표시자)
+- `src/index.js` 진입점 (OAuthProvider, `/authorize` `/callback` `/oauth/*` `/ingest/health`, `/ingest/watch-workouts`(+`/ack`, #64), `/mcp`)
 - `src/lib/validate.js` 입력 검증 (건강 수신 + 체성분)
 - `src/ingest.js` 토큰(해시) 인증 → 검증 → D1 저장
 - `src/lib/account.js` 활동 기록(`last_active_at`, 하루 1회), 계정 삭제(`delete_my_data`·크론 공용, OAuth grant 폐기 포함), 보관 크론
@@ -35,7 +35,7 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 
 ## 데이터 보관
 - **마지막 사용 후 12개월이 지나면 계정과 모든 기록이 자동 삭제된다.** 동의 화면에도 같은 문구가 있다(`TERMS_VERSION` `2026-12-04-meals`). 프로필(성별·출생연도·키), 보낸 문의 내용, 기능 사용 기록도 저장 항목에 적혀 있다.
-- "사용" = 인증된 `/mcp` 호출, 유효한 토큰으로 들어온 `/ingest/health` 수신.
+- "사용" = 인증된 `/mcp` 호출, 유효한 앱 토큰으로 들어온 `/ingest/*` 요청(`/ingest/health` 수신, 앱이 워치 운동을 가져가거나 결과를 알리는 `/ingest/watch-workouts`·`/ack`).
 - 크론 `0 18 * * *`(매일 03:00 KST): 비활성 계정 삭제(한 번에 최대 20명), 폐기 후 30일 지난 ingest 토큰 삭제, OAuth KV `purgeExpiredData`(커서는 KV `cron:purge_cursor`).
 - `delete_my_data`는 D1 행과 함께 사용자의 OAuth grant·토큰을 모두 폐기한다. 이후 기존 access 토큰은 401.
 
@@ -103,6 +103,7 @@ node scripts/load-foods.mjs > /tmp/foods.sql   # 포털의 CSV 다운로드와 �
 - 수면일: 수면 기록은 끝난 시각의 날짜에 들어간다. 단, 18시 이후에 끝난 기록은 다음 날로 센다(그날 밤으로 봄). 그래서 자정 전 단계나 한밤중에 오래 깬 밤도 깬 날짜 하나에 들어가고, 오후 낮잠은 그날에 들어간다. 18시 이후 저녁잠은 다음 날 수면에 더해진다. 두 앱이 같은 밤을 기록해 시간이 겹치면 겹친 구간을 한 번만 센다. 동기화 창 첫날 이전의 수면일과 걸음은 보내지 않는다. 일부만 읽힌 날이 서버의 온전한 값을 덮어쓰지 않게 하기 위해서다. 운동은 요청 하나에 최근 100개까지 보낸다. 운동의 거리(`distance_km`)와 칼로리(`energy_kcal`)도 보낸다. iOS는 HealthKit 운동 합계(`totalDistance` 미터, `totalEnergyBurned` kcal)에서 읽고, 단위가 다르거나 서버 범위를 벗어난 값은 그 필드만 빼고 운동은 보낸다. 같은 운동을 다시 동기화하면 비어 있던 값이 채워진다. Android는 운동 시간 범위로 헬스 커넥트를 집계한다(#55). 거리는 `Distance`, 칼로리는 iOS와 같게 활동 칼로리(`ActiveCaloriesBurned`)를 먼저 쓰고 없을 때만 `TotalCaloriesBurned`를 쓴다. 어떤 앱도 쓰지 않은 집계값(헬스 커넥트가 기초대사로 추정한 값 등)과 거리 0은 보내지 않는다. 권한은 타입마다 한 번만 묻고, 나중 빌드에서 추가된 타입(거리·칼로리)은 기존 사용자에게도 한 번 묻는다. 허용한 권한이 하나도 없으면 다음 동기화 때 다시 묻는다(`app/src/healthconnect-map.js`). 알려진 한계: 세션 시간 범위로 집계하므로 근력 운동 중 폰이 기록한 걸음 거리가 그 운동의 거리로 붙을 수 있다.
 - 알려진 한계: 같은 운동을 두 앱이 함께 기록하면(예: 삼성헬스와 Strava) 레코드 id가 달라서 두 행으로 저장된다.
 - iOS 빌드: Apple Developer Program(유료)이 필요하다(#19 결정). 처음 한 번 `cd app && npx eas-cli device:create`로 iPhone을 등록한다. 그다음 `npx eas-cli build -p ios --profile preview`를 실행하고 링크를 iPhone에서 열어 설치한다. iOS 16 이상은 설정 → 개인정보 보호 및 보안 → 개발자 모드를 켜야 실행된다.
+- 워치로 운동 보내기(#64, 지금은 Apple Watch만): 채팅에서 `send_workout_to_watch`(feature)로 보낸 운동은 서버 `watch_workouts`에 `pending`으로 쌓인다. iOS 앱은 열릴 때와 동기화 뒤에 `GET /ingest/watch-workouts?target=apple_watch`로 받아(서울 기준 어제 이후 날짜만), 로컬 Expo 모듈 `app/modules/pt-watch`(Swift, WorkoutKit, iOS 17+·watchOS 10+. 페이스·파워 목표는 iOS 17.4+ API라 그 아래에서는 `ios_too_old`로 실패)로 예약하고 `POST /ingest/watch-workouts/ack`로 `scheduled`/`failed`를 알린다. 예약 권한은 처음에 한 번 묻는다. 변환(페이스 → 속도, 날짜 분해, 서버 id → 고정 UUID)은 순수 함수 `app/src/watch.js`가 하고 `test/app-watch.test.js`가 서버 검증기 출력으로 확인한다. 같은 UUID가 이미 워치에 있으면 다시 예약하지 않는다. 워치 예약이 가득 차면 앱이 예약한 운동 중 날짜가 지난 것부터 워치에서 지워 자리를 만든다(다른 앱 운동은 건드리지 않음). 그래도 모자라면(`watch_full`) ack하지 않아 `pending`으로 남고 다음에 다시 시도한다. 날짜가 지나도록 앱이 가져가지 않은 운동은 `get_watch_workouts`에서 `expired`로 보인다. 휴대폰에서 이미 지난 날짜는 오늘로 예약한다. 채팅에서 `cancel_watch_workout`(전용 도구, 파괴적, **배포 후 커넥터를 다시 연결해야 보인다**)으로 취소하면 `pending`·`scheduled` 모두 `canceling`이 된다. 앱은 다음에 열릴 때 GET 응답의 `cancel` 목록을 받아 워치에서 지우고(없으면 없다고 확인) ack의 `canceled`로 알린다. `pending`도 앱을 거치는 이유: 앱이 예약했는데 ack를 잃은 운동은 서버에서 `pending`으로 보이기 때문이다. 취소 직후 늦게 도착한 예약 ack는 `canceling`을 바꾸지 않아서 다음 실행에서 지워진다. 워치가 가득 차 앱이 지난 운동을 정리해도 서버에는 알리지 않아, 지난 날짜의 `scheduled`는 이미 워치에서 지워졌을 수 있다. 수정은 취소 후 다시 보내기다. 백그라운드 동기화(#20) 전까지는 앱을 열어야 워치로 간다.
 - Android 빌드: EAS Build 무료 플랜으로 APK를 만든다. `cd app && npx eas-cli build -p android --profile preview`를 실행하고(Expo 계정 로그인 필요), 빌드 링크를 폰에서 열어 설치한다. Expo Go에서는 돌아가지 않는다.
 
 ## 개발

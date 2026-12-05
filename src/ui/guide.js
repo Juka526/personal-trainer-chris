@@ -22,6 +22,8 @@ export const GUIDE = [
     { tool: "get_workout_history", title: "운동 기록", summary: "워치와 건강 앱에 남은 달리기·자전거·헬스 기록을 봐요.", prompt: "이번 주 운동 기록 보여줘" },
     { tool: "save_plan", title: "플랜 저장", summary: "함께 정한 운동·식단 플랜을 저장해 다음 대화에서도 이어가요.", prompt: "운동 플랜 같이 짜 줘" },
     { tool: "get_current_plan", title: "지금 플랜 보기", summary: "저장한 운동·식단 플랜을 다시 봐요.", prompt: "지금 운동 플랜 보여줘" },
+    { tool: "send_workout_to_watch", title: "워치로 운동 보내기", summary: "인터벌·거리·페이스 목표를 짠 운동을 Apple Watch '운동' 앱에 보내요. iPhone의 PT Chris 앱을 열면 예약돼요.", prompt: "오늘 할 인터벌 러닝을 워치로 보내고 싶어" },
+    { tool: "get_watch_workouts", title: "워치로 보낸 운동", summary: "보낸 운동이 워치에 들어갔는지 확인해요.", prompt: "워치로 보낸 운동 보여줘" },
   ] },
   { title: "몸 변화", items: [
     { tool: "log_body_measurement", title: "체중·인바디 기록", summary: "체중, 골격근량, 체지방을 기록해요. 인바디 사진도 돼요.", prompt: "체중 기록하고 싶어" },
