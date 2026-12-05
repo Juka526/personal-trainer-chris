@@ -4,7 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
 import { parseToken, tokenHint } from "./src/token";
-import { toNativePlan, ackBody, errorCode, planUuid, unsupportedAck, RETRY_ERRORS } from "./src/watch";
+import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
 
 const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
@@ -24,21 +24,14 @@ async function syncWatch(token) {
   if (!PtWatch || !token) return ""; // Android, or a build made before the watch module
   const auth = { Authorization: `Bearer ${token}` };
   const r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
-  if (r.status === 401) return "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
-  if (!r.ok) return `워치 운동을 받지 못했습니다(${r.status}). 잠시 뒤 앱을 다시 열어 주세요.`;
+  if (r.status === 401) return "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
+  if (!r.ok) return r.status >= 500 ? "" : `워치 운동을 받지 못했습니다(${r.status}).`; // server outages stay quiet
   const { workouts = [], cancel = [] } = await r.json();
   if (!workouts.length && !cancel.length) return "";
   if (!(await PtWatch.isSupported())) {
-    // Nothing can be on this phone's watch, so cancels are done; pending ones wait for a phone that can schedule.
-    const done = unsupportedAck(cancel);
-    if (done) {
-      await fetch(`${ORIGIN}/ingest/watch-workouts/ack`, {
-        method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(done),
-      }).catch(() => {});
-    }
-    return workouts.length
-      ? `워치로 보낼 운동이 ${workouts.length}개 있지만 이 iPhone에서는 예약할 수 없습니다. iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 필요합니다.`
-      : "";
+    // Not acked: a canceled workout may be on the watch of another phone with this token, which removes it there.
+    const what = [workouts.length ? `보낼 운동 ${workouts.length}개` : "", cancel.length ? `지울 운동 ${cancel.length}개` : ""].filter(Boolean).join(", ");
+    return `워치로 ${what}가 있지만 이 iPhone에서는 처리할 수 없습니다. iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 있는 iPhone에서 앱을 열어 주세요.`;
   }
   const access = await PtWatch.requestAuthorization();
   if (access !== "authorized") {

@@ -167,7 +167,7 @@ enum PtWatchScheduler {
     }
   }
 
-  // Local date (and time if given) on the user's calendar. The server accepts yesterday in Korea time (for users
+  // Local date (and time if given) on the Gregorian calendar in the local time zone. The server accepts yesterday in Korea time (for users
   // west of Korea), so a date already past here is moved to today, without a time, rather than scheduled in the past.
   // Server dates are Gregorian YYYY-MM-DD; Calendar.current may be Buddhist or Japanese (review of 1404b2e).
   static var gregorian: Calendar {

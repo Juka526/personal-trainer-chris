@@ -340,7 +340,7 @@ test("ack: canceled ids only change this user's canceling rows; validation", asy
   assert.equal((await ack(db, t1, { canceled: ["1"] })).json.error, "invalid_canceled");
 });
 
-// Follow-up to the review of 1404b2e (minor 5): null counts as omitted for every optional field, as models send it.
+// Follow-up to the review of 1404b2e null counts as omitted for every optional field, as models send it.
 test("validate: null optional fields are treated as omitted", () => {
   const r = v(intervals({ date: day(1, NOW), target: null, location: null, time: null, warmup: null, cooldown: null,
     blocks: [{ repeat: null, steps: [{ purpose: "work", goal: null, alert: null }] }] }));

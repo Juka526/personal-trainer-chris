@@ -60,7 +60,3 @@ export function ackBody(results, canceled = []) {
   const body = { ...(out.length ? { results: out } : {}), ...(canceled.length ? { canceled } : {}) };
   return Object.keys(body).length ? body : null;
 }
-
-// A phone that can't schedule (iOS < 17, no paired watch) can't have PT Chris workouts on its watch, so canceled
-// ids are acked as removed instead of staying canceling forever. Pending workouts are left for a capable phone.
-export const unsupportedAck = (cancel) => (cancel.length ? { canceled: cancel } : null);
