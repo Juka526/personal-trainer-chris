@@ -31,7 +31,11 @@ async function syncWatch(token) {
   if (!(await PtWatch.isSupported())) {
     // Not acked: a canceled workout may be on the watch of another phone with this token, which removes it there.
     const what = [workouts.length ? `보낼 운동 ${workouts.length}개` : "", cancel.length ? `지울 운동 ${cancel.length}개` : ""].filter(Boolean).join(", ");
-    return `워치로 ${what}가 있지만 이 iPhone에서는 처리할 수 없습니다. iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 있는 iPhone에서 앱을 열어 주세요.`;
+    // Any phone with this token confirms a removal, so cancels must be handled on the phone paired with that watch.
+    const where = cancel.length
+      ? "그 운동을 예약한 Apple Watch와 페어링된 iPhone에서 앱을 열어 주세요."
+      : "iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 있는 iPhone에서 앱을 열어 주세요.";
+    return `워치로 ${what}가 있지만 이 iPhone에서는 처리할 수 없습니다. ${where}`;
   }
   const access = await PtWatch.requestAuthorization();
   if (access !== "authorized") {
@@ -74,12 +78,18 @@ export default function App() {
 
   // One run at a time: launch and "지금 동기화" can overlap, and two runs would schedule the same pending list twice.
   const watchBusy = useRef(false);
+  // Bumped when the token is saved or forgotten, so a run still using the old token can't show its (401) result.
+  const tokenGen = useRef(0);
   const runWatch = async (token) => {
     if (watchBusy.current) return;
     watchBusy.current = true;
-    try { setWatchStatus(await syncWatch(token)); } catch (e) { setWatchStatus(`워치 예약 실패: ${e.message}`); }
+    const gen = tokenGen.current;
+    let line;
+    try { line = await syncWatch(token); } catch (e) { line = `워치 예약 실패: ${e.message}`; }
     finally { watchBusy.current = false; }
+    if (gen === tokenGen.current) setWatchStatus(line);
   };
+  const resetWatch = () => { tokenGen.current += 1; setWatchStatus(""); };
 
   useEffect(() => {
     // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no single token).
@@ -108,10 +118,13 @@ export default function App() {
     setDraft("");
     setHint(tokenHint(token));
     setStatus("토큰을 저장했습니다.");
+    resetWatch();
+    runWatch(token);
   };
 
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
+    resetWatch();
     setHint("");
     setStatus("이 기기에서 토큰을 지웠습니다. 서버의 토큰까지 끊으려면 채팅에서 link_health로 새 토큰을 받으세요(이전 토큰은 그때 폐기됩니다).");
   };

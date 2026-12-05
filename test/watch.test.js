@@ -348,3 +348,43 @@ test("validate: null optional fields are treated as omitted", () => {
   assert.deepEqual(r.value, { target: "apple_watch", sport: "running", location: "outdoor", title: "400m 인터벌", date: day(1, NOW),
     blocks: [{ repeat: 1, steps: [{ purpose: "work", goal: { type: "open" } }] }] });
 });
+
+// Codex review of f05103d: the published schema must accept the same nulls the validator treats as omitted.
+// Minimal JSON Schema check (type incl. arrays of types, enum, properties, required, items, min/max) — no dependency.
+const schemaErrors = (s, x, path = "$") => {
+  const types = [].concat(s.type ?? []);
+  const kind = x === null ? "null" : Array.isArray(x) ? "array" : Number.isInteger(x) ? "integer" : typeof x;
+  if (types.length && !types.includes(kind) && !(kind === "integer" && types.includes("number"))) return [`${path}: ${kind}`];
+  if (s.enum && !s.enum.includes(x)) return [`${path}: enum`];
+  if (x === null) return [];
+  const errs = [];
+  if (typeof x === "number" && ((s.minimum != null && x < s.minimum) || (s.maximum != null && x > s.maximum))) errs.push(`${path}: range`);
+  if (kind === "object") {
+    for (const k of s.required ?? []) if (!(k in x)) errs.push(`${path}.${k}: required`);
+    for (const [k, sub] of Object.entries(s.properties ?? {})) if (k in x) errs.push(...schemaErrors(sub, x[k], `${path}.${k}`));
+  }
+  if (kind === "array" && s.items) x.forEach((it, i) => errs.push(...schemaErrors(s.items, it, `${path}[${i}]`)));
+  return errs;
+};
+
+test("send_workout_to_watch schema: accepts the nulls the validator treats as omitted, still rejects null required fields", async () => {
+  const { TOOLS } = await import("../src/mcp/tools.js");
+  const schema = TOOLS.find((t) => t.name === "send_workout_to_watch").inputSchema;
+  const withNulls = intervals({ date: day(1, NOW), target: null, location: null, time: null, warmup: null, cooldown: null,
+    blocks: [{ repeat: null, steps: [{ purpose: "work", goal: null, alert: null }] }] });
+  assert.deepEqual(schemaErrors(schema, withNulls), []);
+  assert.equal(v(withNulls).ok, true);
+  assert.deepEqual(schemaErrors(schema, intervals({ date: day(1, NOW) })), []);
+  for (const bad of [{ sport: null }, { title: null }, { blocks: [{ steps: [{ purpose: null }] }] }, { blocks: [{ steps: null }] }]) {
+    const x = intervals({ date: day(1, NOW), ...bad });
+    assert.notDeepEqual(schemaErrors(schema, x), [], JSON.stringify(bad));
+    assert.equal(v(x).ok, false, JSON.stringify(bad));
+  }
+});
+
+// Codex review of f05103d: with one token on two iPhones, any phone confirms a removal, so the user must open the app
+// on the iPhone paired with the watch the workout was scheduled on.
+test("cancel guidance names the iPhone paired with the watch that has the workout", async () => {
+  const { TOOLS } = await import("../src/mcp/tools.js");
+  assert.match(TOOLS.find((t) => t.name === "cancel_watch_workout").description, /paired with the Apple Watch the workout was scheduled on/);
+});
