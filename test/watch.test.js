@@ -249,6 +249,7 @@ test("send_workout_to_watch schema shares the validator's limits", async () => {
 
 // --- cancel (#64, user decision 2026-12-05: cancel only, as a destructive dedicated tool) ---
 const cancel = (db, args, userId = "u1", scopes = ALL) => mcp(db, "tools/call", { name: "cancel_watch_workout", arguments: args }, userId, scopes);
+const pick = (o, ...k) => Object.fromEntries(k.map((x) => [x, o[x]]));
 const statusOf = (db, id) => db.s.prepare("SELECT status FROM watch_workouts WHERE id = ?").get(id).status;
 
 test("cancel_watch_workout: destructive dedicated tool, not a feature", async () => {
@@ -262,7 +263,7 @@ test("cancel: a pending workout is no longer handed out; the app confirms it is 
   const db = setup();
   const t1 = await token(db, "u1");
   const a = ok(await feature(db, "send_workout_to_watch", intervals()));
-  assert.deepEqual(ok(await cancel(db, { id: a.id })), { id: a.id, status: "canceling" });
+  assert.deepEqual(pick(ok(await cancel(db, { id: a.id })), "id", "status"), { id: a.id, status: "canceling" });
   assert.deepEqual((await get(db, t1)).json, { workouts: [], cancel: [a.id] });
   assert.deepEqual((await ack(db, t1, { canceled: [a.id] })).json, { ok: true, updated: 1 });
   assert.equal(ok(await feature(db, "get_watch_workouts", {}))[0].status, "canceled");
@@ -284,7 +285,7 @@ test("cancel: an expired (date passed while pending) workout can be canceled too
   const db = setup();
   db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES ('u1', 'apple_watch', '2020-01-01', 'old', '{}', 'x')").run();
   const id = db.s.prepare("SELECT id FROM watch_workouts").get().id;
-  assert.deepEqual(ok(await cancel(db, { id })), { id, status: "canceling" });
+  assert.deepEqual(pick(ok(await cancel(db, { id })), "id", "status"), { id, status: "canceling" });
 });
 
 test("cancel: a scheduled workout becomes canceling; the app removes it from the watch and acks canceled", async () => {
@@ -292,7 +293,7 @@ test("cancel: a scheduled workout becomes canceling; the app removes it from the
   const t1 = await token(db, "u1");
   const a = ok(await feature(db, "send_workout_to_watch", intervals()));
   await ack(db, t1, { results: [{ id: a.id, ok: true }] });
-  assert.deepEqual(ok(await cancel(db, { id: a.id })), { id: a.id, status: "canceling" });
+  assert.deepEqual(pick(ok(await cancel(db, { id: a.id })), "id", "status"), { id: a.id, status: "canceling" });
   assert.deepEqual((await get(db, t1)).json.cancel, [a.id]);
   assert.deepEqual((await ack(db, t1, { canceled: [a.id] })).json, { ok: true, updated: 1 });
   assert.equal(statusOf(db, a.id), "canceled");
@@ -338,4 +339,62 @@ test("ack: canceled ids only change this user's canceling rows; validation", asy
   assert.equal((await ack(db, t1, {})).json.error, "invalid_results");
   assert.equal((await ack(db, t1, { canceled: [] })).json.error, "invalid_canceled");
   assert.equal((await ack(db, t1, { canceled: ["1"] })).json.error, "invalid_canceled");
+});
+
+// Follow-up to the review of 1404b2e null counts as omitted for every optional field, as models send it.
+test("validate: null optional fields are treated as omitted", () => {
+  const r = v(intervals({ date: day(1, NOW), target: null, location: null, time: null, warmup: null, cooldown: null,
+    blocks: [{ repeat: null, steps: [{ purpose: "work", goal: null, alert: null }] }] }));
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.value, { target: "apple_watch", sport: "running", location: "outdoor", title: "400m 인터벌", date: day(1, NOW),
+    blocks: [{ repeat: 1, steps: [{ purpose: "work", goal: { type: "open" } }] }] });
+});
+
+// Codex review of f05103d: the published schema must accept the same nulls the validator treats as omitted.
+// Minimal JSON Schema check (type incl. arrays of types, enum, properties, required, items, min/max) — no dependency.
+const schemaErrors = (s, x, path = "$") => {
+  const types = [].concat(s.type ?? []);
+  const kind = x === null ? "null" : Array.isArray(x) ? "array" : Number.isInteger(x) ? "integer" : typeof x;
+  if (types.length && !types.includes(kind) && !(kind === "integer" && types.includes("number"))) return [`${path}: ${kind}`];
+  if (s.enum && !s.enum.includes(x)) return [`${path}: enum`];
+  if (x === null) return [];
+  const errs = [];
+  if (typeof x === "number" && ((s.minimum != null && x < s.minimum) || (s.maximum != null && x > s.maximum))) errs.push(`${path}: range`);
+  if (kind === "object") {
+    for (const k of s.required ?? []) if (!(k in x)) errs.push(`${path}.${k}: required`);
+    for (const [k, sub] of Object.entries(s.properties ?? {})) if (k in x) errs.push(...schemaErrors(sub, x[k], `${path}.${k}`));
+  }
+  if (kind === "array" && s.items) x.forEach((it, i) => errs.push(...schemaErrors(s.items, it, `${path}[${i}]`)));
+  return errs;
+};
+
+test("send_workout_to_watch schema: accepts the nulls the validator treats as omitted, still rejects null required fields", async () => {
+  const { TOOLS } = await import("../src/mcp/tools.js");
+  const schema = TOOLS.find((t) => t.name === "send_workout_to_watch").inputSchema;
+  const withNulls = intervals({ date: day(1, NOW), target: null, location: null, time: null, warmup: null, cooldown: null,
+    blocks: [{ repeat: null, steps: [{ purpose: "work", goal: null, alert: null }] }] });
+  assert.deepEqual(schemaErrors(schema, withNulls), []);
+  assert.equal(v(withNulls).ok, true);
+  assert.deepEqual(schemaErrors(schema, intervals({ date: day(1, NOW) })), []);
+  for (const bad of [{ sport: null }, { title: null }, { blocks: [{ steps: [{ purpose: null }] }] }, { blocks: [{ steps: null }] }]) {
+    const x = intervals({ date: day(1, NOW), ...bad });
+    assert.notDeepEqual(schemaErrors(schema, x), [], JSON.stringify(bad));
+    assert.equal(v(x).ok, false, JSON.stringify(bad));
+  }
+});
+
+// Codex review of f05103d: with one token on two iPhones, any phone confirms a removal, so the user must open the app
+// on the iPhone paired with the watch the workout was scheduled on.
+test("cancel guidance names the iPhone paired with the watch that has the workout", async () => {
+  const { TOOLS } = await import("../src/mcp/tools.js");
+  const d = TOOLS.find((t) => t.name === "cancel_watch_workout").description;
+  assert.match(d, /paired with the Apple Watch the workout was scheduled on/);
+  assert.match(d, /never scheduled/); // review of 6d6c9f7: any supported iPhone can confirm one that never reached a watch
+  assert.match(d, /stays canceling/); // and only unsupported iPhones leave it canceling
+  // Review of e57ea34: clients with a cached description still get the guidance, in the success response.
+  const db = setup();
+  const { id } = ok(await feature(db, "send_workout_to_watch", intervals({ date: day(1) })));
+  const r = ok(await cancel(db, { id }));
+  assert.equal(r.status, "canceling");
+  assert.match(r.next, /paired with the Apple Watch/);
 });
