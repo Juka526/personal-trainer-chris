@@ -23,7 +23,7 @@ const MESSAGES = {
   no_rest_7d: "7일 연속 운동했어요. 회복을 위해 하루는 쉬거나 아주 가볍게 하세요.",
   inactive_7d: "마지막 운동 뒤 7일 이상 지났어요. 짧은 운동으로 다시 시작해 보세요.",
   short_sleep: "최근 평균 수면이 6시간 미만이에요. 수면이 부족한 날은 고강도 운동을 줄이세요.",
-  strength_progress: "최근 2주 추정 1RM이 그 전 2주보다 올랐어요.",
+  strength_progress: "최근 2주 추정 1RM(맨몸 운동은 최고 횟수)이 그 전 2주보다 올랐어요.",
   weight_off_goal: "최근 2주 체중 변화가 목표와 반대 방향이에요. 식사량을 점검해 보세요.",
   low_protein: "기록한 식사 기준으로 단백질이 목표의 80%에 못 미쳐요. 빠뜨린 끼니가 있다면 기록해 주세요.",
 };
@@ -42,26 +42,34 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
   const first = [...workouts.map((w) => w.date), ...(first_workout_date ? [first_workout_date] : [])]
     .filter((d) => age(today, d) >= 0).sort()[0] ?? null;
   const history = first !== null && age(today, first) >= 27;
-  const acwr = history && weekly > 0 ? round2(last7 / weekly) : null;
+  // classify on the raw ratio (1.504 is a spike); only the shown value is rounded
+  const ratio = history && weekly > 0 ? last7 / weekly : null;
+  const acwr = ratio === null ? null : round2(ratio);
   const byType = new Map();
   for (const w of w7) {
     const t = byType.get(w.type) ?? { type: w.type, minutes: 0, count: 0 };
     t.minutes += w.duration_min ?? 0; t.count += 1; byType.set(w.type, t);
   }
   const load = {
-    last_7d_min: last7, weekly_avg_28d_min: round1(weekly), acwr, flag: acwrFlag(acwr), sessions_7d: w7.length,
+    last_7d_min: last7, weekly_avg_28d_min: round1(weekly), acwr, flag: acwrFlag(ratio), sessions_7d: w7.length, sessions_28d: w28.length,
     by_type_7d: [...byType.values()].sort((a, b) => b.minutes - a.minutes),
   };
 
   // --- strength: best e1RM (or reps for bodyweight) in the last 14 days vs the 14 before, per exercise.
   const per = new Map();
   const bump = (x, k, v) => { x[k] = Math.max(x[k] ?? 0, v); };
+  // A row is one set row {weight_kg, reps, sets} or one pre-aggregated date x exercise {best_e1rm, best_reps, volume_kg}
+  // (the tool aggregates in SQL so a busy month never hits the row cap).
+  const agg = (s) => s.best_e1rm !== undefined || s.best_reps !== undefined;
   for (const s of sets) {
     const a = age(today, s.date);
     if (a < 0 || a > 27) continue;
     const x = per.get(s.exercise) ?? { exercise: s.exercise, last_date: s.date };
     const when = a <= 13 ? "recent" : "prev";
-    if (s.weight_kg === 0) bump(x, `${when}_reps`, s.reps);
+    if (agg(s)) {
+      if (s.best_e1rm != null) bump(x, `${when}_e1rm`, s.best_e1rm);
+      if (s.best_reps != null) bump(x, `${when}_reps`, s.best_reps);
+    } else if (s.weight_kg === 0) bump(x, `${when}_reps`, s.reps);
     else bump(x, `${when}_e1rm`, e1rm(s.weight_kg, s.reps));
     if (s.date > x.last_date) x.last_date = s.date;
     per.set(s.exercise, x);
@@ -73,7 +81,7 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
     : { exercise: x.exercise, best_e1rm_14d: r1(x.recent_e1rm), best_e1rm_prev_14d: r1(x.prev_e1rm),
         change_pct: x.recent_e1rm !== undefined && x.prev_e1rm ? round1((x.recent_e1rm / x.prev_e1rm - 1) * 100) : null, last_date: x.last_date }))
     .sort((a, b) => b.last_date.localeCompare(a.last_date) || a.exercise.localeCompare(b.exercise));
-  const vol = (from, to) => sets.filter((s) => within(today, s.date, from, to)).reduce((t, s) => t + s.weight_kg * s.reps * (s.sets ?? 1), 0);
+  const vol = (from, to) => sets.filter((s) => within(today, s.date, from, to)).reduce((t, s) => t + (agg(s) ? s.volume_kg ?? 0 : s.weight_kg * s.reps * (s.sets ?? 1)), 0);
   const strength = { volume_7d_kg: round1(vol(0, 6)), volume_prev_7d_kg: round1(vol(7, 13)), exercises };
 
   // --- recovery
@@ -97,8 +105,10 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
     weekly_rate_pct: span >= 7 ? round1(((change14 / span) * 7 / latest) * 100) : null };
   // finished days only: today's meals so far would pull the average down
   const m7 = meals.filter((m) => within(today, m.date, 1, 7));
-  const mavg = (k) => (m7.length ? round1(m7.reduce((t, m) => t + (m[k] ?? 0), 0) / m7.length) : null);
-  const nutrition = { days_logged_7d: m7.length, avg_kcal: mavg("kcal"), avg_protein_g: mavg("protein_g"),
+  // protein only over days whose meals all carry it: a missing value is unknown, not 0 g
+  const p7 = m7.filter((m) => m.protein_g != null);
+  const mavg = (ms, k) => (ms.length ? round1(ms.reduce((t, m) => t + (m[k] ?? 0), 0) / ms.length) : null);
+  const nutrition = { days_logged_7d: m7.length, protein_days_7d: p7.length, avg_kcal: mavg(m7, "kcal"), avg_protein_g: mavg(p7, "protein_g"),
     target_kcal: target?.kcal ?? null, target_protein_g: target?.protein_g ?? null };
 
   // --- signals
@@ -112,7 +122,7 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
   if (exercises.some(liftUp)) sig.push("strength_progress");
   const dw = body.weight_change_14d_kg;
   if (dw !== null && span >= 7 && ((goal === "cut" && dw >= 0.5) || (goal === "bulk" && dw <= -0.5))) sig.push("weight_off_goal");
-  if (nutrition.days_logged_7d >= 3 && nutrition.target_protein_g && nutrition.avg_protein_g < 0.8 * nutrition.target_protein_g) sig.push("low_protein");
+  if (nutrition.protein_days_7d >= 3 && nutrition.target_protein_g && nutrition.avg_protein_g < 0.8 * nutrition.target_protein_g) sig.push("low_protein");
 
   return {
     date: today, load, strength, recovery, body, nutrition,

@@ -4,7 +4,7 @@ import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
-import { coachingStatus } from "./coaching.js";
+import { coachingStatus, E1RM_MAX_REPS } from "./coaching.js";
 import { COACH_IDS, pickCoach, coachReport } from "./coaches.js";
 import { routineState } from "./routine.js";
 
@@ -178,10 +178,20 @@ async function loadRoutine(db, userId, today) {
   const from = new Date(Date.parse(today + "T00:00:00Z") - ROUTINE_LOOKBACK_DAYS * 86400000).toISOString().slice(0, 10);
   // the newest rows, oldest first
   const { results: rows } = await db.prepare(
-    `SELECT date, exercise, weight_kg, reps, sets FROM (SELECT id, date, exercise, weight_kg, reps, sets FROM strength_sets
+    `SELECT date, exercise, weight_kg, reps, sets, routine_id, routine_day FROM (SELECT * FROM strength_sets
      WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT ?) ORDER BY date, id`,
   ).bind(userId, from, today, MAX_ROWS).all();
-  return { id: cur.id, name: routine.name, created_at: cur.created_at, ...routineState(routine, rows, today) };
+  // Prefill: each routine exercise's rows from the last date it was done, with no window, so an exercise done long ago
+  // isn't shown as new. Names compare without spaces and case, as in routine.js.
+  const keys = [...new Set(routine.days.flatMap((d) => d.exercises.map((e) => e.exercise.replace(/\s+/g, "").toLowerCase())))];
+  const norm = "REPLACE(LOWER(exercise), ' ', '')";
+  const { results: lastRows } = await db.prepare(
+    `SELECT s.date, s.exercise, s.weight_kg, s.reps, s.sets FROM strength_sets s
+     JOIN (SELECT ${norm} AS k, MAX(date) AS d FROM strength_sets WHERE user_id = ?1 AND date <= ?2 AND ${norm} IN (SELECT value FROM json_each(?3)) GROUP BY k) m
+       ON REPLACE(LOWER(s.exercise), ' ', '') = m.k AND s.date = m.d
+     WHERE s.user_id = ?1 ORDER BY s.date, s.id LIMIT ?4`,
+  ).bind(userId, today, JSON.stringify(keys), MAX_ROWS).all();
+  return { id: cur.id, name: routine.name, created_at: cur.created_at, ...routineState(routine, rows, today, { routineId: cur.id, lastRows }) };
 }
 
 async function weightPoints(db, userId, from, to) {
@@ -731,7 +741,7 @@ export const TOOLS = [
     expose: "feature",
     summary: "the user's own routine, the day that is up next, and each day prefilled from last time",
     description:
-      "Self-trainer (#98): the user's current routine or null. today.index is the day that is up (the one after the newest session that matches a day; done_today when today's sets already match it), and each day's entries are what they did the last time for each exercise (target: true = never done, the routine's own numbers). Use it to answer '오늘 뭐 할 차례야?' and to continue their routine as it is.",
+      "Self-trainer (#98): the user's current routine or null. today.index is the day that is up (the one after the newest session that matches a day; done_today when today's sets already match it), and each day's entries are what they did the last time for each exercise (target: true = never done, the routine's own numbers). today.uncertain: two days share the same exercises and the last session wasn't saved from the card, so ask which day they did. Use it to answer '오늘 뭐 할 차례야?' and to continue their routine as it is.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(_args, { env, userId }) {
@@ -804,6 +814,11 @@ export const TOOLS = [
             required: ["exercise", "weight_kg", "reps"],
           },
         },
+        routine: {
+          type: "object", description: "Only from the workout card: the routine id and 0-based day it followed (#98). Omit in chat.",
+          properties: { id: { type: "integer", minimum: 1 }, day: { type: "integer", minimum: 0, maximum: MAX_ROUTINE_DAYS - 1 } },
+          required: ["id", "day"],
+        },
       },
       required: ["date", "entries"],
     },
@@ -816,8 +831,9 @@ export const TOOLS = [
       const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM strength_sets WHERE user_id = ? AND created_at > ?")
         .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
       if (recent.n + v.value.entries.length > SET_ROWS_PER_DAY) return text("rate_limited", true);
-      const insert = env.DB.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
-      await env.DB.batch(v.value.entries.map((e) => insert.bind(userId, v.value.date, e.exercise, e.weight_kg, e.reps, e.sets, now.toISOString())));
+      const insert = env.DB.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at, routine_id, routine_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      const rt = v.value.routine ?? { id: null, day: null };
+      await env.DB.batch(v.value.entries.map((e) => insert.bind(userId, v.value.date, e.exercise, e.weight_kg, e.reps, e.sets, now.toISOString(), rt.id, rt.day)));
       return json({ saved: v.value.entries.length, date: v.value.date, say: saySets(v.value.entries) });
     },
   },
@@ -873,10 +889,13 @@ export const TOOLS = [
          FROM workouts WHERE user_id = ? AND date(start_at, '+9 hours') >= ? ORDER BY start_at`,
       ).bind(userId, from).all();
       const { results: sets } = await db.prepare(
-        // one row per date, exercise, weight and reps (sets summed) keeps 28 days well under the cap
-        `SELECT date, exercise, weight_kg, reps, SUM(sets) AS sets FROM strength_sets WHERE user_id = ? AND date >= ?
-         GROUP BY date, exercise, weight_kg, reps ORDER BY date DESC LIMIT ?`,
-      ).bind(userId, from, MAX_ROWS).all();
+        // Aggregated per date and exercise in SQL (best e1RM with the same 12-rep cap as e1rm(), best bodyweight reps,
+        // volume), so no row cap can cut the comparison window: at most 28 days x the day's distinct exercises.
+        `SELECT date, exercise,
+           MAX(CASE WHEN weight_kg > 0 THEN CASE WHEN reps = 1 THEN weight_kg ELSE weight_kg * (1 + MIN(reps, ?3) / 30.0) END END) AS best_e1rm,
+           MAX(CASE WHEN weight_kg = 0 THEN reps END) AS best_reps, SUM(weight_kg * reps * sets) AS volume_kg
+         FROM strength_sets WHERE user_id = ?1 AND date >= ?2 AND date <= ?4 GROUP BY date, exercise`,
+      ).bind(userId, from, E1RM_MAX_REPS, today).all();
       // The last session may be older than the window: needed for days_since_last_session.
       const last = await db.prepare(
         `SELECT MAX(d) AS d FROM (SELECT MAX(date(start_at, '+9 hours')) AS d FROM workouts WHERE user_id = ?1 AND date(start_at, '+9 hours') <= ?2
@@ -888,7 +907,8 @@ export const TOOLS = [
       const { results: sleep } = await db.prepare("SELECT date, sleep_hours FROM health_daily WHERE user_id = ? AND date >= ? AND sleep_hours IS NOT NULL")
         .bind(userId, from).all();
       const { results: meals } = await db.prepare(
-        "SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM meal_logs WHERE user_id = ? AND date >= ? GROUP BY date",
+        // protein only when every meal of the day has it; otherwise unknown (null), not a low total
+        "SELECT date, SUM(kcal) AS kcal, CASE WHEN COUNT(protein_g) = COUNT(*) THEN SUM(protein_g) END AS protein_g FROM meal_logs WHERE user_id = ? AND date >= ? GROUP BY date",
       ).bind(userId, from).all();
       const weights = await weightPoints(db, userId, from, today);
       const saved = (await db.prepare("SELECT goal FROM profiles WHERE user_id = ?").bind(userId).first())?.goal ?? null;

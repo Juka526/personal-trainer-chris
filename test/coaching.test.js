@@ -186,3 +186,59 @@ test("nutrition messages say they are based on logged meals", () => {
   const s = coachingStatus({ ...empty, meals, target: { kcal: 2000, protein_g: 140 } });
   assert.match(s.signals.find((x) => x.code === "low_protein").message, /기록한 식사 기준/);
 });
+
+// --- review of 35f7aed ---
+test("the load flag uses the raw ratio; only the shown acwr is rounded", () => {
+  // 21 earlier days: 624 min, last 7 days: 376 -> 376 / 250 = 1.504 -> spike, shown as 1.5
+  const workouts = [run(ago(27), 312), run(ago(20), 312), run(ago(1), 376)];
+  const s = coachingStatus({ ...empty, workouts });
+  assert.equal(s.load.acwr, 1.5);
+  assert.equal(s.load.flag, "spike");
+});
+
+test("sets may come pre-aggregated per date and exercise (best_e1rm, best_reps, volume_kg)", () => {
+  const sets = [{ date: ago(20), exercise: "스쿼트", best_e1rm: 116.7, best_reps: null, volume_kg: 500 },
+    { date: ago(1), exercise: "스쿼트", best_e1rm: 105, best_reps: null, volume_kg: 450 },
+    { date: ago(1), exercise: "턱걸이", best_e1rm: null, best_reps: 10, volume_kg: 0 }];
+  const s = coachingStatus({ ...empty, sets });
+  assert.equal(s.strength.exercises.find((x) => x.exercise === "스쿼트").change_pct, -10);
+  assert.equal(s.strength.volume_7d_kg, 450);
+  assert.equal(s.strength.exercises.find((x) => x.exercise === "턱걸이").best_reps_14d, 10);
+  assert.equal(s.recovery.days_since_last_session, 1);
+});
+
+test("protein: days without protein data don't count as 0 g", () => {
+  const meals = [1, 2, 3].map((d) => ({ date: ago(d), kcal: 2000, protein_g: null }));
+  const s = coachingStatus({ ...empty, meals, target: { kcal: 2000, protein_g: 140 } });
+  assert.equal(s.nutrition.avg_protein_g, null);
+  assert.equal(s.nutrition.protein_days_7d, 0);
+  assert.ok(!codes(s).includes("low_protein"));
+  assert.equal(s.nutrition.avg_kcal, 2000);
+});
+
+test("strength_progress names reps for bodyweight lifts", () => {
+  const sets = [{ date: ago(20), exercise: "턱걸이", weight_kg: 0, reps: 8, sets: 3 }, { date: ago(2), exercise: "턱걸이", weight_kg: 0, reps: 10, sets: 3 }];
+  assert.match(coachingStatus({ ...empty, sets }).signals.find((x) => x.code === "strength_progress").message, /횟수/);
+});
+
+test("get_coaching_status compares the full 28 days even with many distinct sets a day", async () => {
+  const db = d1();
+  db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES ('u1', 'google', 's', 'x')").run();
+  const day = (n) => new Date(Date.now() + 9 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+  const ins = db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES ('u1', ?, ?, ?, ?, 1, 'x')");
+  ins.run(day(20), "스쿼트", 100, 5);
+  ins.run(day(1), "스쿼트", 90, 5);
+  for (let n = 0; n < 14; n++) for (let k = 0; k < 75; k++) ins.run(day(n), "컬", 10 + k, 8);
+  const s = await call(db, "u1");
+  assert.equal(s.strength.exercises.find((x) => x.exercise === "스쿼트").change_pct, -10);
+});
+
+test("no-protein meals through the tool: avg_protein_g is null", async () => {
+  const db = d1();
+  db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES ('u1', 'google', 's', 'x')").run();
+  const day = (n) => new Date(Date.now() + 9 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+  for (const n of [1, 2, 3]) db.s.prepare("INSERT INTO meal_logs (user_id, date, meal_type, food_name, amount, unit, kcal, source, source_url, created_at) VALUES ('u1', ?, 'lunch', 'm', 1, 'g', 2000, 'web', 'https://e.x', 'x')").run(day(n));
+  const s = await call(db, "u1");
+  assert.equal(s.nutrition.avg_protein_g, null);
+  assert.equal(s.nutrition.avg_kcal, 2000);
+});

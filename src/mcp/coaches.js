@@ -100,7 +100,7 @@ export function coachSignals(status, coach) {
     if (comparable.length && !comparable.some(liftUp)) out.push("strength_stall");
   }
   if (coach.id === "maintain") {
-    if (status.load.weekly_avg_28d_min > 0 && status.load.last_7d_min < 150) out.push("below_150min");
+    if (status.load.sessions_28d > 0 && status.load.last_7d_min < 150) out.push("below_150min");
     if (status.body.weight_change_14d_kg !== null && status.body.weight_span_days >= 7 && Math.abs(status.body.weight_change_14d_kg) >= 1.5) out.push("weight_drift");
   }
   return out.map((code) => ({ code, message: MESSAGES[code] }));

@@ -307,7 +307,8 @@ function renderRoutine() {
     box.append(b);
   });
   const t = routine.today;
-  $("#rnote").textContent = day === t.index ? (t.done_today ? "오늘 이미 한 루틴이에요" : "다음 차례예요 · 지난번 기록으로 채웠어요") : "고른 날로 바꿨어요";
+  $("#rnote").textContent = day !== t.index ? "고른 날로 바꿨어요" : t.uncertain ? "지난번에 어느 날을 했는지 확실하지 않아요 · 오늘 할 날을 확인해 주세요"
+    : t.done_today ? "오늘 이미 한 루틴이에요" : "다음 차례예요 · 지난번 기록으로 채웠어요";
   $("#start").textContent = routine.days[day].name + " 시작";
 }
 $("#rsave").onclick = async () => {
@@ -336,7 +337,7 @@ const CHECK = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" strok
 const kg = (w) => (w ? fmt(w, w % 1 ? 1 : 0) + "kg" : "맨몸");
 // The set table: one row per set, each with its own weight and reps. The steppers edit the selected row (the first
 // set not yet done, or the row tapped); the check marks a set done, starts the rest timer and moves to the next set.
-const selOf = (r) => (r.sel != null && r.sets[r.sel] ? r.sel : Math.max(0, r.sets.findIndex((x) => !x.done)));
+const selOf = (r) => (r.sel != null && r.sets[r.sel] ? r.sel : Math.max(0, r.sets.findIndex((x) => !x.done && !x.saved)));
 function renderList() {
   const list = $("#list"); list.innerHTML = "";
   rows.forEach((r) => {
@@ -353,11 +354,13 @@ function renderList() {
     for (const h of ["세트", "지난번", "이번", ""]) head.append(el("th", null, h));
     t.append(head);
     r.sets.forEach((x, k) => {
-      const tr = el("tr", (k === sel ? "sel " : "") + (x.done ? "done" : ""));
-      const ok = el("button", "check" + (x.done ? " on" : ""));
+      // saved: already stored by an earlier save; shown done, never sent again
+      const tr = el("tr", (k === sel ? "sel " : "") + (x.done || x.saved ? "done" : ""));
+      const ok = el("button", "check" + (x.done || x.saved ? " on" : ""));
       ok.type = "button"; ok.innerHTML = CHECK;
-      ok.setAttribute("aria-label", (k + 1) + "세트 " + (x.done ? "완료 취소" : "완료"));
-      ok.setAttribute("aria-pressed", String(x.done));
+      ok.disabled = !!x.saved;
+      ok.setAttribute("aria-label", (k + 1) + "세트 " + (x.saved ? "저장됨" : x.done ? "완료 취소" : "완료"));
+      ok.setAttribute("aria-pressed", String(x.done || !!x.saved));
       ok.onclick = (e) => {
         e.stopPropagation();
         x.done = !x.done;
@@ -393,7 +396,7 @@ function startRest() {
 }
 $("#start").onclick = () => show("workout");
 $("#back").onclick = () => { renderRoutine(); show("summary"); };
-$("#alldone").onclick = () => { rows.forEach((r) => r.sets.forEach((x) => { x.done = true; })); commit(); };
+$("#alldone").onclick = () => { markAllDone(rows); commit(); };
 $("#addform").onsubmit = (e) => {
   e.preventDefault();
   const name = $("#newname").value.trim();
@@ -409,6 +412,8 @@ $("#save").onclick = async () => {
   if (saving) return;
   const batches = saveBatches(seoulToday(), rows, LIMITS.entries, LIMITS.sets[1]);
   if (!batches.length) return;
+  // #98: the routine day this table follows, so the next day is known even when days share exercises
+  if (routine && day >= 0) for (const b of batches) b.args.routine = { id: routine.id, day };
   saving = true;
   $("#save").disabled = true;
   $("#status").textContent = "저장 중";
@@ -419,7 +424,7 @@ $("#save").onclick = async () => {
     for (const b of batches) {
       const r = await callTool("run_feature", { name: "log_sets", arguments: b.args });
       if (!r || r.isError) throw new Error((r && r.content && r.content[0] && r.content[0].text) || "error");
-      for (const [ri, si] of b.sets) rows[ri].sets[si].done = false;
+      for (const [ri, si] of b.sets) { const x = rows[ri].sets[si]; x.done = false; x.saved = true; }
       store.save();
       said.push((r.structuredContent && r.structuredContent.say) || saySets(b.args.entries));
     }
@@ -733,7 +738,11 @@ view.onResult = (d) => {
   const lu = $("#lifts"); lu.replaceChildren();
   for (const x of lifts) {
     const li = el("li"), v = el("span", "num" + (x.change_pct > 0 ? " good" : x.change_pct < 0 ? " bad" : ""));
-    v.textContent = fmt(x.best_e1rm_14d, 1) + "kg" + (x.change_pct == null ? "" : " · " + signed(x.change_pct, 1) + "%");
+    // bodyweight lifts: best reps and the change in reps
+    const bw = x.best_e1rm_14d == null && x.best_reps_14d != null, dr = bw && x.best_reps_prev_14d != null ? x.best_reps_14d - x.best_reps_prev_14d : null;
+    if (bw) v.className = "num" + (dr > 0 ? " good" : dr < 0 ? " bad" : "");
+    v.textContent = bw ? fmt(x.best_reps_14d) + "회" + (dr == null ? "" : " · " + signed(dr, 0) + "회")
+      : fmt(x.best_e1rm_14d, 1) + "kg" + (x.change_pct == null ? "" : " · " + signed(x.change_pct, 1) + "%");
     li.append(el("span", null, x.exercise), v); lu.append(li);
   }
   $("#liftsBox").hidden = !lifts.length;

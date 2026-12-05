@@ -174,3 +174,7 @@ test("bulk: bodyweight lifts count for progress and stall by best reps", () => {
   assert.ok(!codes(v).includes("strength_stall"));
   assert.ok(codes(v).includes("strength_progress"));
 });
+
+test("maintain: below_150min counts any workout row in 28 days, even one recorded as 0 minutes", () => {
+  assert.ok(codes(view({ ...base, goal: "maintain", workouts: [run(ago(3), 0)] })).includes("below_150min"));
+});

@@ -441,7 +441,7 @@ test("topLifts: the card's strength rows are the biggest moves first, then the r
     { exercise: "e", best_e1rm_14d: 70, change_pct: 5, last_date: "2026-11-30" },
   ];
   assert.deepEqual(topLifts(ex, 3).map((x) => x.exercise), ["b", "e", "a"]);
-  assert.deepEqual(topLifts(ex, 9).map((x) => x.exercise), ["b", "e", "a", "c"]);
+  assert.deepEqual(topLifts(ex, 9).map((x) => x.exercise), ["b", "e", "a", "c", "d"]);
   assert.deepEqual(topLifts(undefined, 3), []);
 });
 
@@ -469,4 +469,23 @@ test("coach card: signal levels don't reuse the global .good class, and an empty
   const html = UI_RESOURCES.get("ui://pt-chris/coach.html").html();
   assert.match(html, /"lv-" \+ s\.level/);
   assert.match(html, /코치 정보를 불러오지 못했어요/);
+});
+
+test("markAllDone skips sets already saved, so a retry after a partial save never resends them (review 35f7aed)", async () => {
+  const { markAllDone } = await import("../src/ui/logic.js");
+  const rows = [{ exercise: "a", sets: [{ weight_kg: 10, reps: 5, done: false, saved: true }, { weight_kg: 10, reps: 5, done: false }] }];
+  markAllDone(rows);
+  assert.deepEqual(rows[0].sets.map((x) => [x.done, !!x.saved]), [[false, true], [true, false]]);
+  assert.equal(saveBatches("2026-12-05", rows, 30)[0].args.entries[0].sets, 1);
+});
+
+test("today card: saved sets are marked saved, all-done uses markAllDone, and saves carry the routine day", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /\.saved = true/);
+  assert.match(html, /markAllDone\(rows\)/);
+  assert.match(html, /args\.routine = \{ id: routine\.id, day \}/);
+});
+
+test("coach card shows reps for bodyweight lifts", () => {
+  assert.match(UI_RESOURCES.get("ui://pt-chris/coach.html").html(), /best_reps_14d/);
 });

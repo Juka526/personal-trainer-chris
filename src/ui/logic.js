@@ -144,8 +144,17 @@ export function coachPrompt(coach) {
 }
 
 // #93 coach card: at most n weighted lifts, the biggest change first (either way), then those with no change yet.
+// Bodyweight lifts (best reps) count too: their move is the change in reps as a percent.
 export function topLifts(exercises, n) {
-  const w = (exercises || []).filter((x) => x.best_e1rm_14d != null || x.change_pct != null);
-  const moved = w.filter((x) => x.change_pct != null).sort((a, b) => Math.abs(b.change_pct) - Math.abs(a.change_pct));
-  return [...moved, ...w.filter((x) => x.change_pct == null)].slice(0, n);
+  const move = (x) => (x.change_pct != null ? x.change_pct
+    : x.best_reps_14d != null && x.best_reps_prev_14d ? ((x.best_reps_14d - x.best_reps_prev_14d) / x.best_reps_prev_14d) * 100 : null);
+  const w = (exercises || []).filter((x) => x.best_e1rm_14d != null || x.change_pct != null || x.best_reps_14d != null);
+  const moved = w.filter((x) => move(x) != null).sort((a, b) => Math.abs(move(b)) - Math.abs(move(a)));
+  return [...moved, ...w.filter((x) => move(x) == null)].slice(0, n);
+}
+
+// #98 "전부 완료": every set not yet saved is done; sets an earlier save already stored stay out of the next save.
+export function markAllDone(rows) {
+  for (const r of rows) for (const x of r.sets) if (!x.saved) x.done = true;
+  return rows;
 }

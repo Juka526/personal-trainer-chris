@@ -118,3 +118,48 @@ test("get_today carries the routine for the card and says which day is up; get_c
   const none = (await mcp(db, "tools/call", { name: "get_today", arguments: {} }, "u2", ["mcp:read"])).structuredContent;
   assert.equal(none.routine, null);
 });
+
+// --- review of 35f7aed ---
+const AA = { name: "A 고반복", exercises: [{ exercise: "스쿼트", sets: 3, reps: 10, weight_kg: 60 }, { exercise: "벤치프레스", sets: 3, reps: 10, weight_kg: 40 }] };
+const BB = { name: "B 저반복", exercises: [{ exercise: "스쿼트", sets: 5, reps: 5, weight_kg: 80 }, { exercise: "벤치프레스", sets: 5, reps: 5, weight_kg: 60 }] };
+const SAME = { name: "같은 종목", days: [AA, BB] };
+
+test("routineState: a session saved from the card with its routine day wins over matching by exercise", () => {
+  const rows = [{ ...row("2026-12-03", "스쿼트", 60, 10, 3), routine_id: 7, routine_day: 0 },
+    { ...row("2026-12-04", "스쿼트", 80, 5, 5), routine_id: 7, routine_day: 1 }];
+  assert.equal(routineState(SAME, rows, "2026-12-05", { routineId: 7 }).today.index, 0);
+  // a day recorded under an older routine is matched by exercise instead
+  const old = rows.map((r) => ({ ...r, routine_id: 3 }));
+  assert.equal(routineState(SAME, old, "2026-12-05", { routineId: 7 }).today.uncertain, true);
+});
+
+test("routineState: a tie between days without a recorded day is flagged uncertain", () => {
+  const s = routineState(SAME, [row("2026-12-04", "스쿼트", 80, 5, 5), row("2026-12-04", "벤치프레스", 60, 5, 5)], "2026-12-05");
+  assert.equal(s.today.uncertain, true);
+  assert.equal(routineState(R, [row("2026-12-03", "벤치프레스", 60, 10, 3)], "2026-12-05").today.uncertain, undefined);
+});
+
+test("routineState: prefill comes from each exercise's own last rows, however old", () => {
+  const last = [row("2026-05-01", "스쿼트", 150, 4, 1)];
+  const s = routineState(R, [], "2026-12-05", { lastRows: last });
+  assert.deepEqual(s.days[1].entries[0], { exercise: "스쿼트", weight_kg: 150, reps: 4, sets: 1 });
+});
+
+test("log_sets takes the routine day from the card; get_routine then goes to the next day even with the same exercises", async () => {
+  const db = setup();
+  const { id } = JSON.parse((await feature(db, "save_routine", SAME)).content[0].text);
+  const r = await feature(db, "log_sets", { date: seoul(2), routine: { id, day: 0 }, entries: [{ exercise: "스쿼트", weight_kg: 60, reps: 10, sets: 3 }] });
+  assert.equal(r.isError, undefined, r.content[0].text);
+  await feature(db, "log_sets", { date: seoul(1), routine: { id, day: 1 }, entries: [{ exercise: "스쿼트", weight_kg: 80, reps: 5, sets: 5 }] });
+  const got = JSON.parse((await feature(db, "get_routine", {}, "u1", ["mcp:read"])).content[0].text);
+  assert.equal(got.today.index, 0);
+  assert.equal((await feature(db, "log_sets", { date: seoul(0), routine: { id: "x", day: 0 }, entries: [{ exercise: "a", weight_kg: 0, reps: 1 }] })).content[0].text, "invalid_routine");
+});
+
+test("get_routine prefills an exercise last done long ago instead of calling it new", async () => {
+  const db = setup();
+  await feature(db, "save_routine", R);
+  db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES ('u1', ?, '스쿼트', 150, 4, 1, 'x')").run(seoul(300));
+  const got = JSON.parse((await feature(db, "get_routine", {}, "u1", ["mcp:read"])).content[0].text);
+  assert.deepEqual(got.days[1].entries[0], { exercise: "스쿼트", weight_kg: 150, reps: 4, sets: 1 });
+});

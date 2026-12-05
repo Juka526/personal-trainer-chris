@@ -199,6 +199,12 @@ export function validateSets(args, now = new Date()) {
     if (!intIn(...SET_LIMITS.sets)(sets)) return { ok: false, error: "invalid_sets" };
     value.push({ exercise: e.exercise.trim(), weight_kg: e.weight_kg, reps: e.reps, sets });
   }
+  // #98: the routine and day (0-based) the workout card followed, if any
+  if (args.routine != null) {
+    const r = args.routine;
+    if (!Number.isSafeInteger(r?.id) || r.id < 1 || !intIn(0, MAX_ROUTINE_DAYS - 1)(r.day)) return { ok: false, error: "invalid_routine" };
+    return { ok: true, value: { date: args.date, entries: value, routine: { id: r.id, day: r.day } } };
+  }
   return { ok: true, value: { date: args.date, entries: value } };
 }
 
