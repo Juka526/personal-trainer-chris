@@ -1,6 +1,6 @@
 ---
 name: fresh-review
-description: "Review a PR with a brand-new Claude that has never seen the work: new herdr tab, detached worktree at the PR head, adversarial read-only prompt, one verdict comment on the PR, then the tab and worktree are removed. Use for every review request in this repo (first review and every re-review after a push), instead of reviewing in a long-running tab. Says '리뷰 요청', 'PR #N 리뷰', 'fresh review'."
+description: "Review a PR with a brand-new reviewer that has never seen the work. Default: one `codex exec` run (codex.sh) sandboxed in a detached worktree with no network, verdict posted by the script. Fallback: a brand-new Claude in a new herdr tab, detached worktree at the PR head, adversarial read-only prompt, one verdict comment on the PR, then the tab and worktree are removed. Use for every review request in this repo (first review and every re-review after a push), instead of reviewing in a long-running tab. Says '리뷰 요청', 'PR #N 리뷰', 'fresh review'."
 ---
 
 # fresh-review
@@ -8,8 +8,20 @@ description: "Review a PR with a brand-new Claude that has never seen the work: 
 Run on each review request, from the `review-merge` tab (main checkout):
 
 ```bash
-.claude/skills/fresh-review/run.sh <pr>    # run_in_background; takes 5–45 min
+.claude/skills/fresh-review/codex.sh <pr>  # default: Codex reviewer; run_in_background
+.claude/skills/fresh-review/run.sh <pr>    # fallback when Codex is unavailable: new Claude tab; 5–45 min
 ```
+
+## Codex reviewer (`codex.sh`, default)
+- One `codex exec` run per request, in a detached worktree at the PR head (`.claude/worktrees/codex-review-<pr>-<sha7>`), removed when the script ends.
+- Sandbox `workspace-write`: Codex can run `npm test` but has **no network** and cannot write outside the worktree and temp. So it cannot comment, push, merge or deploy, whatever the PR says.
+- The script fetches the PR body, earlier comments, referenced issues and `origin/main`'s `standards-spec-review` into a temp folder for Codex to read, and posts Codex's final message as the comment: line 1 `<!-- fresh-review:<sha> -->` (added by the script), line 2 the verdict, a last line naming Codex.
+- Same output and merge contract as run.sh: exit 0 prints `SHA=`, the URL and the VERDICT line. Exit 1 = Codex gave no valid verdict line (nothing posted; the raw output path is printed). Exit 2 = setup failed or `codex exec` failed (not installed, not logged in).
+- `CODEX_REVIEW_DRY=1` prints the comment instead of posting it.
+- Uses the model and effort in `~/.codex/config.toml` (override with `-c` in the script if needed).
+- Known limit: `npm ci --ignore-scripts` still runs in the dispatcher's shell, and `npm test` runs PR code (inside Codex's sandbox). Fine for our own sessions' PRs, not for outside contributors.
+
+## Claude reviewer (`run.sh`, fallback)
 
 - **A new reviewer every time.** Each request gets its own run. A push after a review means a new head SHA, so the next run starts a new Claude. The reviewer has none of the author's or the merger's context, which is the point: a long-running tab drifts friendly. The dispatcher does not review.
 - **What the reviewer does** (prompt in `run.sh`): it runs unattended and never asks the user anything.
