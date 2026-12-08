@@ -1,9 +1,12 @@
-import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY, WATCH_RANGES, seoulYesterday } from "../lib/validate.js";
+import { validateBody, validateId, validateProfile, validateInquiry, validateHistoryQuery, validateFeatureArgs, INQUIRY_CATEGORIES, HISTORY_GROUPS, validatePlan, validatePlanQuery, PLAN_KINDS, MAX_PLAN_CHARS, MAX_PLAN_HISTORY, PLANS_PER_DAY, validateFoodQuery, MAX_FOOD_QUERY, MAX_FOOD_RESULTS, validateMeal, validateMealQuery, seoulDate, MEAL_TYPES, MAX_MEAL_ITEMS, MEAL_ROWS_PER_DAY, MAX_FOOD_NAME_CHARS, validateSets, validateSetQuery, validateSetDelete, validateCoachQuery, validateRoutine, MAX_ROUTINE_DAYS, MAX_ROUTINE_EXERCISES, MAX_ROUTINE_NAME, MAX_ROUTINE_DAY_NAME, ROUTINES_PER_DAY, MAX_SET_ENTRIES, SET_ROWS_PER_DAY, MAX_EXERCISE_CHARS, SET_LIMITS, validateWatchWorkout, validateWatchQuery, WATCH_TARGETS, WATCH_SPORTS, WATCH_LIMITS, WATCH_WORKOUTS_PER_DAY, WATCH_RANGES, seoulYesterday } from "../lib/validate.js";
 import { calcMacros, ACTIVITIES, GOALS } from "./macros.js";
 import { GUIDE } from "../ui/guide.js";
 import { newToken, sha256Hex } from "../lib/token.js";
 import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
+import { coachingStatus, E1RM_MAX_REPS } from "./coaching.js";
+import { COACH_IDS, pickCoach, coachReport } from "./coaches.js";
+import { routineState, exerciseKey, oldDayMap } from "./routine.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -169,6 +172,46 @@ async function mealStatus(db, userId, date) {
   try { t = calcMacros(m.input); } catch (e) { return { total, count: results.length, missing_target: [e.message] }; }
   const target = { kcal: t.kcal, protein_g: t.protein_g, carbs_g: t.carbs_g, fat_g: t.fat_g };
   return { total, count: results.length, target, remaining: Object.fromEntries(MACROS.map((k) => [k, round1(target[k] - total[k])])) };
+}
+
+// #98: the current routine with the day that is up and each day prefilled from the newest sets; null when none saved.
+const ROUTINE_LOOKBACK_DAYS = 180;
+async function loadRoutine(db, userId, today) {
+  const cur = await db.prepare("SELECT id, content, created_at FROM routines WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(userId).first();
+  if (!cur) return null;
+  const routine = JSON.parse(cur.content);
+  const from = new Date(Date.parse(today + "T00:00:00Z") - ROUTINE_LOOKBACK_DAYS * 86400000).toISOString().slice(0, 10);
+  // the newest rows, oldest first
+  const { results: rows } = await db.prepare(
+    `SELECT date, exercise, weight_kg, reps, sets, routine_id, routine_day FROM (SELECT * FROM strength_sets
+     WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC, id DESC LIMIT ?) ORDER BY date, id`,
+  ).bind(userId, from, today, MAX_ROWS).all();
+  // Prefill: each routine exercise's rows from the last date it was done, with no window, so an exercise done long ago
+  // isn't shown as new. The newest date per stored name comes from SQL; names are compared in JS with exerciseKey
+  // (SQL LOWER/REPLACE would miss non-ASCII case and other whitespace), then those dates' rows are read.
+  const keys = new Set(routine.days.flatMap((d) => d.exercises.map((e) => exerciseKey(e.exercise))));
+  const { results: names } = await db.prepare("SELECT exercise, MAX(date) AS d FROM strength_sets WHERE user_id = ? AND date <= ? GROUP BY exercise LIMIT ?")
+    .bind(userId, today, MAX_ROWS).all();
+  // ...and the newest before today, so a half-saved exercise today still shows the rest of last time's sets
+  const { results: before } = await db.prepare("SELECT exercise, MAX(date) AS d FROM strength_sets WHERE user_id = ? AND date < ? GROUP BY exercise LIMIT ?")
+    .bind(userId, today, MAX_ROWS).all();
+  const newest = new Map(), prev = new Map();
+  for (const n of names) { const k = exerciseKey(n.exercise); if (keys.has(k) && !(newest.get(k) >= n.d)) newest.set(k, n.d); }
+  for (const n of before) { const k = exerciseKey(n.exercise); if (keys.has(k) && !(prev.get(k) >= n.d)) prev.set(k, n.d); }
+  const pairs = [...names.filter((n) => newest.get(exerciseKey(n.exercise)) === n.d),
+    ...before.filter((n) => newest.get(exerciseKey(n.exercise)) === today && prev.get(exerciseKey(n.exercise)) === n.d)].map((n) => [n.exercise, n.d]);
+  const { results: lastRows } = pairs.length ? await db.prepare(
+    `SELECT s.date, s.exercise, s.weight_kg, s.reps, s.sets FROM strength_sets s
+     JOIN json_each(?2) j ON s.exercise = json_extract(j.value, '$[0]') AND s.date = json_extract(j.value, '$[1]')
+     WHERE s.user_id = ?1 ORDER BY s.date DESC, s.id DESC LIMIT ?3`,
+  ).bind(userId, JSON.stringify(pairs), MAX_ROWS).all() : { results: [] };
+  lastRows.reverse(); // newest kept under the cap, then oldest first
+  // Tags from earlier versions of the routine count when that version's day has the same name and exercises.
+  const tagged = [...new Set(rows.map((r) => r.routine_id).filter((id) => id != null && id !== cur.id))];
+  const { results: olds } = tagged.length ? await db.prepare("SELECT id, content FROM routines WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))")
+    .bind(userId, JSON.stringify(tagged)).all() : { results: [] };
+  const dayOf = oldDayMap(routine, cur.id, olds.map((o) => ({ id: o.id, days: JSON.parse(o.content).days })));
+  return { id: cur.id, name: routine.name, created_at: cur.created_at, ...routineState(routine, rows, today, { routineId: cur.id, lastRows, dayOf }) };
 }
 
 // Weights on the local dates from..to, one per date: chat measurement wins over a synced one on the same date.
@@ -664,12 +707,76 @@ export const TOOLS = [
     },
   },
   {
+    name: "save_routine",
+    scope: "mcp:write",
+    expose: "feature",
+    summary: "save the user's own workout routine (days of exercises) for the self-trainer",
+    description:
+      "Self-trainer (#98): save the routine the user already follows, e.g. '월 가슴·삼두, 수 하체, 금 등·이두'. Turn what they say into days in their order, each with exercises {exercise, sets, reps, weight_kg (0 or omitted = bodyweight)}; use exercise names already in get_set_history so last time's numbers carry over. Write their routine, not a new program, and confirm it back before saving. Each save adds a version; the newest is current. The workout card (get_today) then starts the day that is up, prefilled from last time.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", maxLength: MAX_ROUTINE_NAME, description: "e.g. 3분할" },
+        days: {
+          type: "array", minItems: 1, maxItems: MAX_ROUTINE_DAYS, description: "In the order the user rotates through them",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", maxLength: MAX_ROUTINE_DAY_NAME, description: "e.g. A 가슴·삼두" },
+              exercises: {
+                type: "array", minItems: 1, maxItems: MAX_ROUTINE_EXERCISES,
+                items: {
+                  type: "object",
+                  properties: {
+                    exercise: { type: "string", maxLength: MAX_EXERCISE_CHARS },
+                    sets: { type: "integer", minimum: SET_LIMITS.sets[0], maximum: SET_LIMITS.sets[1] },
+                    reps: { type: "integer", minimum: SET_LIMITS.reps[0], maximum: SET_LIMITS.reps[1] },
+                    weight_kg: { type: "number", minimum: SET_LIMITS.weight_kg[0], maximum: SET_LIMITS.weight_kg[1], description: "Starting weight; omit for bodyweight" },
+                  },
+                  required: ["exercise", "sets", "reps"],
+                },
+              },
+            },
+            required: ["name", "exercises"],
+          },
+        },
+      },
+      required: ["days"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateRoutine(args);
+      if (!v.ok) return text(v.error, true);
+      const now = new Date();
+      const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM routines WHERE user_id = ? AND created_at > ?")
+        .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
+      if (recent.n >= ROUTINES_PER_DAY) return text("rate_limited", true);
+      const created_at = now.toISOString();
+      const r = await env.DB.prepare("INSERT INTO routines (user_id, content, created_at) VALUES (?, ?, ?)")
+        .bind(userId, JSON.stringify(v.value), created_at).run();
+      return text(JSON.stringify({ id: r.meta.last_row_id, name: v.value.name, days: v.value.days.length, created_at }));
+    },
+  },
+  {
+    name: "get_routine",
+    scope: "mcp:read",
+    expose: "feature",
+    summary: "the user's own routine, the day that is up next, and each day prefilled from last time",
+    description:
+      "Self-trainer (#98): the user's current routine or null. today.index is the day that is up (the one after the newest session that matches a day; done_today when today's sets already match it), and each day's entries are what they did the last time for each exercise (target: true = never done, the routine's own numbers). today.uncertain: two days share the same exercises and the last session wasn't saved from the card, so ask which day they did. Use it to answer '오늘 뭐 할 차례야?' and to continue their routine as it is.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(_args, { env, userId }) {
+      return text(JSON.stringify(await loadRoutine(env.DB, userId, seoulDate(new Date()))));
+    },
+  },
+  {
     name: "get_today",
     ui: "today",
     scope: "mcp:read",
     // A direct tool (#53, user decision): answers "오늘 뭐 해?" in one call.
     description:
-      "Everything for today in one call, for '오늘 뭐 해?', '오늘 얼마나 먹었어?' or a daily check-in: today's local date (Korea), the current workout and diet plans, today's meals total vs the saved target and what remains (or missing_target), today's synced steps, the latest weight and the last 7 days of weights with the change, the last synced workout and the last logged strength sets. The plan is free text: decide today's session (e.g. A/B/C) from it and the last workout / sets dates. Prefer this over calling the separate history tools one by one.",
+      "Everything for today in one call, for '오늘 뭐 해?', '오늘 얼마나 먹었어?' or a daily check-in: today's local date (Korea), the current workout and diet plans, today's meals total vs the saved target and what remains (or missing_target), today's synced steps, the latest weight and the last 7 days of weights with the change, the last synced workout, the last logged strength sets, and the user's own routine if saved (routine.today.index = the day that is up, each day's entries prefilled from last time; self-trainer, #98: follow it, don't rewrite it). The plan is free text: decide today's session (e.g. A/B/C) from it and the last workout / sets dates. Prefer this over calling the separate history tools one by one.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(_args, { env, userId }) {
@@ -700,7 +807,8 @@ export const TOOLS = [
         // entries: that session's rows in order, which prefill the workout card's set table (#62)
         last_sets = { date: lastSetDate, exercises: [...new Set(results.map((r) => r.exercise))], entries: results.map((r) => ({ ...r })) };
       }
-      const out = { date, plans, meals, steps, weight, last_workout, last_sets };
+      const routine = await loadRoutine(db, userId, date);
+      const out = { date, plans, meals, steps, weight, last_workout, last_sets, routine };
       return json({ ...out, say: sayToday(out) });
     },
   },
@@ -728,6 +836,11 @@ export const TOOLS = [
             required: ["exercise", "weight_kg", "reps"],
           },
         },
+        routine: {
+          type: "object", description: "Only from the workout card: the routine id and 0-based day it followed (#98). Omit in chat.",
+          properties: { id: { type: "integer", minimum: 1 }, day: { type: "integer", minimum: 0, maximum: MAX_ROUTINE_DAYS - 1 } },
+          required: ["id", "day"],
+        },
       },
       required: ["date", "entries"],
     },
@@ -740,8 +853,9 @@ export const TOOLS = [
       const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM strength_sets WHERE user_id = ? AND created_at > ?")
         .bind(userId, new Date(now.getTime() - 86400000).toISOString()).first();
       if (recent.n + v.value.entries.length > SET_ROWS_PER_DAY) return text("rate_limited", true);
-      const insert = env.DB.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
-      await env.DB.batch(v.value.entries.map((e) => insert.bind(userId, v.value.date, e.exercise, e.weight_kg, e.reps, e.sets, now.toISOString())));
+      const insert = env.DB.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at, routine_id, routine_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      const rt = v.value.routine ?? { id: null, day: null };
+      await env.DB.batch(v.value.entries.map((e) => insert.bind(userId, v.value.date, e.exercise, e.weight_kg, e.reps, e.sets, now.toISOString(), rt.id, rt.day)));
       return json({ saved: v.value.entries.length, date: v.value.date, say: saySets(v.value.entries) });
     },
   },
@@ -771,6 +885,66 @@ export const TOOLS = [
       ).bind(userId, since, like, MAX_ROWS + 1).all();
       if (results.length > MAX_ROWS) return text(`too_many_rows: more than ${MAX_ROWS} rows. Use a smaller days or an exercise filter.`, true);
       return text(JSON.stringify(results));
+    },
+  },
+  {
+    name: "get_coaching_status",
+    ui: "coach",
+    scope: "mcp:read",
+    // A direct tool, not a feature (#93, user decision): the coach card is MCP Apps UI, and only tools/list entries
+    // carry _meta.ui; a feature answered through run_feature would show no card.
+    description:
+      "The user's coach, for '요즘 내 운동 어때?', '코치 불러줘', '이번 주 더 해도 돼?', '정체기야?' or before changing a plan. The saved goal picks the coach (cut = 감량 코치, maintain = 건강·체력 코치, bulk = 근성장 코치; no goal = 건강·체력 코치 and a goal_missing signal); a user with a saved routine gets self = 셀프 트레이너 (#98), who follows their routine (get_routine) instead of changing it; pass `coach` only when the user asks for a different one. Computed from the user's own data: load (workout minutes last 7 days vs weekly average of 28 days = acwr, flag low/ok/high/spike/no_data), strength (best estimated 1RM per exercise, last 14 days vs the 14 before; best reps for bodyweight), recovery (days since last session, active days, 7-day sleep if synced), body (14-day weight change, weekly rate as % of body weight), nutrition (average of the logged days among the last 7 finished days, today excluded, vs target); load needs 28 days of workout history, weight signals need weights at least 7 days apart. `signals` are already ranked by this coach, each with a Korean message and level (warn/good/info): base advice on them in that order, do not contradict them, and say which data is missing instead of guessing. Speak as the coach: follow `coach.brief`, start from its mission. Pass on the disclaimer when giving training or diet changes.",
+    inputSchema: {
+      type: "object",
+      properties: { coach: { type: "string", enum: COACH_IDS, description: "Only when the user asks for a coach other than their goal's" } },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(args, { env, userId }) {
+      const v = validateCoachQuery(args);
+      if (!v.ok) return text(v.error, true);
+      const db = env.DB, now = new Date(), today = seoulDate(now);
+      const from = seoulDate(new Date(now.getTime() - 27 * 86400000));
+      // Workouts are UTC instants; the user's local date is UTC+9 (seoulDate).
+      const { results: workouts } = await db.prepare(
+        `SELECT type, date(start_at, '+9 hours') AS date, CAST(ROUND((julianday(end_at) - julianday(start_at)) * 1440) AS INTEGER) AS duration_min
+         FROM workouts WHERE user_id = ? AND date(start_at, '+9 hours') >= ? ORDER BY start_at`,
+      ).bind(userId, from).all();
+      const { results: sets } = await db.prepare(
+        // Aggregated per date and exercise in SQL (best e1RM with the same 12-rep cap as e1rm(), best bodyweight reps,
+        // volume), so no row cap can cut the comparison window: at most 28 days x the day's distinct exercises.
+        `SELECT date, exercise,
+           MAX(CASE WHEN weight_kg > 0 THEN CASE WHEN reps = 1 THEN weight_kg ELSE weight_kg * (1 + MIN(reps, ?3) / 30.0) END END) AS best_e1rm,
+           MAX(CASE WHEN weight_kg = 0 THEN reps END) AS best_reps, SUM(weight_kg * reps * sets) AS volume_kg
+         FROM strength_sets WHERE user_id = ?1 AND date >= ?2 AND date <= ?4 GROUP BY date, exercise`,
+      ).bind(userId, from, E1RM_MAX_REPS, today).all();
+      // The last session may be older than the window: needed for days_since_last_session.
+      const last = await db.prepare(
+        `SELECT MAX(d) AS d FROM (SELECT MAX(date(start_at, '+9 hours')) AS d FROM workouts WHERE user_id = ?1 AND date(start_at, '+9 hours') <= ?2
+         UNION ALL SELECT MAX(date) FROM strength_sets WHERE user_id = ?1 AND date <= ?2)`,
+      ).bind(userId, today).first();
+      // The oldest workout tells whether there are 28 days of history for the load ratio.
+      const first = await db.prepare("SELECT MIN(date(start_at, '+9 hours')) AS d FROM workouts WHERE user_id = ? AND date(start_at, '+9 hours') <= ?")
+        .bind(userId, today).first();
+      const { results: sleep } = await db.prepare("SELECT date, sleep_hours FROM health_daily WHERE user_id = ? AND date >= ? AND sleep_hours IS NOT NULL")
+        .bind(userId, from).all();
+      const { results: meals } = await db.prepare(
+        // protein only when every meal of the day has it; otherwise unknown (null), not a low total
+        "SELECT date, SUM(kcal) AS kcal, CASE WHEN COUNT(protein_g) = COUNT(*) THEN SUM(protein_g) END AS protein_g FROM meal_logs WHERE user_id = ? AND date >= ? GROUP BY date",
+      ).bind(userId, from).all();
+      const weights = await weightPoints(db, userId, from, today);
+      const saved = (await db.prepare("SELECT goal FROM profiles WHERE user_id = ?").bind(userId).first())?.goal ?? null;
+      const hasRoutine = !!(await db.prepare("SELECT 1 AS x FROM routines WHERE user_id = ? LIMIT 1").bind(userId).first());
+      const coach = pickCoach(saved, v.value.coach, hasRoutine);
+      // A requested goal coach judges by its own goal: weight direction and the calorie target follow it.
+      const goal = coach.chosen_by === "request" && GOALS.includes(coach.id) ? coach.id : coach.saved_goal;
+      // The target needs a goal: the coach's, else maintain (no saved goal), so a missing goal never hides it.
+      const m = await macroInput(db, userId, { goal: goal ?? "maintain" });
+      let target = null;
+      if (!m.missing.length) try { target = calcMacros(m.input); } catch {}
+      const status = coachingStatus({ today, workouts, sets, sleep, weights, meals, goal, target,
+        last_session_date: last?.d ?? null, first_workout_date: first?.d ?? null });
+      return json(coachReport(status, coach));
     },
   },
   {

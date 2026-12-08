@@ -63,7 +63,7 @@ export function planRows(entries) {
   for (const e of entries ?? []) {
     if (!by.has(e.exercise)) by.set(e.exercise, { exercise: e.exercise, sets: [] });
     for (let k = 0; k < (e.sets ?? 1); k++) {
-      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: { weight_kg: e.weight_kg, reps: e.reps }, done: false });
+      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: e.target || e.saved ? null : { weight_kg: e.weight_kg, reps: e.reps }, done: false, ...(e.saved ? { saved: true } : {}) });
     }
   }
   return [...by.values()];
@@ -88,7 +88,9 @@ export function sayToday(today) {
   const lift = s?.date
     ? `마지막 근력 운동은 ${Number(s.date.slice(5, 7))}월 ${Number(s.date.slice(8, 10))}일 ${names}${copula(names)}.`
     : "아직 기록한 근력 운동이 없어요.";
-  return `${food} ${lift}`;
+  const rt = today.routine, day = rt?.days?.[rt.today?.index];
+  if (!day) return `${food} ${lift}`;
+  return `${food} ${lift} ${rt.today.uncertain ? `지난번에 어느 루틴 날을 했는지 확실하지 않아요. 오늘 할 날을 확인해 주세요.` : rt.today.done_today ? `오늘 ${day.name} 루틴 기록이 있어요.` : `다음 루틴은 ${day.name} 차례예요.`}`;
 }
 
 // Index of the point nearest to x on a linePath(values, w, h, pad) chart with n points; -1 when empty.
@@ -128,4 +130,31 @@ export function profileSave(saved, form, year, limits) {
     weight_kg = w;
   }
   return { ok: true, profile, weight_kg };
+}
+
+// #93 coach card: where an acwr sits on the load bar, as a percent of a 0-2 scale (clamped); null when no data.
+export function loadPos(acwr) {
+  if (acwr == null || !Number.isFinite(acwr)) return null;
+  return Math.round(Math.min(2, Math.max(0, acwr)) * 50 * 10) / 10;
+}
+
+// #93 coach card: the sentence the "ask the coach" button sends, naming the coach so the model answers as it.
+export function coachPrompt(coach) {
+  return `${coach?.name ?? "코치"}, 내 데이터로 이번 주 계획을 짜 줘.`;
+}
+
+// #93 coach card: at most n weighted lifts, the biggest change first (either way), then those with no change yet.
+// Bodyweight lifts (best reps) count too: their move is the change in reps as a percent.
+export function topLifts(exercises, n) {
+  const move = (x) => (x.change_pct != null ? x.change_pct
+    : x.best_reps_14d != null && x.best_reps_prev_14d ? ((x.best_reps_14d - x.best_reps_prev_14d) / x.best_reps_prev_14d) * 100 : null);
+  const w = (exercises || []).filter((x) => x.best_e1rm_14d != null || x.change_pct != null || x.best_reps_14d != null);
+  const moved = w.filter((x) => move(x) != null).sort((a, b) => Math.abs(move(b)) - Math.abs(move(a)));
+  return [...moved, ...w.filter((x) => move(x) == null)].slice(0, n);
+}
+
+// #98 "전부 완료": every set not yet saved is done; sets an earlier save already stored stay out of the next save.
+export function markAllDone(rows) {
+  for (const r of rows) for (const x of r.sets) if (!x.saved) x.done = true;
+  return rows;
 }

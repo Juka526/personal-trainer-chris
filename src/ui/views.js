@@ -207,6 +207,12 @@ export const todayView = () => page({
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .add { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .add button { font-size: 20px; color: var(--text2); padding: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.chips button { min-height: 36px; padding: 0 14px; border-radius: 999px; }
+.chips button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.chips button:disabled { opacity: 0.5; }
+.linkbtn { background: transparent; border: 0; padding: 0; min-height: 0; color: var(--accent); font-size: inherit; }
+#alldone { width: 100%; }
 `,
   body: `${SKELETON}
 <main id="summary" class="stack" hidden>
@@ -217,11 +223,18 @@ export const todayView = () => page({
     <div><div class="cap">체중</div><div id="weight" class="v num"></div><div id="wchange" class="cap num"></div></div>
   </div>
   <div id="kbar" class="bar"><i></i></div>
+  <section id="routine" hidden>
+    <div class="cap">셀프 트레이너 · <span id="rname"></span></div>
+    <div id="days" class="chips" role="group" aria-label="루틴 날짜"></div>
+    <p id="rnote" class="cap" style="margin:8px 0 0"></p>
+  </section>
+  <p id="rhint" class="cap" hidden style="margin:0">루틴을 저장하면 다음 차례가 지난번 기록으로 채워져요. <button id="rsave" class="linkbtn">내 루틴 저장하기</button> <span id="rmsg" role="status"></span></p>
   <button id="start" class="primary" style="width:100%">운동 시작</button>
 </main>
 <main id="workout" class="stack" hidden>
   <div id="timer" class="timer" hidden><b id="rest">1:30</b></div>
   <div id="list"></div>
+  <button id="alldone">전부 완료</button>
   <form id="addform" class="add"><input id="newname" placeholder="종목 추가" maxlength="${MAX_EXERCISE_CHARS}" autocomplete="off" aria-label="종목 이름"><button aria-label="종목 추가">+</button></form>
   <div class="actions"><button id="back">요약</button><button id="save" class="primary">저장</button></div>
   <p id="status" class="cap" role="status" style="margin-bottom:0"></p>
@@ -230,12 +243,16 @@ export const todayView = () => page({
 const REST_SEC = 90;
 const LIMITS = ${JSON.stringify({ ...SET_LIMITS, entries: MAX_SET_ENTRIES })};
 let rows = [], basis = null, restEnd = 0, timerId = 0, saving = false;
+// #98 self-trainer: the saved routine and the day the table was built from (-1 = no routine, last session instead).
+// tagged: saves carry {routine id, day} only when the table really was built for this routine's day; dirty: any edit.
+let routine = null, day = -1, lastEntries = null, tagged = false, dirty = false, lastD = null;
+const ROUTINE_PROMPT = "내 운동 루틴 저장하고 싶어";
 // The in-progress workout survives a reload of the card (storage may be blocked in the sandbox). One fixed key, so a
 // workout that crosses midnight is not lost; the value remembers which last_sets it started from.
 const store = {
   key: "pt-chris-workout",
   load() { try { return JSON.parse(localStorage.getItem(this.key)); } catch { return null; } },
-  save() { try { localStorage.setItem(this.key, JSON.stringify({ basis, rows })); } catch {} },
+  save() { try { localStorage.setItem(this.key, JSON.stringify({ basis, rows, day, dirty, routineId: routine ? routine.id : null })); } catch {} },
   clear() { try { localStorage.removeItem(this.key); } catch {} },
 };
 view.onResult = (d) => {
@@ -257,12 +274,64 @@ view.onResult = (d) => {
   $("#wchange").textContent = w.change_kg != null ? signed(w.change_kg) : "";
   // Resume a workout in progress (a set checked) or edits made on a card built from the same last session; a newer
   // session in last_sets starts a fresh table.
-  basis = (d.last_sets && d.last_sets.date) || null;
+  // With a routine (#98) the table starts from the day that is up, prefilled from last time.
+  routine = d.routine && Array.isArray(d.routine.days) && d.routine.days.length ? d.routine : null;
+  lastEntries = d.last_sets && d.last_sets.entries;
+  lastD = d;
+  day = routine ? routine.today.index : -1;
+  basis = basisOf(day);
   const saved = store.load();
   const ok = saved && Array.isArray(saved.rows) && saved.rows.every((r) => Array.isArray(r.sets));
-  const resume = ok && (saved.basis === basis || saved.rows.some((r) => r.sets.some((x) => x.done)));
-  rows = resume ? saved.rows : planRows(d.last_sets && d.last_sets.entries);
+  // a table built for another chip of this routine is compared against that chip's basis, so its edits come back
+  const savedDay = ok && routine && saved.routineId === routine.id && Number.isInteger(saved.day) && routine.days[saved.day] ? saved.day : null;
+  const resume = ok && (saved.basis === (savedDay !== null ? basisOf(savedDay) : basis) || saved.rows.some((r) => r.sets.some((x) => x.done)));
+  // A resumed table keeps its routine tag only when it was built for this same routine (id) and a valid day.
+  tagged = !!routine;
+  if (resume) {
+    tagged = !!routine && saved.routineId === routine.id && Number.isInteger(saved.day) && !!routine.days[saved.day];
+    if (tagged) { day = saved.day; basis = basisOf(day); }
+    dirty = !!saved.dirty;
+  } else dirty = false;
+  rows = resume ? saved.rows : freshRows();
+  renderRoutine();
   show(rows.some((r) => r.sets.some((x) => x.done)) ? "workout" : "summary");
+};
+function basisOf(i) {
+  return routine ? "routine:" + routine.id + ":" + i + ":" + (routine.today.last_date || "") : (lastD && lastD.last_sets && lastD.last_sets.date) || null;
+}
+const freshRows = () => planRows(routine ? routine.days[day].entries : lastEntries);
+const anyDone = () => rows.some((r) => r.sets.some((x) => x.done));
+// Chips lock once the table holds anything of the user's: a checked or saved set, or any edit.
+// Only what happened on this card locks: a check, an edit, or a set this card saved (local), not rows the server
+// prefilled as saved today (e.g. one lift logged in chat).
+const locked = () => dirty || rows.some((r) => r.sets.some((x) => x.done || x.local)) || (routine && !tagged);
+// Day chips: the day that is up is preselected; another chip rebuilds the table, but not once the table is locked().
+function renderRoutine() {
+  $("#routine").hidden = !routine;
+  $("#rhint").hidden = !!routine;
+  if (!routine) { $("#start").textContent = "운동 시작"; return; }
+  $("#rname").textContent = routine.name || "내 루틴";
+  const box = $("#days"); box.replaceChildren();
+  routine.days.forEach((x, i) => {
+    const b = el("button", null, x.name);
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(i === day));
+    b.disabled = locked() && i !== day;
+    b.onclick = () => { if (locked() || i === day) return; day = i; basis = basisOf(i); rows = freshRows(); store.clear(); renderRoutine(); }; // just looking: nothing to keep
+    box.append(b);
+  });
+  const t = routine.today;
+  $("#rnote").textContent = day !== t.index ? "고른 날로 바꿨어요" : t.uncertain ? "지난번에 어느 날을 했는지 확실하지 않아요 · 오늘 할 날을 확인해 주세요"
+    : t.done_today ? "오늘 기록이 있는 루틴이에요" : "다음 차례예요 · 지난번 기록으로 채웠어요";
+  $("#start").textContent = routine.days[day].name + " 시작";
+}
+$("#rsave").onclick = async () => {
+  $("#rsave").disabled = true;
+  try {
+    const r = await request("ui/message", { role: "user", content: [{ type: "text", text: ROUTINE_PROMPT }] }, 0);
+    if (r && r.isError) throw new Error("refused");
+    $("#rmsg").textContent = "채팅에서 루틴을 알려 주세요.";
+  } catch { $("#rmsg").textContent = "채팅창에 '" + ROUTINE_PROMPT + "'라고 입력해 주세요."; $("#rsave").disabled = false; }
 };
 function show(which) {
   $("#summary").hidden = which !== "summary";
@@ -283,7 +352,8 @@ const CHECK = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" strok
 const kg = (w) => (w ? fmt(w, w % 1 ? 1 : 0) + "kg" : "맨몸");
 // The set table: one row per set, each with its own weight and reps. The steppers edit the selected row (the first
 // set not yet done, or the row tapped); the check marks a set done, starts the rest timer and moves to the next set.
-const selOf = (r) => (r.sel != null && r.sets[r.sel] ? r.sel : Math.max(0, r.sets.findIndex((x) => !x.done)));
+// Saved sets are read-only (to fix one: delete_sets in chat, then log again), so they are never selected; -1 = none.
+const selOf = (r) => (r.sel != null && r.sets[r.sel] && !r.sets[r.sel].saved ? r.sel : r.sets.findIndex((x) => !x.done && !x.saved));
 function renderList() {
   const list = $("#list"); list.innerHTML = "";
   rows.forEach((r) => {
@@ -300,32 +370,37 @@ function renderList() {
     for (const h of ["세트", "지난번", "이번", ""]) head.append(el("th", null, h));
     t.append(head);
     r.sets.forEach((x, k) => {
-      const tr = el("tr", (k === sel ? "sel " : "") + (x.done ? "done" : ""));
-      const ok = el("button", "check" + (x.done ? " on" : ""));
+      // saved: already stored by an earlier save; shown done, never sent again
+      const tr = el("tr", (k === sel ? "sel " : "") + (x.done || x.saved ? "done" : ""));
+      const ok = el("button", "check" + (x.done || x.saved ? " on" : ""));
       ok.type = "button"; ok.innerHTML = CHECK;
-      ok.setAttribute("aria-label", (k + 1) + "세트 " + (x.done ? "완료 취소" : "완료"));
-      ok.setAttribute("aria-pressed", String(x.done));
+      ok.disabled = !!x.saved;
+      ok.setAttribute("aria-label", (k + 1) + "세트 " + (x.saved ? "저장됨" : x.done ? "완료 취소" : "완료"));
+      ok.setAttribute("aria-pressed", String(x.done || !!x.saved));
       ok.onclick = (e) => {
         e.stopPropagation();
         x.done = !x.done;
-        if (x.done) { const next = r.sets.findIndex((y, j) => j > k && !y.done); r.sel = next < 0 ? k : next; startRest(); }
+        if (x.done) { const next = r.sets.findIndex((y, j) => j > k && !y.done && !y.saved); r.sel = next < 0 ? k : next; startRest(); }
         commit();
       };
       const td = el("td", "ok"); td.append(ok);
       tr.append(el("td", "k", String(k + 1)), el("td", "prev", x.prev ? kg(x.prev.weight_kg) + " × " + x.prev.reps : "–"),
         el("td", "now", kg(x.weight_kg) + " × " + x.reps), td);
-      tr.onclick = () => { r.sel = k; renderList(); };
+      tr.onclick = () => {
+        if (x.saved) { $("#status").textContent = "저장된 세트는 여기서 고칠 수 없어요. 채팅에서 지우고 다시 기록해 주세요."; return; }
+        r.sel = k; renderList();
+      };
       t.append(tr);
     });
     const add = el("button", "addset", "+ 세트 추가");
     add.type = "button";
-    add.onclick = () => { const last = r.sets[r.sets.length - 1] || { weight_kg: 20, reps: 10 }; r.sets.push({ weight_kg: last.weight_kg, reps: last.reps, prev: null, done: false }); r.sel = r.sets.length - 1; commit(); };
+    add.onclick = () => { const last = r.sets[r.sets.length - 1] || { weight_kg: 20, reps: 10 }; r.sets.push({ weight_kg: last.weight_kg, reps: last.reps, prev: null, done: false }); r.sel = r.sets.length - 1; dirty = true; commit(); };
     card.append(t, add);
     list.append(card);
   });
   $("#save").disabled = saving || !rows.some((r) => r.sets.some((x) => x.done));
 }
-function edit(set, k, v) { set[k] = v; commit(); }
+function edit(set, k, v) { if (set.saved) return; set[k] = v; dirty = true; commit(); }
 function commit() { store.save(); renderList(); }
 function startRest() {
   restEnd = Date.now() + REST_SEC * 1000;
@@ -339,12 +414,14 @@ function startRest() {
   tick(); timerId = setInterval(tick, 250);
 }
 $("#start").onclick = () => show("workout");
-$("#back").onclick = () => show("summary");
+$("#back").onclick = () => { renderRoutine(); show("summary"); };
+$("#alldone").onclick = () => { markAllDone(rows); commit(); };
 $("#addform").onsubmit = (e) => {
   e.preventDefault();
   const name = $("#newname").value.trim();
   if (!name) return;
   rows.push({ exercise: name, sets: [{ weight_kg: 20, reps: 10, prev: null, done: false }] });
+  dirty = true;
   $("#newname").value = "";
   store.save(); renderList();
 };
@@ -355,6 +432,8 @@ $("#save").onclick = async () => {
   if (saving) return;
   const batches = saveBatches(seoulToday(), rows, LIMITS.entries, LIMITS.sets[1]);
   if (!batches.length) return;
+  // #98: the routine day this table follows, so the next day is known even when days share exercises
+  if (tagged) for (const b of batches) b.args.routine = { id: routine.id, day };
   saving = true;
   $("#save").disabled = true;
   $("#status").textContent = "저장 중";
@@ -365,7 +444,7 @@ $("#save").onclick = async () => {
     for (const b of batches) {
       const r = await callTool("run_feature", { name: "log_sets", arguments: b.args });
       if (!r || r.isError) throw new Error((r && r.content && r.content[0] && r.content[0].text) || "error");
-      for (const [ri, si] of b.sets) rows[ri].sets[si].done = false;
+      for (const [ri, si] of b.sets) { const x = rows[ri].sets[si]; x.done = false; x.saved = true; x.local = true; }
       store.save();
       said.push((r.structuredContent && r.structuredContent.say) || saySets(b.args.entries));
     }
@@ -598,5 +677,114 @@ view.onResult = (d) => {
     list.append(s);
   }
 };
+`,
+});
+
+// #93: get_coaching_status -> the user's coach. Name and mission, the load bar with its bands, four numbers, the
+// coach's ranked signals, strength progress, and one button that asks the coach for this week's plan in the chat.
+export const coachView = () => page({
+  title: "코치",
+  css: `
+.mission { color: var(--text2); margin-top: 2px; }
+.load { position: relative; height: 10px; border-radius: 5px; background: var(--bg2); }
+.load .zone { position: absolute; top: 0; bottom: 0; left: 40%; width: 25%; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.load .risk { position: absolute; top: 0; bottom: 0; left: 75%; right: 0; background: color-mix(in srgb, var(--danger) 18%, transparent); border-radius: 0 5px 5px 0; }
+.load .mark { position: absolute; top: -4px; width: 4px; height: 18px; margin-left: -2px; border-radius: 2px; background: var(--text); transition: left 240ms var(--ease); }
+.ticks { display: flex; justify-content: space-between; position: relative; height: 14px; }
+.ticks span { position: absolute; transform: translateX(-50%); }
+.grid4 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.grid4 .v { font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sig { list-style: none; margin: 0; padding: 0; }
+.sig li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 0.5px solid var(--line); }
+.sig li:last-child { border-bottom: 0; }
+.sig .dot { flex: none; width: 8px; height: 8px; border-radius: 4px; margin-top: 6px; background: var(--text3); }
+.sig .lv-warn .dot { background: var(--danger); }
+.sig .lv-good .dot { background: var(--accent); }
+.lifts { list-style: none; margin: 0; padding: 0; }
+.lifts li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.ask { width: 100%; }
+`,
+  body: `${SKELETON}
+<p id="err" class="cap" hidden>코치 정보를 불러오지 못했어요. 잠시 뒤 다시 불러 주세요.</p>
+<main id="main" class="stack" hidden>
+  <div><div class="row"><h1 id="name"></h1><span id="by" class="cap"></span></div><div id="mission" class="mission"></div></div>
+  <div>
+    <div class="row"><span class="cap">훈련 부하 (최근 7일 ÷ 4주 평균)</span><span id="acwr" class="cap num"></span></div>
+    <div class="load" role="img" id="loadbar"><div class="zone"></div><div class="risk"></div><div class="mark" id="mark" hidden></div></div>
+    <div class="ticks cap"><span style="left:40%">0.8</span><span style="left:65%">1.3</span><span style="left:75%">1.5</span></div>
+  </div>
+  <div class="grid4">
+    <div><div class="cap">7일 운동</div><div class="v" id="mins"></div></div>
+    <div><div class="cap">운동한 날</div><div class="v" id="days"></div></div>
+    <div><div class="cap">주간 체중 변화</div><div class="v" id="rate"></div></div>
+    <div><div class="cap">단백질 평균 / 목표</div><div class="v" id="protein"></div></div>
+  </div>
+  <hr class="hair">
+  <ul class="sig" id="signals"></ul>
+  <p id="nosig" class="muted" hidden>지금은 특별히 짚을 점이 없어요. 하던 대로 이어가요.</p>
+  <div id="liftsBox" hidden><div class="cap" style="margin-bottom:4px">근력 진행 (추정 1RM, 2주 전 대비)</div><ul class="lifts" id="lifts"></ul></div>
+  <button class="primary ask" id="ask"></button>
+  <div id="askNote" class="cap" hidden></div>
+  <div id="disc" class="cap"></div>
+</main>`,
+  script: `
+const BAND = { low: "낮음", ok: "적정", high: "높음", spike: "급증", no_data: "기록 부족" };
+const BY = { routine: "내 루틴 기준", goal: "목표에 맞춘 코치", request: "요청한 코치", default: "기본 코치" };
+let prompt = "";
+view.onResult = (d) => {
+  $("#skel").hidden = true;
+  if (!d || !d.coach) { $("#err").hidden = false; return; }
+  $("#main").hidden = false;
+  $("#name").textContent = d.coach.name;
+  $("#by").textContent = BY[d.coach.chosen_by] || "";
+  $("#mission").textContent = d.coach.mission;
+  const L = d.load || {}, pos = loadPos(L.acwr);
+  $("#acwr").textContent = L.acwr == null ? BAND.no_data : fmt(L.acwr, 2) + " · " + (BAND[L.flag] || "");
+  $("#mark").hidden = pos == null;
+  if (pos != null) $("#mark").style.left = pos + "%";
+  $("#loadbar").setAttribute("aria-label", "훈련 부하 " + (L.acwr == null ? "기록 부족" : fmt(L.acwr, 2) + ", " + (BAND[L.flag] || "")));
+  $("#mins").textContent = fmt(L.last_7d_min) + "분";
+  $("#days").textContent = fmt(d.recovery?.active_days_7d) + "일";
+  const r = d.body?.weekly_rate_pct;
+  $("#rate").textContent = r == null ? "–" : signed(r, 1) + "%";
+  const n = d.nutrition || {};
+  $("#protein").textContent = n.avg_protein_g == null ? "–" : fmt(n.avg_protein_g) + (n.target_protein_g ? " / " + fmt(n.target_protein_g) + "g" : "g");
+  const ul = $("#signals"); ul.replaceChildren();
+  for (const s of d.signals || []) {
+    const li = el("li", "lv-" + s.level); li.append(el("span", "dot"), el("span", null, s.message)); ul.append(li);
+  }
+  $("#nosig").hidden = (d.signals || []).length > 0;
+  const lifts = topLifts(d.strength?.exercises, 4);
+  const lu = $("#lifts"); lu.replaceChildren();
+  for (const x of lifts) {
+    const li = el("li"), v = el("span", "num" + (x.change_pct > 0 ? " good" : x.change_pct < 0 ? " bad" : ""));
+    // bodyweight lifts: best reps and the change in reps
+    const bw = x.best_e1rm_14d == null && x.best_reps_14d != null, dr = bw && x.best_reps_prev_14d != null ? x.best_reps_14d - x.best_reps_prev_14d : null;
+    if (bw) v.className = "num" + (dr > 0 ? " good" : dr < 0 ? " bad" : "");
+    v.textContent = bw ? fmt(x.best_reps_14d) + "회" + (dr == null ? "" : " · " + signed(dr, 0) + "회")
+      : fmt(x.best_e1rm_14d, 1) + "kg" + (x.change_pct == null ? "" : " · " + signed(x.change_pct, 1) + "%");
+    li.append(el("span", null, x.exercise), v); lu.append(li);
+  }
+  $("#liftsBox").hidden = !lifts.length;
+  prompt = coachPrompt(d.coach);
+  $("#ask").textContent = "이번 주 계획 묻기";
+  $("#ask").disabled = false;
+  $("#askNote").hidden = true;
+  $("#disc").textContent = d.disclaimer || "";
+};
+$("#ask").addEventListener("click", async () => {
+  const b = $("#ask");
+  b.disabled = true;
+  try {
+    // no timeout: the host may ask the user first, and giving up early would invite a second send
+    const r = await request("ui/message", { role: "user", content: [{ type: "text", text: prompt }] }, 0);
+    if (r && r.isError) throw new Error("refused");
+    b.textContent = "보냈어요";
+  } catch {
+    b.disabled = false;
+    $("#askNote").hidden = false;
+    $("#askNote").textContent = "채팅창에 직접 입력해 주세요: “" + prompt + "”";
+  }
+});
 `,
 });

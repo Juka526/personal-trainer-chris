@@ -26,7 +26,7 @@ function setup() {
   return db;
 }
 const URIS = { get_body_history: "ui://pt-chris/weight.html", log_meal: "ui://pt-chris/meal.html", get_today: "ui://pt-chris/today.html",
-  get_profile: "ui://pt-chris/profile.html", list_features: "ui://pt-chris/guide.html" };
+  get_profile: "ui://pt-chris/profile.html", list_features: "ui://pt-chris/guide.html", get_coaching_status: "ui://pt-chris/coach.html" };
 
 // --- server wiring ---
 test("initialize advertises resources next to tools", async () => {
@@ -410,4 +410,123 @@ test("guide card sends the example through ui/message and shows it when the host
 test("instructions send 'what can you do' questions to list_features", async () => {
   const { instructions } = (await mcp(setup(), "initialize", { protocolVersion: "2025-06-18" })).result;
   assert.match(instructions, /what pt-chris can do.*list_features/);
+});
+
+test("loadPos / coachPrompt: load bar position on a 0-2 scale, and the sentence the coach button sends", async () => {
+  const { loadPos, coachPrompt } = await import("../src/ui/logic.js");
+  assert.equal(loadPos(null), null);
+  assert.equal(loadPos(1), 50);
+  assert.equal(loadPos(0.8), 40);
+  assert.equal(loadPos(3), 100);
+  assert.equal(loadPos(-1), 0);
+  assert.equal(coachPrompt({ name: "감량 코치" }), "감량 코치, 내 데이터로 이번 주 계획을 짜 줘.");
+});
+
+test("coach card asks through ui/message, shows the sentence when refused, and renders the load bar bands", () => {
+  const html = UI_RESOURCES.get("ui://pt-chris/coach.html").html();
+  assert.match(html, /request\("ui\/message"/);
+  assert.match(html, /채팅창에 직접 입력해 주세요/);
+  assert.match(html, /loadPos\(/);
+  assert.match(html, /coachPrompt\(/);
+  for (const t of ["0.8", "1.3", "1.5"]) assert.ok(html.includes(">" + t + "<"), t);
+});
+
+test("topLifts: the card's strength rows are the biggest moves first, then the rest, at most n (review #84)", async () => {
+  const { topLifts } = await import("../src/ui/logic.js");
+  const ex = [
+    { exercise: "a", best_e1rm_14d: 50, change_pct: 1, last_date: "2026-12-05" },
+    { exercise: "b", best_e1rm_14d: 80, change_pct: -9, last_date: "2026-12-01" },
+    { exercise: "c", best_e1rm_14d: 60, change_pct: null, last_date: "2026-12-04" },
+    { exercise: "d", best_reps_14d: 20, best_reps_prev_14d: null, last_date: "2026-12-05" },
+    { exercise: "e", best_e1rm_14d: 70, change_pct: 5, last_date: "2026-11-30" },
+  ];
+  assert.deepEqual(topLifts(ex, 3).map((x) => x.exercise), ["b", "e", "a"]);
+  assert.deepEqual(topLifts(ex, 9).map((x) => x.exercise), ["b", "e", "a", "c", "d"]);
+  assert.deepEqual(topLifts(undefined, 3), []);
+});
+
+test("planRows: a routine target (never done) has no 'last time' value", () => {
+  assert.deepEqual(planRows([{ exercise: "딥스", weight_kg: 0, reps: 12, sets: 1, target: true }]),
+    [{ exercise: "딥스", sets: [{ weight_kg: 0, reps: 12, prev: null, done: false }] }]);
+});
+
+test("today view, self-trainer (#98): day chips, the day that is up preselected, start names the day, mark all done, a hint without a routine", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /셀프 트레이너/);
+  assert.match(html, /id="days"/);
+  assert.match(html, /routine\.today\.index/);
+  assert.match(html, /" 시작"/);
+  assert.match(html, /전부 완료/);
+  assert.match(html, /내 운동 루틴 저장하고 싶어/);
+  assert.match(html, /request\("ui\/message"/);
+});
+
+test("coach card names the self-trainer's reason", () => {
+  assert.match(UI_RESOURCES.get("ui://pt-chris/coach.html").html(), /routine: "내 루틴 기준"/);
+});
+
+test("coach card: signal levels don't reuse the global .good class, and an empty result shows a message", () => {
+  const html = UI_RESOURCES.get("ui://pt-chris/coach.html").html();
+  assert.match(html, /"lv-" \+ s\.level/);
+  assert.match(html, /코치 정보를 불러오지 못했어요/);
+});
+
+test("markAllDone skips sets already saved, so a retry after a partial save never resends them (review 35f7aed)", async () => {
+  const { markAllDone } = await import("../src/ui/logic.js");
+  const rows = [{ exercise: "a", sets: [{ weight_kg: 10, reps: 5, done: false, saved: true }, { weight_kg: 10, reps: 5, done: false }] }];
+  markAllDone(rows);
+  assert.deepEqual(rows[0].sets.map((x) => [x.done, !!x.saved]), [[false, true], [true, false]]);
+  assert.equal(saveBatches("2026-12-05", rows, 30)[0].args.entries[0].sets, 1);
+});
+
+test("today card: saved sets are marked saved, all-done uses markAllDone, and saves carry the routine day", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /\.saved = true/);
+  assert.match(html, /markAllDone\(rows\)/);
+  assert.match(html, /args\.routine = \{ id: routine\.id, day \}/);
+});
+
+test("coach card shows reps for bodyweight lifts", () => {
+  assert.match(UI_RESOURCES.get("ui://pt-chris/coach.html").html(), /best_reps_14d/);
+});
+
+test("planRows: entries saved today come back as saved sets", () => {
+  assert.deepEqual(planRows([{ exercise: "a", weight_kg: 10, reps: 5, sets: 1, saved: true }])[0].sets[0].saved, true);
+});
+
+test("today card: day chips lock after any change, and the routine tag needs the same routine id (review f51475f)", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /routineId: routine \? routine\.id : null/);
+  assert.match(html, /if \(tagged\) for \(const b of batches\)/);
+  assert.match(html, /const locked = \(\) =>/);
+});
+
+test("today card (review 3b5e787): server-saved rows don't lock the chips, saved rows can't be selected or edited, routine button can't double-send", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /x\.done \|\| x\.local/);
+  assert.match(html, /if \(set\.saved\) return/);
+  assert.match(html, /!y\.done && !y\.saved/);
+  assert.match(html, /delete_sets/);
+  assert.match(html, /\$\("#rsave"\)\.disabled = true/);
+  assert.match(html, /basis = basisOf\(i\)/);
+});
+
+test("sayToday: a routine day with sets today is 'in progress', not finished", async () => {
+  const { sayToday } = await import("../src/ui/logic.js");
+  const t = sayToday({ meals: {}, last_sets: null, routine: { today: { index: 0, done_today: true }, days: [{ name: "A 가슴" }] } });
+  assert.match(t, /기록이 있어요/);
+  assert.doesNotMatch(t, /마쳤어요/);
+});
+
+test("planRows: a row saved today has no 'last time' value; sayToday asks when the day is uncertain", async () => {
+  assert.equal(planRows([{ exercise: "a", weight_kg: 10, reps: 5, sets: 1, saved: true }])[0].sets[0].prev, null);
+  const { sayToday } = await import("../src/ui/logic.js");
+  assert.match(sayToday({ meals: {}, routine: { today: { index: 0, uncertain: true }, days: [{ name: "A" }] } }), /확인해 주세요/);
+});
+
+test("today card (review f7d6578): routine hint text has its own span, and switching chips doesn't store the table", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /id="rmsg"/);
+  assert.doesNotMatch(html, /\$\("#rhint"\)\.textContent =/);
+  assert.match(html, /basis = basisOf\(i\); rows = freshRows\(\); store\.clear\(\);/);
 });

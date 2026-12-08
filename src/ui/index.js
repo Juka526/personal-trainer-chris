@@ -1,6 +1,6 @@
 // #62: MCP Apps UI resources (spec 2026-01-26). A tool links one with _meta.ui.resourceUri (see `ui` in TOOLS);
 // the host reads it with resources/read and renders it in a sandboxed iframe or a mobile WebView.
-import { weightView, mealView, todayView, profileView, guideView } from "./views.js";
+import { weightView, mealView, todayView, profileView, guideView, coachView } from "./views.js";
 
 export const UI_MIME = "text/html;profile=mcp-app";
 
@@ -9,6 +9,7 @@ const entries = [
   ["meal", "식사 기록", "Saved meal, today's calories against the target and macros left, for log_meal", mealView],
   ["profile", "프로필", "Saved profile with only the empty fields open for input, and the daily target, for get_profile", profileView],
   ["guide", "가이드", "What pt-chris can do, with buttons that send an example request to the chat, for list_features", guideView],
+  ["coach", "코치", "The user's goal coach: load bar, key numbers, ranked signals and strength progress, for get_coaching_status", coachView],
   ["today", "오늘", "Today at a glance and a workout mode to log sets with steppers, for get_today", todayView],
 ];
 

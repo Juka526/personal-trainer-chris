@@ -51,3 +51,11 @@ test("body: errors by name", () => {
   assert.equal(validateBody({ date: "2026-12-01", weight_kg: 83, device: "x".repeat(61) }).error, "invalid_device");
   assert.equal(validateBody({ date: "2026-12-01", weight_kg: 83, measured_at: "nope" }).error, "invalid_measured_at");
 });
+
+test("validateCoachQuery: coach is optional and one of the coach ids", async () => {
+  const { validateCoachQuery } = await import("../src/lib/validate.js");
+  assert.deepEqual(validateCoachQuery({}), { ok: true, value: {} });
+  assert.deepEqual(validateCoachQuery({ coach: "bulk" }), { ok: true, value: { coach: "bulk" } });
+  assert.equal(validateCoachQuery({ coach: "yoga" }).error, "invalid_coach");
+  assert.match(validateCoachQuery({ coach: 3 }).error, /^invalid_coach/);
+});

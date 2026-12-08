@@ -1,4 +1,5 @@
 import { ACTIVITIES, GOALS } from "../mcp/macros.js";
+import { COACH_IDS } from "../mcp/coaches.js";
 
 export function isRealDate(v) {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
@@ -198,6 +199,12 @@ export function validateSets(args, now = new Date()) {
     if (!intIn(...SET_LIMITS.sets)(sets)) return { ok: false, error: "invalid_sets" };
     value.push({ exercise: e.exercise.trim(), weight_kg: e.weight_kg, reps: e.reps, sets });
   }
+  // #98: the routine and day (0-based) the workout card followed, if any
+  if (args.routine != null) {
+    const r = args.routine;
+    if (!Number.isSafeInteger(r?.id) || r.id < 1 || !intIn(0, MAX_ROUTINE_DAYS - 1)(r.day)) return { ok: false, error: "invalid_routine" };
+    return { ok: true, value: { date: args.date, entries: value, routine: { id: r.id, day: r.day } } };
+  }
   return { ok: true, value: { date: args.date, entries: value } };
 }
 
@@ -207,6 +214,42 @@ export function validateSetQuery(args) {
   if (!intIn(1, 365)(days)) return { ok: false, error: "invalid_days" };
   if (args?.exercise != null && !isExercise(args.exercise)) return { ok: false, error: "invalid_exercise" };
   return { ok: true, value: { days, exercise: args?.exercise?.trim() ?? undefined } };
+}
+
+// #98 save_routine input: the user's own routine. 1..7 days, each 1..15 exercises {exercise, sets, reps, weight_kg = 0}.
+export const MAX_ROUTINE_DAYS = 7;
+export const MAX_ROUTINE_EXERCISES = 15;
+export const MAX_ROUTINE_NAME = 40;
+export const MAX_ROUTINE_DAY_NAME = 30;
+export const ROUTINES_PER_DAY = 30;
+const isLabel = (v, max) => typeof v === "string" && v.trim().length >= 1 && [...v.trim()].length <= max && !/[\u0000-\u001f\u007f]/.test(v);
+
+export function validateRoutine(args) {
+  if (args?.name != null && args.name !== "" && !isLabel(args.name, MAX_ROUTINE_NAME)) return { ok: false, error: "invalid_name" };
+  if (!Array.isArray(args?.days) || args.days.length < 1 || args.days.length > MAX_ROUTINE_DAYS) return { ok: false, error: "invalid_days" };
+  const days = [];
+  for (const d of args.days) {
+    if (!isLabel(d?.name, MAX_ROUTINE_DAY_NAME)) return { ok: false, error: "invalid_day_name" };
+    if (!Array.isArray(d.exercises) || d.exercises.length < 1 || d.exercises.length > MAX_ROUTINE_EXERCISES) return { ok: false, error: "invalid_exercises" };
+    const exercises = [];
+    for (const e of d.exercises) {
+      if (!isExercise(e?.exercise)) return { ok: false, error: "invalid_exercise" };
+      if (!intIn(...SET_LIMITS.sets)(e.sets)) return { ok: false, error: "invalid_sets" };
+      if (!intIn(...SET_LIMITS.reps)(e.reps)) return { ok: false, error: "invalid_reps" };
+      const weight_kg = e.weight_kg ?? 0;
+      if (!num(...SET_LIMITS.weight_kg)(weight_kg)) return { ok: false, error: "invalid_weight_kg" };
+      exercises.push({ exercise: e.exercise.trim(), sets: e.sets, reps: e.reps, weight_kg });
+    }
+    days.push({ name: d.name.trim(), exercises });
+  }
+  return { ok: true, value: { name: args.name ? args.name.trim() : null, days } };
+}
+
+// get_coaching_status input: an optional coach id (cut / maintain / bulk, or self for the self-trainer).
+export function validateCoachQuery(args) {
+  if (args?.coach == null) return { ok: true, value: {} };
+  if (!COACH_IDS.includes(args.coach)) return { ok: false, error: "invalid_coach" };
+  return { ok: true, value: { coach: args.coach } };
 }
 
 // delete_sets input: a real date and the exact exercise name (trimmed). Exact, not a partial match, since it deletes.

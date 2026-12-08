@@ -72,11 +72,13 @@ Cloudflare Workers + D1 + KV. M1 범위: D1 스키마, `/ingest/health`, Google 
 - 워치나 건강 앱의 운동 기록(`workouts`, #16)과는 자동으로 매칭하지 않는다. 같은 날짜면 모델이 함께 보여 준다. 계정을 삭제하면 같이 지워진다.
 
 ## 채팅 안 UI 카드 (MCP Apps, #62)
-- `get_body_history`·`log_meal`·`get_today`·`get_profile`·`list_features`가 `tools/list`의 `_meta.ui.resourceUri`로 카드(`ui://pt-chris/{weight,meal,today,profile,guide}.html`)를 가리킨다. 호스트는 `resources/read`로 HTML을 받아 채팅 안에 그린다. 스펙상 지원: Claude 웹·데스크톱·모바일, ChatGPT(실기기 미확인). UI를 못 그리는 클라이언트는 기존 텍스트 응답을 그대로 쓴다
-- 기존 도구에 `_meta`만 붙었으므로, 배포 후 카드가 안 보이면 커넥터를 다시 연결한다
+- `get_body_history`·`log_meal`·`get_today`·`get_profile`·`list_features`·`get_coaching_status`가 `tools/list`의 `_meta.ui.resourceUri`로 카드(`ui://pt-chris/{weight,meal,today,profile,guide,coach}.html`)를 가리킨다. 호스트는 `resources/read`로 HTML을 받아 채팅 안에 그린다. 스펙상 지원: Claude 웹·데스크톱·모바일, ChatGPT(실기기 미확인). UI를 못 그리는 클라이언트는 기존 텍스트 응답을 그대로 쓴다
+- 기존 도구는 `_meta`만 붙었지만 `get_coaching_status`(#93)는 새 전용 도구라, 배포 후 커넥터를 다시 연결해야 카드와 도구가 보인다
 - 운동 카드(`get_today`)는 세트 표로 기록하고, 저장할 때 `run_feature log_sets`를 부른다. 날짜는 저장 순간의 한국 날짜, 30줄이 넘으면 나눠 보낸다
 - 프로필 카드(`get_profile`, #73)는 저장된 값을 요약으로 보이고 빈 항목만 입력칸으로 연다. 저장은 `set_profile`(체중이 없으면 `log_body_measurement`)을 부른 뒤 `get_profile`을 다시 불러 하루 목표(`target`, `calc_macros`와 같은 계산)를 보여 준다
 - 대화 첫 호출은 `get_profile`이라 프로필 카드가 먼저 뜨고, 다 채운 프로필은 한 줄로 접힌다(#78)
+- 코치 카드(`get_coaching_status`, #93)는 목표별 코치·훈련 부하 막대·우선순위 신호·근력 변화 상위 4종목을 보여 주고, "이번 주 계획 묻기"가 `ui/message`로 코치에게 계획을 묻는다. 새 전용 도구라 배포 후 커넥터를 한 번 다시 연결해야 한다
+- 셀프 트레이너(#98): `save_routine`으로 자기 루틴(분할·종목·세트)을 저장하면 오늘 카드(`get_today`)의 요약 화면에 날짜 칩이 생기고, 다음 차례가 골라진 채 "B 하체 시작"이 된다. 각 종목은 마지막으로 한 무게·횟수로 채우고(처음 하는 종목은 루틴 값), 운동 화면의 "전부 완료"로 세트를 한 번에 체크한다. 무게를 자동으로 올리지 않는다. feature라 재연결은 필요 없다. 루틴이 있으면 `get_coaching_status`는 셀프 트레이너가 기본이다
 - 가이드 카드(`list_features`, #80)는 기능을 섹션별로 보여 주고, "써보기"가 MCP Apps `ui/message`(content는 `ContentBlock[]`)로 예시 문장을 채팅에 보낸다. 쓰기 도구의 예시는 값 없는 질문이고(누르기만 해도 가짜 기록이 남지 않게), `link_health`는 버튼 없이 설명만 둔다. 호스트가 거절하면 그 문장을 직접 입력하라고 보여 준다. 새 기능을 추가하면 `src/ui/guide.js`에도 넣어야 테스트가 통과한다
 - Apple Watch Claude 앱은 카드 렌더가 확인되지 않아 `get_today`·`log_sets`의 `say` 한 줄로 음성 응답한다
 
