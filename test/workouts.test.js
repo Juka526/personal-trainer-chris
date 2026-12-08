@@ -46,6 +46,20 @@ test("ingest: same external_id twice leaves one row, updated", async () => {
   assert.equal(r[0].distance_km, 5.5);
 });
 
+// #114 review: automatic syncs resend the same workouts every run; one whose totals failed to aggregate that time
+// must not wipe the saved ones (closes #91).
+test("ingest: a resend without distance or calories keeps the saved ones", async () => {
+  const db = d1();
+  await seed(db, "u1");
+  await ingest(db, "u1", { workouts: [run({ distance_km: 5, energy_kcal: 300 })] });
+  const { distance_km, energy_kcal, ...bare } = run();
+  await ingest(db, "u1", { workouts: [bare] });
+  const r = rows(db, "u1");
+  assert.deepEqual([r[0].distance_km, r[0].energy_kcal], [5, 300]);
+  await ingest(db, "u1", { workouts: [run({ distance_km: 6 })] }); // a real new value still replaces it
+  assert.equal(rows(db, "u1")[0].distance_km, 6);
+});
+
 test("ingest: the same external_id from two users is two rows", async () => {
   const db = d1();
   await seed(db, "u1");

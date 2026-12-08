@@ -1,7 +1,9 @@
 // Pure: Health Connect permission and aggregate results -> what health.android.js needs. Kept apart from the native
 // library so node:test can run it (test/app-healthconnect.test.js).
 
-export const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession", "Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned"];
+// BackgroundAccessPermission (#114) is not a data type but is asked the same way: once, from every user. Without it
+// only the automatic sync stops; the button still works.
+export const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession", "Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned", "BackgroundAccessPermission"];
 
 // What the first build asked for (once, without recording that it asked).
 const FIRST_BUILD = ["Steps", "SleepSession", "Weight", "ExerciseSession"];
@@ -14,12 +16,16 @@ const FIRST_BUILD = ["Steps", "SleepSession", "Weight", "ExerciseSession"];
 export const hasRead = (granted, type) => granted.some((g) => g.accessType === "read" && g.recordType === type);
 export const toRequest = (granted, asked) => {
   if (!granted.length) return [...TYPES];
+  // No data type readable (e.g. only the background permission left): ask again for everything not granted.
+  if (!canSync(granted)) return TYPES.filter((t) => !hasRead(granted, t));
   const offered = asked ?? FIRST_BUILD;
   return TYPES.filter((t) => !offered.includes(t) && !hasRead(granted, t));
 };
 
 // Distance and calories only make sense next to a workout, so syncing needs one of the first build's types.
 export const canSync = (granted) => FIRST_BUILD.some((t) => hasRead(granted, t));
+
+export const hasBackground = (granted) => hasRead(granted, "BackgroundAccessPermission");
 
 // The stored list of offered types; anything unreadable counts as nothing recorded (null).
 export function parseAsked(raw) {
@@ -38,8 +44,12 @@ const positive = (x) => (Number.isFinite(x) && x > 0 ? x : undefined);
 
 // One workout's aggregates over its session time -> {distance_km?, energy_kcal?}. Active calories first, like iOS
 // (HealthKit's workout energy is active energy), total calories only when no app wrote active calories.
+// "failed" marks an aggregate that threw: unlike "no data", it must not fall back (total calories include basal
+// energy and would replace the saved active calories on the next resend), so calories are left out entirely.
 export function workoutTotals({ distance, active, total } = {}) {
-  const km = positive(written(distance)?.DISTANCE?.inKilometers);
-  const kcal = positive(written(active)?.ACTIVE_CALORIES_TOTAL?.inKilocalories) ?? positive(written(total)?.ENERGY_TOTAL?.inKilocalories);
+  const ok = (r) => (r === "failed" ? undefined : r);
+  const km = positive(written(ok(distance))?.DISTANCE?.inKilometers);
+  const kcal = active === "failed" ? undefined
+    : positive(written(active)?.ACTIVE_CALORIES_TOTAL?.inKilocalories) ?? positive(written(ok(total))?.ENERGY_TOTAL?.inKilocalories);
   return { ...(km !== undefined ? { distance_km: km } : {}), ...(kcal !== undefined ? { energy_kcal: kcal } : {}) };
 }
