@@ -12,7 +12,7 @@ import PtWatch from "./modules/pt-watch";
 const TOKEN_HELP = "토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
 // #114: what keeps automatic sync running, per platform.
 const AUTO_HINT = Platform.OS === "ios"
-  ? "앱 전환기에서 위로 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다. iPhone이 잠겨 있는 동안 들어온 기록은 잠금을 푼 뒤 다음 건강 기록 변경(보통 걸음) 때 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
+  ? "앱 전환기에서 밀어 닫거나 iPhone이 앱을 종료하면(재시동, 오래 쓰지 않을 때) 다시 열 때까지 자동 동기화가 멈춥니다. iPhone이 잠겨 있는 동안 들어온 기록은 잠금을 푼 뒤 다음 건강 기록 변경(보통 걸음) 때 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
   : "자동 동기화가 늦으면: 설정 → 애플리케이션 → PT Chris → 배터리 → 제한 없음. 멈춤이면 헬스 커넥트 → 앱 권한 → PT Chris에서 백그라운드 접근을 허용해 주세요. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요.";
 
 // After a successful button sync (permissions are settled), and on launch for a user who had it on.
