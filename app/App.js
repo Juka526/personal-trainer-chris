@@ -12,7 +12,7 @@ import PtWatch from "./modules/pt-watch";
 const TOKEN_HELP = "토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
 // #114: what keeps automatic sync running, per platform.
 const AUTO_HINT = Platform.OS === "ios"
-  ? "앱 전환기에서 위로 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다. iPhone이 잠겨 있으면 잠금을 푼 뒤에 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
+  ? "앱 전환기에서 위로 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다. iPhone이 잠겨 있는 동안 들어온 기록은 잠금을 푼 뒤 다음 건강 기록 변경(보통 걸음) 때 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
   : "자동 동기화가 늦으면: 설정 → 애플리케이션 → PT Chris → 배터리 → 제한 없음. 멈춤이면 헬스 커넥트 → 앱 권한 → PT Chris에서 백그라운드 접근을 허용해 주세요. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요.";
 
 // After a successful button sync (permissions are settled), and on launch for a user who had it on.
@@ -103,6 +103,8 @@ export default function App() {
     if (gen !== watch.current.gen()) return;
     const failed = await turnOnAuto();
     if (gen === watch.current.gen()) autoFailed.current = failed;
+    // The token was forgotten while turning on: undo, since forgetToken's disableAuto may have run first.
+    else if (!(await SecureStore.getItemAsync(TOKEN_KEY).catch(() => null))) await disableAuto().catch(() => {});
   };
   // A background run that finishes while the screen is open, or coming back to the screen, updates the line.
   useEffect(() => {
@@ -161,7 +163,7 @@ export default function App() {
     setHint(tokenHint(token));
     setStatus("토큰을 저장했습니다.");
     // Not run here: the user just pasted a token and may be on a phone whose watch never had a canceled workout.
-    // The next launch or sync picks the workouts up. Reset before any await (see forgetToken).
+    // The next launch or sync picks the workouts up. Reset right after saving (see forgetToken).
     watch.current.reset();
     resetRuns();
     autoFailed.current = "";
@@ -171,7 +173,8 @@ export default function App() {
 
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
-    // First, before any await: a sync in flight sees the new generation and doesn't turn auto back on.
+    // Right after the delete: a sync in flight sees the new generation and doesn't turn auto back on
+    // (enableIfCurrent also undoes a turn-on that was already under way).
     watch.current.reset();
     resetRuns();
     autoFailed.current = "";
@@ -203,7 +206,9 @@ export default function App() {
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
       }[r.code] ?? r.message ?? "");
       if (r.code === "ok" || r.code === "empty") await enableIfCurrent(gen);
-      // The watch check doesn't depend on there being health data (review of e57ea34).
+      // The watch check doesn't depend on there being health data (review of e57ea34), but offline it would only
+      // add a second "fetch failed" line.
+      if (r.code === "network" && !r.status) return;
       await watch.current.run(token, gen);
     } catch (e) {
       setStatus(e.message);

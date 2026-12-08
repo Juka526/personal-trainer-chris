@@ -70,7 +70,7 @@ export async function readHealth(days, { interactive = true } = {}) {
   // three requests each, so a longer window (#20 backfill) can't flood Health Connect's rate limit.
   const totalsOf = async (r) => {
     const filter = { timeRangeFilter: { operator: "between", startTime: r.startTime, endTime: r.endTime } };
-    const agg = (recordType) => (has(recordType) ? aggregateRecord({ recordType, ...filter }).catch(() => undefined) : undefined);
+    const agg = (recordType) => (has(recordType) ? aggregateRecord({ recordType, ...filter }).catch(() => "failed") : undefined);
     const [distance, active, total] = await Promise.all([agg("Distance"), agg("ActiveCaloriesBurned"), agg("TotalCaloriesBurned")]);
     return workoutTotals({ distance, active, total });
   };

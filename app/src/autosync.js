@@ -118,12 +118,14 @@ const FAILED = { network: "연결 실패", rejected: "서버 거절", error: "�
 
 // 꺼짐: autoOn is false. 멈춤: a 401 or a missing permission (only the user can fix it). 켜짐: with the time since the
 // last success, and the last attempt's failure if there was one (retried on the next trigger). `locked` never shows.
-// failed: turning auto sync on failed (the reason, shown as stopped).
+// failed: turning auto sync on failed (the reason, shown as stopped). A stopped line still says when the last success
+// was. noBackground comes before the last code: the periodic run then fails with no_permission, but the button works,
+// so the background permission is the one to fix.
 export function statusLine(state, now, { on, failed: setupFailed }) {
   if (!on) return "자동 동기화: 꺼짐 · \"지금 동기화\"를 한 번 눌러 주세요";
-  if (setupFailed) return `자동 동기화: 멈춤 · ${setupFailed}`;
-  if (STOPPED[state.lastCode]) return `자동 동기화: 멈춤 · ${STOPPED[state.lastCode]}`;
-  if (state.noBackground) return "자동 동기화: 멈춤 · 백그라운드 읽기 권한이 없습니다";
+  const since = `마지막 성공 ${ago(now - state.lastOkAt)}`;
+  const reason = setupFailed || (state.noBackground ? "백그라운드 읽기 권한이 없습니다" : STOPPED[state.lastCode]);
+  if (reason) return `자동 동기화: 멈춤 · ${reason} · ${since}`;
   const failed = FAILED[state.lastCode] ? ` (마지막 시도 실패: ${FAILED[state.lastCode]}, 다시 시도합니다)` : "";
-  return `자동 동기화: 켜짐 · 마지막 성공 ${ago(now - state.lastOkAt)}${failed}`;
+  return `자동 동기화: 켜짐 · ${since}${failed}`;
 }

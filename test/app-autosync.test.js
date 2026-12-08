@@ -155,7 +155,9 @@ test("Android background permission: a button success without it records it, and
   assert.deepEqual(nextState({ ...ON, noBackground: true }, "network", NOW).noBackground, true);
   assert.deepEqual(parseState(JSON.stringify({ ...ON, noBackground: true })), { ...ON, noBackground: true });
   assert.deepEqual(parseState(JSON.stringify({ ...ON, noBackground: "yes" })), ON);
-  assert.equal(statusLine({ ...ON, noBackground: true }, NOW, { on: true }), "자동 동기화: 멈춤 · 백그라운드 읽기 권한이 없습니다");
+  assert.equal(statusLine({ ...ON, noBackground: true }, NOW, { on: true }), "자동 동기화: 멈춤 · 백그라운드 읽기 권한이 없습니다 · 마지막 성공 1시간 전");
+  // the periodic run then fails with no_permission: still the background permission, since the button works
+  assert.equal(statusLine({ ...ON, noBackground: true, lastCode: "no_permission" }, NOW, { on: true }), "자동 동기화: 멈춤 · 백그라운드 읽기 권한이 없습니다 · 마지막 성공 1시간 전");
 });
 
 test("statusLine: one line per state", () => {
@@ -168,7 +170,7 @@ test("statusLine: one line per state", () => {
   assert.equal(ok(2 * 86400000, "network"), "자동 동기화: 켜짐 · 마지막 성공 2일 전 (마지막 시도 실패: 연결 실패, 다시 시도합니다)");
   assert.equal(ok(MIN, "rejected"), "자동 동기화: 켜짐 · 마지막 성공 1분 전 (마지막 시도 실패: 서버 거절, 다시 시도합니다)");
   assert.equal(ok(MIN, "error"), "자동 동기화: 켜짐 · 마지막 성공 1분 전 (마지막 시도 실패: 오류, 다시 시도합니다)");
-  assert.equal(ok(MIN, "unauthorized"), "자동 동기화: 멈춤 · 토큰이 맞지 않습니다");
-  assert.equal(ok(MIN, "no_permission"), "자동 동기화: 멈춤 · 읽기 권한이 없습니다");
-  assert.equal(statusLine(ON, NOW, { on: true, failed: "등록하지 못했습니다" }), "자동 동기화: 멈춤 · 등록하지 못했습니다");
+  assert.equal(ok(MIN, "unauthorized"), "자동 동기화: 멈춤 · 토큰이 맞지 않습니다 · 마지막 성공 1분 전");
+  assert.equal(ok(MIN, "no_permission"), "자동 동기화: 멈춤 · 읽기 권한이 없습니다 · 마지막 성공 1분 전");
+  assert.equal(statusLine(ON, NOW, { on: true, failed: "등록하지 못했습니다" }), "자동 동기화: 멈춤 · 등록하지 못했습니다 · 마지막 성공 1시간 전");
 });

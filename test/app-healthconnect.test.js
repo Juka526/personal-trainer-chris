@@ -67,6 +67,23 @@ test("permissions: background access is asked once from users of earlier builds,
   assert.equal(hasBackground([g("Steps"), g("BackgroundAccessPermission")]), true);
 });
 
+// Review of 0bfcb95: only the background permission left (data reads revoked) must still bring the screen back.
+test("permissions: with no data read granted, everything not granted is asked again", () => {
+  const onlyBackground = [g("BackgroundAccessPermission")];
+  assert.equal(canSync(onlyBackground), false);
+  assert.deepEqual(toRequest(onlyBackground, TYPES), TYPES.filter((t) => t !== "BackgroundAccessPermission"));
+});
+
+// Review of 0bfcb95: a failed aggregate is not "no data". Falling back to total calories (basal included) would
+// replace the saved active calories on every automatic resend, which the server's COALESCE can't stop.
+test("workout totals: when the active-calories read failed, no calories are sent at all", () => {
+  const origin = [{ packageName: "x" }];
+  assert.deepEqual(workoutTotals({ active: "failed", total: { ENERGY_TOTAL: kcal(400), dataOrigins: origin } }), {});
+  assert.deepEqual(workoutTotals({ distance: "failed", active: { ACTIVE_CALORIES_TOTAL: kcal(120), dataOrigins: origin } }), { energy_kcal: 120 });
+  // active read fine but empty: total is still the fallback
+  assert.deepEqual(workoutTotals({ active: undefined, total: { ENERGY_TOTAL: kcal(400), dataOrigins: origin } }), { energy_kcal: 400 });
+});
+
 // Review of 6d6706c
 test("permissions: with nothing granted the screen comes back on the next sync (back button / deny all)", () => {
   assert.deepEqual(toRequest([], TYPES), TYPES);
