@@ -1,7 +1,7 @@
 process.env.TZ = "Asia/Seoul";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoOn, classify, createRunner, decide, nextState, parseState, statusLine, PERIODIC_GAP_MS } from "../app/src/autosync.js";
+import { autoOn, classify, createRunner, decide, nextState, parseState, statusLine, PERIODIC_GAP_MS, RUN_LIMIT_MS } from "../app/src/autosync.js";
 
 // #114: the app syncs without being opened (HealthKit observer on iOS, a periodic task on both platforms).
 const NOW = new Date("2026-12-08T14:00:00+09:00").getTime();
@@ -43,6 +43,18 @@ test("decide: the periodic task skips a recent success; observers never do; fail
   assert.deepEqual(decide({ trigger: "observer", hasToken: true, state: recent, now: NOW }), { action: "run" });
   assert.deepEqual(decide({ trigger: "periodic", hasToken: true, state: { ...ON, lastOkAt: NOW - PERIODIC_GAP_MS - 1 }, now: NOW }), { action: "run" });
   assert.deepEqual(decide({ trigger: "periodic", hasToken: true, state: { ...ON, lastCode: "rejected" }, now: NOW }), { action: "run" });
+});
+
+test("decide: a success stamped in the future (clock set back) doesn't hold the periodic task off", () => {
+  const ahead = { ...ON, lastOkAt: NOW + 86400000 };
+  assert.deepEqual(decide({ trigger: "periodic", hasToken: true, state: ahead, now: NOW }), { action: "run" });
+});
+
+test("decide: right after turning on, the observer's first fire (same data the button just sent) is skipped", () => {
+  const base = { hasToken: true, state: { ...ON, lastOkAt: NOW }, now: NOW + 2000 };
+  assert.deepEqual(decide({ ...base, trigger: "observer", quietUntil: NOW + 10000 }), { action: "skip", reason: "just_synced" });
+  assert.deepEqual(decide({ ...base, trigger: "observer", quietUntil: NOW + 1000 }), { action: "run" });
+  assert.deepEqual(decide({ ...base, trigger: "manual", quietUntil: NOW + 10000 }), { action: "run" });
 });
 
 // A doRun whose runs finish when the test says so.
@@ -173,4 +185,29 @@ test("statusLine: one line per state", () => {
   assert.equal(ok(MIN, "unauthorized"), "자동 동기화: 멈춤 · 토큰이 맞지 않습니다 · 마지막 성공 1분 전");
   assert.equal(ok(MIN, "no_permission"), "자동 동기화: 멈춤 · 읽기 권한이 없습니다 · 마지막 성공 1분 전");
   assert.equal(statusLine(ON, NOW, { on: true, failed: "등록하지 못했습니다" }), "자동 동기화: 멈춤 · 등록하지 못했습니다 · 마지막 성공 1시간 전");
+});
+
+test("runner: an automatic run that never finishes is given up after RUN_LIMIT_MS, and the next one starts", async () => {
+  const calls = [];
+  const runner = createRunner((trigger, isCurrent) => new Promise((resolve) => calls.push({ trigger, isCurrent, done: resolve })), { limitMs: 20 });
+  const stuck = runner.run("periodic");
+  assert.deepEqual(await stuck, { code: "error", message: "시간 초과" });
+  assert.equal(calls[0].isCurrent(), false); // its late result is not recorded
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(runner.running(), false);
+  const next = runner.run("observer");
+  await new Promise((r) => setTimeout(r, 0));
+  calls[1].done({ code: "ok" });
+  assert.deepEqual(await next, { code: "ok" });
+  assert.ok(RUN_LIMIT_MS > 15000 && RUN_LIMIT_MS <= 25000); // above the fetch timeout, inside iOS's 25 s wake
+});
+
+test("runner: the button's run has no limit (it may wait on a permission screen)", async () => {
+  const calls = [];
+  const runner = createRunner((trigger) => new Promise((resolve) => calls.push({ trigger, done: resolve })), { limitMs: 5 });
+  const press = runner.run("manual");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(runner.running(), true);
+  calls[0].done({ code: "ok" });
+  assert.deepEqual(await press, { code: "ok" });
 });

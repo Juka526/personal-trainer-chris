@@ -13,9 +13,11 @@ import { autoOn, classify, createRunner, decide, nextState, parseState, SYNC_DAY
 export const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
 const INGEST_URL = `${ORIGIN}/ingest/health`;
 export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged
-export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode}, never the token
+export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
 export const TASK = "pt-chris-health-sync";
-const TIMEOUT_MS = 15000; // iOS gives an observer wake 25 s; reading and sending must fit in it
+const TIMEOUT_MS = 15000; // the send; the whole automatic run is limited by RUN_LIMIT_MS (autosync.js)
+const QUIET_MS = 10000; // see decide's "just_synced"
+let quietUntil = 0;
 
 // A read that throws is a locked iPhone (Keychain items are readable only after unlock): it must not look like
 // "no token" or an empty state, which would turn auto off or lift a 401 stop.
@@ -40,7 +42,7 @@ export const onResult = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
 async function doRun(trigger, isCurrent) {
   const { token, state, locked } = await readStored();
-  const d = decide({ trigger, hasToken: !!token, state, now: Date.now(), locked });
+  const d = decide({ trigger, hasToken: !!token, state, now: Date.now(), locked, quietUntil });
   if (d.action === "skip") return { skipped: d.reason };
   if (!token) return { code: "no_token", message: "저장된 토큰이 없습니다." }; // the button only
   let result, health;
@@ -91,10 +93,14 @@ export const resetRuns = () => runner.reset();
 
 // Turned on after a successful button sync (permissions are settled by then), and at launch for a user who has it
 // on; both calls are harmless when already on. Off when the token is forgotten. Throws when it can't be turned on;
-// the message is shown in the status line.
-export async function enableAuto() {
+// the message is shown in the status line. justSynced: the button just sent these 7 days, so the observers' first
+// fire after re-registering is skipped. Not at launch: there that fire may carry changes made while the app was
+// closed. (JS can't ask whether the types are already configured, and a reinstall clears them natively while the
+// Keychain state says on, so launch configures every time.)
+export async function enableAuto({ justSynced = false } = {}) {
   if (Platform.OS === "ios") {
     const { configureBackgroundTypes, UpdateFrequency } = require("@kingstinct/react-native-healthkit");
+    if (justSynced) quietUntil = Date.now() + QUIET_MS;
     await configureBackgroundTypes(READ_TYPES, UpdateFrequency.immediate);
   }
   if ((await BackgroundTask.getStatusAsync()) !== BackgroundTask.BackgroundTaskStatus.Available) {

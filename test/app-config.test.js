@@ -22,3 +22,8 @@ test("the periodic task library is installed, with its plugin (iOS BGTaskSchedul
   assert.ok(pkg.dependencies["expo-background-task"]);
   assert.ok(pkg.dependencies["expo-task-manager"]);
 });
+
+test("iOS: the Health permission text promises automatic sending only while the app is running (#120)", () => {
+  const hk = plugin("@kingstinct/react-native-healthkit");
+  assert.match(hk[1].NSHealthShareUsageDescription, /실행 중/);
+});

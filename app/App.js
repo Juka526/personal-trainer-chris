@@ -17,9 +17,9 @@ const AUTO_HINT = Platform.OS === "ios"
 
 // After a successful button sync (permissions are settled), and on launch for a user who had it on.
 // -> "" when on, else why it couldn't be turned on (shown in the status line).
-async function turnOnAuto() {
+async function turnOnAuto(opts) {
   try {
-    await enableAuto();
+    await enableAuto(opts);
     return "";
   } catch (e) {
     return e.message || "자동 동기화를 켜지 못했습니다";
@@ -99,9 +99,9 @@ export default function App() {
     setAuto(statusLine(state, Date.now(), { on, failed: autoFailed.current }));
   };
   // Only while the token it was started with is still the token (saving or forgetting one bumps the generation).
-  const enableIfCurrent = async (gen) => {
+  const enableIfCurrent = async (gen, opts) => {
     if (gen !== watch.current.gen()) return;
-    const failed = await turnOnAuto();
+    const failed = await turnOnAuto(opts);
     if (gen === watch.current.gen()) autoFailed.current = failed;
     // The token was forgotten while turning on: undo, since forgetToken's disableAuto may have run first.
     else if (!(await SecureStore.getItemAsync(TOKEN_KEY).catch(() => null))) await disableAuto().catch(() => {});
@@ -119,11 +119,13 @@ export default function App() {
   if (!watch.current) watch.current = watchRunner(syncWatch, setWatchStatus);
 
   useEffect(() => {
-    // An iOS observer or the periodic task can start the app in the background, which also mounts this screen.
-    // Only a launch the user sees runs the watch check (it may ask for permission) and turns auto sync back on.
+    // Android's periodic task can start the app without showing it, which also mounts this screen (an iOS launch in
+    // the background doesn't start JS with the Expo 58 template, #120). Only a launch the user sees runs the watch
+    // check (it may ask for permission) and turns auto sync back on. Coming back to an app that stayed alive checks
+    // the watch again: workouts sent from chat meanwhile would otherwise wait for the button or a fresh start.
     let started = false;
     const start = () => {
-      if (started) return;
+      if (started) return checkWatch();
       started = true;
       launch();
     };
@@ -131,6 +133,13 @@ export default function App() {
     const sub = AppState.addEventListener("change", (s) => { if (s === "active") start(); });
     return () => sub.remove();
   }, []);
+
+  const checkWatch = () => {
+    const gen = watch.current.gen();
+    SecureStore.getItemAsync(TOKEN_KEY)
+      .then((token) => token && watch.current.run(token, gen)) // tidied at launch; watchRunner skips overlaps
+      .catch(() => {});
+  };
 
   const launch = () => {
     // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no single token).
@@ -205,7 +214,7 @@ export default function App() {
         rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
       }[r.code] ?? r.message ?? "");
-      if (r.code === "ok" || r.code === "empty") await enableIfCurrent(gen);
+      if (r.code === "ok" || r.code === "empty") await enableIfCurrent(gen, { justSynced: true });
       // The watch check doesn't depend on there being health data (review of e57ea34), but offline it would only
       // add a second "fetch failed" line.
       if (r.code === "network" && !r.status) return;
