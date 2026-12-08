@@ -140,7 +140,23 @@ export function loadPos(acwr) {
 
 // #93 coach card: the sentence the "ask the coach" button sends, naming the coach so the model answers as it.
 export function coachPrompt(coach) {
+  // the self-trainer follows the user's routine, so it asks for the next day rather than a new plan
+  if (coach?.id === "self") return `${coach.name}, 내 루틴 다음 차례와 지난번 기록 알려 줘.`;
   return `${coach?.name ?? "코치"}, 내 데이터로 이번 주 계획을 짜 줘.`;
+}
+
+// The coach card's button label: says what coachPrompt asks.
+export function coachAskLabel(coach) {
+  return coach?.id === "self" ? "다음 차례 묻기" : "이번 주 계획 묻기";
+}
+
+// The set the steppers edit: the picked row, else the first set not yet done, else (all done, e.g. after 전부 완료)
+// the last done set not saved yet. Saved sets are read-only, so never one of them; -1 = none.
+export function stepperSet(sets, sel) {
+  if (sel != null && sets[sel] && !sets[sel].saved) return sel;
+  const next = sets.findIndex((x) => !x.done && !x.saved);
+  if (next >= 0) return next;
+  return sets.findLastIndex((x) => x.done && !x.saved);
 }
 
 // #93 coach card: at most n weighted lifts, the biggest change first (either way), then those with no change yet.

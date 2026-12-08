@@ -353,7 +353,7 @@ const kg = (w) => (w ? fmt(w, w % 1 ? 1 : 0) + "kg" : "맨몸");
 // The set table: one row per set, each with its own weight and reps. The steppers edit the selected row (the first
 // set not yet done, or the row tapped); the check marks a set done, starts the rest timer and moves to the next set.
 // Saved sets are read-only (to fix one: delete_sets in chat, then log again), so they are never selected; -1 = none.
-const selOf = (r) => (r.sel != null && r.sets[r.sel] && !r.sets[r.sel].saved ? r.sel : r.sets.findIndex((x) => !x.done && !x.saved));
+const selOf = (r) => stepperSet(r.sets, r.sel);
 function renderList() {
   const list = $("#list"); list.innerHTML = "";
   rows.forEach((r) => {
@@ -379,6 +379,7 @@ function renderList() {
       ok.setAttribute("aria-pressed", String(x.done || !!x.saved));
       ok.onclick = (e) => {
         e.stopPropagation();
+        if (saving) return; // the rows being sent must stay as sent until the answer
         x.done = !x.done;
         if (x.done) { const next = r.sets.findIndex((y, j) => j > k && !y.done && !y.saved); r.sel = next < 0 ? k : next; startRest(); }
         commit();
@@ -394,13 +395,13 @@ function renderList() {
     });
     const add = el("button", "addset", "+ 세트 추가");
     add.type = "button";
-    add.onclick = () => { const last = r.sets[r.sets.length - 1] || { weight_kg: 20, reps: 10 }; r.sets.push({ weight_kg: last.weight_kg, reps: last.reps, prev: null, done: false }); r.sel = r.sets.length - 1; dirty = true; commit(); };
+    add.onclick = () => { if (saving) return; const last = r.sets[r.sets.length - 1] || { weight_kg: 20, reps: 10 }; r.sets.push({ weight_kg: last.weight_kg, reps: last.reps, prev: null, done: false }); r.sel = r.sets.length - 1; dirty = true; commit(); };
     card.append(t, add);
     list.append(card);
   });
   $("#save").disabled = saving || !rows.some((r) => r.sets.some((x) => x.done));
 }
-function edit(set, k, v) { if (set.saved) return; set[k] = v; dirty = true; commit(); }
+function edit(set, k, v) { if (saving || set.saved) return; set[k] = v; dirty = true; commit(); }
 function commit() { store.save(); renderList(); }
 function startRest() {
   restEnd = Date.now() + REST_SEC * 1000;
@@ -415,7 +416,7 @@ function startRest() {
 }
 $("#start").onclick = () => show("workout");
 $("#back").onclick = () => { renderRoutine(); show("summary"); };
-$("#alldone").onclick = () => { markAllDone(rows); commit(); };
+$("#alldone").onclick = () => { if (saving) return; markAllDone(rows); commit(); };
 $("#addform").onsubmit = (e) => {
   e.preventDefault();
   const name = $("#newname").value.trim();
@@ -767,7 +768,7 @@ view.onResult = (d) => {
   }
   $("#liftsBox").hidden = !lifts.length;
   prompt = coachPrompt(d.coach);
-  $("#ask").textContent = "이번 주 계획 묻기";
+  $("#ask").textContent = coachAskLabel(d.coach);
   $("#ask").disabled = false;
   $("#askNote").hidden = true;
   $("#disc").textContent = d.disclaimer || "";
