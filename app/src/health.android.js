@@ -5,16 +5,20 @@ import {
   aggregateGroupByPeriod, aggregateRecord, ExerciseType, getGrantedPermissions, getSdkStatus, initialize, readRecords, requestPermission,
   SdkAvailabilityStatus,
 } from "react-native-health-connect";
-import { canSync, hasRead, parseAsked, toRequest, TYPES, workoutTotals } from "./healthconnect-map";
+import { canSync, hasBackground, hasRead, parseAsked, toRequest, TYPES, workoutTotals } from "./healthconnect-map";
 import { LIMITS, localDate, sleepDay, syncStart } from "./payload";
 
 const ASKED_KEY = "hc_asked_types"; // which read types the permission screen already offered (not a secret)
 const EXERCISE_NAME = Object.fromEntries(Object.entries(ExerciseType).map(([name, n]) => [n, name]));
 
+export const READ_TYPES = []; // iOS only: the HealthKit types the app is woken for (#114)
 export const SOURCE_HINT = "삼성헬스를 쓰면: 삼성헬스 → 설정 → 헬스 커넥트에서 동기화를 켜 주세요.";
 
-// The last `days` local dates, today included.
-export async function readHealth(days) {
+const noPermission = (message) => Object.assign(new Error(message), { code: "no_permission" });
+
+// The last `days` local dates, today included. `interactive: false` (automatic sync, #114) never shows the
+// permission screen, and needs the background read permission since the app may not be in the foreground.
+export async function readHealth(days, { interactive = true } = {}) {
   if ((await getSdkStatus()) !== SdkAvailabilityStatus.SDK_AVAILABLE) {
     throw new Error("헬스 커넥트를 쓸 수 없습니다. Play 스토어에서 헬스 커넥트를 설치하거나 업데이트해 주세요.");
   }
@@ -22,15 +26,16 @@ export async function readHealth(days) {
   // Ask each type once: a user who declined some types shouldn't see the permission screen on every sync, but a
   // type added by a later build (distance, calories: #55) is still offered to users who granted the old ones.
   let granted = await getGrantedPermissions();
-  const ask = toRequest(granted, parseAsked(await SecureStore.getItemAsync(ASKED_KEY)));
+  const ask = interactive ? toRequest(granted, parseAsked(await SecureStore.getItemAsync(ASKED_KEY))) : [];
   if (ask.length) {
     granted = [...granted, ...(await requestPermission(ask.map((recordType) => ({ accessType: "read", recordType }))))];
     // Every type has now been granted or offered once; a declined one isn't offered again.
     await SecureStore.setItemAsync(ASKED_KEY, JSON.stringify(TYPES));
   }
   const has = (t) => hasRead(granted, t);
+  if (!interactive && !hasBackground(granted)) throw noPermission("헬스 커넥트 백그라운드 읽기 권한이 없습니다.");
   if (!canSync(granted)) {
-    throw new Error("헬스 커넥트 읽기 권한이 없습니다. 다시 눌러 허용하거나, 헬스 커넥트 앱 → 앱 권한 → PT Chris에서 허용해 주세요.");
+    throw noPermission("헬스 커넥트 읽기 권한이 없습니다. 다시 눌러 허용하거나, 헬스 커넥트 앱 → 앱 권한 → PT Chris에서 허용해 주세요.");
   }
 
   const start = syncStart(days);

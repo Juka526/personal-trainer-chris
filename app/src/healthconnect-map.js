@@ -1,7 +1,9 @@
 // Pure: Health Connect permission and aggregate results -> what health.android.js needs. Kept apart from the native
 // library so node:test can run it (test/app-healthconnect.test.js).
 
-export const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession", "Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned"];
+// BackgroundAccessPermission (#114) is not a data type but is asked the same way: once, from every user. Without it
+// only the automatic sync stops; the button still works.
+export const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession", "Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned", "BackgroundAccessPermission"];
 
 // What the first build asked for (once, without recording that it asked).
 const FIRST_BUILD = ["Steps", "SleepSession", "Weight", "ExerciseSession"];
@@ -20,6 +22,8 @@ export const toRequest = (granted, asked) => {
 
 // Distance and calories only make sense next to a workout, so syncing needs one of the first build's types.
 export const canSync = (granted) => FIRST_BUILD.some((t) => hasRead(granted, t));
+
+export const hasBackground = (granted) => hasRead(granted, "BackgroundAccessPermission");
 
 // The stored list of offered types; anything unreadable counts as nothing recorded (null).
 export function parseAsked(raw) {

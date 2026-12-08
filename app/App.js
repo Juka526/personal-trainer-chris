@@ -1,16 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
-import { buildPayload } from "./src/payload";
-import { readHealth, SOURCE_HINT } from "./src/health";
+import { SOURCE_HINT } from "./src/health";
+import { statusLine } from "./src/autosync";
+import { autoEnabled, clearState, disableAuto, enableAuto, loadState, onResult, ORIGIN, runSync, TOKEN_KEY } from "./src/sync-run";
+import { subscribe } from "./background";
 import { parseToken, tokenHint } from "./src/token";
 import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS, watchRunner } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
 
-const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
-const INGEST_URL = `${ORIGIN}/ingest/health`;
-const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged, and only its length and ends are shown
-const SYNC_DAYS = 7;
+const TOKEN_HELP = "토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
+// #114: what keeps automatic sync running, per platform.
+const AUTO_HINT = Platform.OS === "ios"
+  ? "앱 전환기에서 위로 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다. iPhone이 잠겨 있으면 잠금을 푼 뒤에 보냅니다."
+  : "자동 동기화가 늦으면: 설정 → 애플리케이션 → PT Chris → 배터리 → 제한 없음. 멈춤이면 헬스 커넥트 → 앱 권한 → PT Chris에서 백그라운드 접근을 허용해 주세요.";
+
+// After a successful button sync (permissions are settled), and on launch for a user who had it on.
+async function turnOnAuto() {
+  await enableAuto();
+  subscribe(); // move the HealthKit subscriptions onto the observers just configured
+}
 
 // Why a pasted (or previously saved) value holds no usable token; app/src/token.js parseToken errors.
 const TOKEN_ERRORS = {
@@ -75,6 +84,14 @@ export default function App() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [watchStatus, setWatchStatus] = useState("");
+  const [auto, setAuto] = useState("");
+
+  const refreshAuto = async () => {
+    const [enabled, state] = await Promise.all([autoEnabled(), loadState()]);
+    setAuto(statusLine(state, Date.now(), { enabled }));
+  };
+  // A background run that finishes while the screen is open updates the line.
+  useEffect(() => onResult(() => { refreshAuto().catch(() => {}); }), []);
 
   // One run at a time: launch and "지금 동기화" can overlap, and two runs would schedule the same pending list twice.
   // Token generation is read with the token, so a run with a token since saved over or forgotten is skipped (app/src/watch.js).
@@ -96,6 +113,8 @@ export default function App() {
       }
       setHint(token ? tokenHint(token) : "");
       if (token) watch.current.run(token, gen);
+      if (token && ((await autoEnabled()) || (await loadState()).lastOkAt)) await turnOnAuto().catch(() => {});
+      await refreshAuto();
     })().catch(() => {
       setHint("");
       setStatus("저장된 토큰을 읽거나 정리하지 못했습니다. 토큰을 다시 붙여 넣어 주세요.");
@@ -109,6 +128,8 @@ export default function App() {
     setDraft("");
     setHint(tokenHint(token));
     setStatus("토큰을 저장했습니다.");
+    await clearState(); // the old token's results (a 401 stop) don't apply to this one
+    refreshAuto().catch(() => {});
     // Not run here: the user just pasted a token and may be on a phone whose watch never had a canceled workout.
     // The next launch or sync picks the workouts up.
     watch.current.reset();
@@ -116,39 +137,37 @@ export default function App() {
 
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
+    await disableAuto().catch(() => {});
+    refreshAuto().catch(() => {});
     watch.current.reset();
     setHint("");
     setStatus("이 기기에서 토큰을 지웠습니다. 서버의 토큰까지 끊으려면 채팅에서 link_health로 새 토큰을 받으세요(이전 토큰은 그때 폐기됩니다).");
   };
 
+  // The same path as the automatic runs (src/sync-run.js), so a button press never overlaps one.
   const sync = async () => {
     setBusy(true);
-    setStatus("건강 데이터를 읽는 중…");
+    setStatus("건강 데이터를 읽고 보내는 중…");
     try {
       const gen = watch.current.gen();
       const token = await SecureStore.getItemAsync(TOKEN_KEY);
-      const body = buildPayload(await readHealth(SYNC_DAYS));
-      // The watch check doesn't depend on there being health data (review of e57ea34).
-      if (!body) {
-        setStatus(`최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`);
-        return await watch.current.run(token, gen);
-      }
-      setStatus("보내는 중…");
-      const r = await fetch(INGEST_URL, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const j = await r.json().catch(() => ({}));
+      const r = await runSync("manual");
       // 401: the same token would fail the watch check too, so it is skipped rather than showing the steps twice.
-      if (r.status === 401) return setStatus("토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.");
-      if (!r.ok) setStatus(`서버가 거절했습니다: ${j.error ?? r.status}`);
-      else setStatus(`보냈습니다: ${j.days}일, 운동 ${j.workouts}개`);
+      if (r.code === "unauthorized") return setStatus(TOKEN_HELP);
+      setStatus({
+        ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개`,
+        empty: `최근 ${r.window}일에 보낼 데이터가 없습니다.`,
+        rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
+        network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
+      }[r.code] ?? r.message ?? "");
+      if (r.code === "ok" || r.code === "empty") await turnOnAuto().catch(() => {});
+      // The watch check doesn't depend on there being health data (review of e57ea34).
       await watch.current.run(token, gen);
     } catch (e) {
       setStatus(e.message);
     } finally {
       setBusy(false);
+      refreshAuto().catch(() => {});
     }
   };
 
@@ -167,8 +186,10 @@ export default function App() {
       {!!hint && (
         <View style={s.card}>
           <Pressable style={[s.button, busy && s.disabled]} onPress={sync} disabled={busy}>
-            <Text style={s.buttonText}>지금 동기화 (최근 {SYNC_DAYS}일)</Text>
+            <Text style={s.buttonText}>지금 동기화</Text>
           </Pressable>
+          {!!auto && <Text style={s.label}>{auto}</Text>}
+          <Text style={s.hint}>{AUTO_HINT}</Text>
           {!!SOURCE_HINT && <Text style={s.hint}>{SOURCE_HINT}</Text>}
           <Text style={s.hint}>저장된 토큰: {hint}</Text>
           <Pressable onPress={forgetToken}><Text style={s.link}>이 기기에서 토큰 지우기</Text></Pressable>

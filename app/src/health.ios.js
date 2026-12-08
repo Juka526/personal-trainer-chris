@@ -11,16 +11,19 @@ const WEIGHT = "HKQuantityTypeIdentifierBodyMass";
 const SLEEP = "HKCategoryTypeIdentifierSleepAnalysis";
 const WORKOUT = "HKWorkoutTypeIdentifier";
 const DAY_MS = 86400000;
+// Also the types HealthKit wakes the app for (background.js, #114).
+export const READ_TYPES = [STEPS, WEIGHT, SLEEP, WORKOUT];
 
 // iOS never reports a declined read, so the only hint we can give is where to allow it.
 export const SOURCE_HINT = "데이터가 비어 있으면: 설정 → 건강 → 데이터 접근 및 기기 → PT Chris에서 읽기를 허용해 주세요.";
 
-// The last `days` local dates, today included.
-export async function readHealth(days) {
+// The last `days` local dates, today included. `interactive: false` (automatic sync, #114) never asks for access:
+// the button already did, and a sheet can't show while the app is in the background.
+export async function readHealth(days, { interactive = true } = {}) {
   if (!isHealthDataAvailable()) throw new Error("이 기기에서는 건강 앱 데이터를 쓸 수 없습니다.");
   // iOS shows the sheet only the first time; it never says what was declined (HealthKit hides read denials),
   // so a declined type just comes back empty.
-  await requestAuthorization({ toRead: [STEPS, WEIGHT, SLEEP, WORKOUT] });
+  if (interactive) await requestAuthorization({ toRead: READ_TYPES });
 
   const start = syncStart(days);
   const now = new Date();
