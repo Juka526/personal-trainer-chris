@@ -145,6 +145,20 @@ export function coachPrompt(coach) {
   return `${coach?.name ?? "코치"}, 내 데이터로 이번 주 계획을 짜 줘.`;
 }
 
+// The coach card's button label: says what coachPrompt asks.
+export function coachAskLabel(coach) {
+  return coach?.id === "self" ? "다음 차례 묻기" : "이번 주 계획 묻기";
+}
+
+// The set the steppers edit: the picked row, else the first set not yet done, else (all done, e.g. after 전부 완료)
+// the last done set not saved yet. Saved sets are read-only, so never one of them; -1 = none.
+export function stepperSet(sets, sel) {
+  if (sel != null && sets[sel] && !sets[sel].saved) return sel;
+  const next = sets.findIndex((x) => !x.done && !x.saved);
+  if (next >= 0) return next;
+  return sets.findLastIndex((x) => x.done && !x.saved);
+}
+
 // #93 coach card: at most n weighted lifts, the biggest change first (either way), then those with no change yet.
 // Bodyweight lifts (best reps) count too: their move is the change in reps as a percent.
 export function topLifts(exercises, n) {

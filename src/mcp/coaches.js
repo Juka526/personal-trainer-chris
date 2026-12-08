@@ -44,11 +44,12 @@ export const COACHES = {
     name: "셀프 트레이너",
     mission: "내 루틴을 내 방식대로 꾸준히 이어가요.",
     rate_pct: null,
+    // the original self order, with the saved goal's warnings slotted in (#113 follow-up)
     priority: ["load_spike", "cut_too_fast", "bulk_too_fast", "no_rest_7d", "short_sleep", "inactive_7d", "strength_drop", "kcal_over",
-      "kcal_under", "low_protein", "weight_off_goal", "cut_stalled", "bulk_stalled", "weight_drift", "below_150min", "strength_stall",
-      "load_high", "load_low", "strength_progress", "goal_missing"],
+      "kcal_under", "load_high", "load_low", "weight_off_goal", "low_protein", "cut_stalled", "bulk_stalled", "weight_drift",
+      "below_150min", "strength_stall", "strength_progress", "goal_missing"],
     brief:
-      "Self-trainer for a user who keeps their own routine (get_routine). The user leads: do not rewrite or replace the routine, do not push a new program. Help them continue it: say which day is up next and what they did last time. Speak up for safety signals (load spike, no rest, short sleep), long breaks, and the saved goal's warnings (weight rate, calories, protein, strength); keep any fix inside their routine (food, rest, load on the same exercises) and suggest a load change only when asked. Brief and practical.",
+      "Self-trainer for a user who keeps their own routine (get_routine). The user leads: do not rewrite or replace the routine, do not push a new program. Help them continue it: say which day is up next and what they did last time. Speak up for safety signals (load spike, no rest, short sleep), long breaks, and the saved goal's warnings (weight rate or drift, calories, protein, strength, weekly active minutes); keep any fix inside their routine (food, rest, sessions they already do) and suggest a load change only when asked. Never suggest eating under the saved target by more than 500 kcal or crash diets. Brief and practical.",
   },
 };
 
@@ -63,6 +64,8 @@ const MESSAGES = {
   strength_stall: "최근 2주 동안 추정 1RM이나 최고 횟수가 오른 종목이 없어요. 무게나 횟수를 조금씩 올려 보세요.",
   below_150min: "최근 7일 운동 시간이 150분보다 적어요(동기화된 운동 기준).",
   weight_drift: "최근 2주 체중이 1.5kg 이상 바뀌었어요. 유지가 목표라면 식사량을 점검하세요.",
+  // self-trainer (#98): the user decides the load, so a stall is only reported
+  strength_stall_self: "최근 2주 동안 추정 1RM이나 최고 횟수가 오른 종목이 없어요.",
   routine_missing: "저장된 루틴이 없어서 목표 코치가 맡았어요. 지금 하는 루틴을 저장하면 셀프 트레이너를 부를 수 있어요.",
   goal_missing: "저장된 목표가 없어서 건강·체력 코치가 맡았어요. 감량·유지·증량 중 목표를 정하면 맞는 코치로 바뀌어요.",
 };
@@ -72,7 +75,12 @@ const MESSAGES = {
 // A saved routine (#98) means the user keeps their own program: the self-trainer, unless they ask for another coach.
 export function pickCoach(goal, requested, hasRoutine = false) {
   const saved_goal = goal ?? null;
-  const pick = (id, chosen_by) => { const { rate_pct, ...c } = COACHES[id]; return { ...c, weekly_rate_alert_pct: rate_pct, chosen_by, saved_goal }; };
+  const pick = (id, chosen_by) => {
+    const { rate_pct, ...c } = COACHES[id];
+    // self gives the saved goal's rate warnings, so it reports that goal's band
+    const band = id === "self" ? (COACHES[saved_goal]?.rate_pct ?? null) : rate_pct;
+    return { ...c, weekly_rate_alert_pct: band, chosen_by, saved_goal };
+  };
   // self needs a saved routine: fall back to the goal coach and say so (fallback_from -> routine_missing signal)
   if (requested === "self" && !hasRoutine) { const c = pickCoach(goal, null, false); return { ...c, fallback_from: "self" }; }
   if (requested && COACHES[requested]) return pick(requested, requested === goal ? "goal" : "request");
@@ -112,7 +120,7 @@ export function coachSignals(status, coach) {
     if (status.load.sessions_28d > 0 && status.load.last_7d_min < 150) out.push("below_150min");
     if (status.body.weight_change_14d_kg !== null && status.body.weight_span_days >= 7 && Math.abs(status.body.weight_change_14d_kg) >= 1.5) out.push("weight_drift");
   }
-  return out.map((code) => ({ code, message: MESSAGES[code] }));
+  return out.map((code) => ({ code, message: (coach.id === "self" && MESSAGES[code + "_self"]) || MESSAGES[code] }));
 }
 
 const GOOD = new Set(["strength_progress"]);

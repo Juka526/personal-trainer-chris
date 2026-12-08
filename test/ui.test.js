@@ -504,7 +504,7 @@ test("today card: day chips lock after any change, and the routine tag needs the
 test("today card (review 3b5e787): server-saved rows don't lock the chips, saved rows can't be selected or edited, routine button can't double-send", () => {
   const html = UI_RESOURCES.get(URIS.get_today).html();
   assert.match(html, /x\.done \|\| x\.local/);
-  assert.match(html, /if \(set\.saved\) return/);
+  assert.match(html, /if \(saving \|\| set\.saved\) return/);
   assert.match(html, /!y\.done && !y\.saved/);
   assert.match(html, /delete_sets/);
   assert.match(html, /\$\("#rsave"\)\.disabled = true/);
@@ -538,6 +538,31 @@ test("coachPrompt: the self-trainer asks for the next routine day, not a new pla
   assert.doesNotMatch(p, /계획을 짜/);
 });
 
-test("today card: with every set done the steppers stay on the last done, unsaved set", () => {
-  assert.match(UI_RESOURCES.get(URIS.get_today).html(), /lastDone/);
+test("coachAskLabel: the button names what the prompt asks (self = next routine day)", async () => {
+  const { coachAskLabel } = await import("../src/ui/logic.js");
+  assert.equal(coachAskLabel({ id: "self" }), "다음 차례 묻기");
+  assert.equal(coachAskLabel({ id: "bulk" }), "이번 주 계획 묻기");
+  assert.equal(coachAskLabel(null), "이번 주 계획 묻기");
+  assert.match(UI_RESOURCES.get(URIS.get_coaching_status).html(), /\$\("#ask"\)\.textContent = coachAskLabel\(d\.coach\)/);
+});
+
+test("stepperSet: picked row, else first open set, else last done unsaved set, never a saved one", async () => {
+  const { stepperSet } = await import("../src/ui/logic.js");
+  const S = (done, saved) => ({ done, saved });
+  assert.equal(stepperSet([S(false), S(false)], null), 0);
+  assert.equal(stepperSet([S(true), S(false)], null), 1);
+  assert.equal(stepperSet([S(false), S(false)], 1), 1);
+  assert.equal(stepperSet([S(false, true), S(false)], 0), 1); // picked row saved -> skip
+  assert.equal(stepperSet([S(true), S(true), S(true)], null), 2); // all done (전부 완료)
+  assert.equal(stepperSet([S(true), S(true), S(false, true)], null), 1); // part saved: last done, unsaved
+  assert.equal(stepperSet([S(false, true), S(false, true)], null), -1); // all saved
+  assert.match(UI_RESOURCES.get(URIS.get_today).html(), /const selOf = \(r\) => stepperSet\(r\.sets, r\.sel\)/);
+});
+
+test("today card: while saving, sets can't be edited, checked or added (the sent values must match the rows)", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /function edit\(set, k, v\) \{ if \(saving \|\| set\.saved\) return;/);
+  assert.match(html, /ok\.onclick = \(e\) => \{\s*e\.stopPropagation\(\);\s*if \(saving\) return;/);
+  assert.match(html, /add\.onclick = \(\) => \{ if \(saving\) return;/);
+  assert.match(html, /\$\("#alldone"\)\.onclick = \(\) => \{ if \(saving\) return;/);
 });

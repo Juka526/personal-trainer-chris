@@ -190,3 +190,32 @@ test("self-trainer also gives the saved goal's coach warnings (user decision 202
   // no saved goal: nothing extra
   assert.deepEqual(codes(coachReport(coachingStatus({ ...base, weights: w }), pickCoach(null, undefined, true))), []);
 });
+
+test("self-trainer: a stall is stated as a fact, no load increase it wasn't asked for (#98)", () => {
+  const same = [{ date: ago(20), exercise: "벤치프레스", weight_kg: 60, reps: 8, sets: 3 }, { date: ago(2), exercise: "벤치프레스", weight_kg: 60, reps: 8, sets: 3 }];
+  const self = coachReport(coachingStatus({ ...base, goal: "bulk", sets: same }), pickCoach("bulk", undefined, true));
+  const s = self.signals.find((x) => x.code === "strength_stall");
+  assert.ok(s);
+  assert.doesNotMatch(s.message, /올려/);
+  // the bulk coach itself still suggests progressing
+  assert.match(view({ ...base, goal: "bulk", sets: same }).signals.find((x) => x.code === "strength_stall").message, /올려/);
+});
+
+test("self-trainer: maintain goal's warnings too, and the saved goal's weekly rate band", () => {
+  assert.ok(codes(coachReport(coachingStatus({ ...base, goal: "maintain", workouts: [run(ago(3), 30)] }), pickCoach("maintain", undefined, true))).includes("below_150min"));
+  assert.deepEqual(pickCoach("cut", undefined, true).weekly_rate_alert_pct, COACHES.cut.rate_pct);
+  assert.deepEqual(pickCoach("bulk", "self", true).weekly_rate_alert_pct, COACHES.bulk.rate_pct);
+  assert.equal(pickCoach("maintain", undefined, true).weekly_rate_alert_pct, null);
+  assert.equal(pickCoach(null, undefined, true).weekly_rate_alert_pct, null);
+});
+
+test("self-trainer brief: names every goal warning it may show and keeps the cut safety line", () => {
+  const b = COACHES.self.brief;
+  for (const w of [/weight/, /calorie/, /protein/, /strength/, /active minutes/]) assert.match(b, w);
+  assert.match(b, /500 kcal/);
+});
+
+test("self-trainer priority keeps the earlier order of its original signals (#98 follow-up)", () => {
+  const before = ["load_spike", "no_rest_7d", "short_sleep", "inactive_7d", "load_high", "load_low", "weight_off_goal", "low_protein", "strength_progress", "goal_missing"];
+  assert.deepEqual(COACHES.self.priority.filter((c) => before.includes(c)), before);
+});
