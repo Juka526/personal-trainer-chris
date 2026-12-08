@@ -71,6 +71,7 @@ const MESSAGES = {
 export function pickCoach(goal, requested, hasRoutine = false) {
   const saved_goal = goal ?? null;
   const pick = (id, chosen_by) => { const { rate_pct, ...c } = COACHES[id]; return { ...c, weekly_rate_alert_pct: rate_pct, chosen_by, saved_goal }; };
+  if (requested === "self" && !hasRoutine) requested = null; // self needs a saved routine
   if (requested && COACHES[requested]) return pick(requested, requested === goal ? "goal" : "request");
   if (hasRoutine) return pick("self", "routine");
   if (goal && COACHES[goal]) return pick(goal, "goal");

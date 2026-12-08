@@ -6,7 +6,7 @@ import { deleteUser } from "../lib/account.js";
 import { saySets, sayToday } from "../ui/logic.js";
 import { coachingStatus, E1RM_MAX_REPS } from "./coaching.js";
 import { COACH_IDS, pickCoach, coachReport } from "./coaches.js";
-import { routineState, exerciseKey } from "./routine.js";
+import { routineState, exerciseKey, oldDayMap } from "./routine.js";
 
 const INQUIRIES_PER_DAY = 10;
 const text = (t, isError) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -192,9 +192,14 @@ async function loadRoutine(db, userId, today) {
   const keys = new Set(routine.days.flatMap((d) => d.exercises.map((e) => exerciseKey(e.exercise))));
   const { results: names } = await db.prepare("SELECT exercise, MAX(date) AS d FROM strength_sets WHERE user_id = ? AND date <= ? GROUP BY exercise LIMIT ?")
     .bind(userId, today, MAX_ROWS).all();
-  const newest = new Map();
+  // ...and the newest before today, so a half-saved exercise today still shows the rest of last time's sets
+  const { results: before } = await db.prepare("SELECT exercise, MAX(date) AS d FROM strength_sets WHERE user_id = ? AND date < ? GROUP BY exercise LIMIT ?")
+    .bind(userId, today, MAX_ROWS).all();
+  const newest = new Map(), prev = new Map();
   for (const n of names) { const k = exerciseKey(n.exercise); if (keys.has(k) && !(newest.get(k) >= n.d)) newest.set(k, n.d); }
-  const pairs = names.filter((n) => newest.get(exerciseKey(n.exercise)) === n.d).map((n) => [n.exercise, n.d]);
+  for (const n of before) { const k = exerciseKey(n.exercise); if (keys.has(k) && !(prev.get(k) >= n.d)) prev.set(k, n.d); }
+  const pairs = [...names.filter((n) => newest.get(exerciseKey(n.exercise)) === n.d),
+    ...before.filter((n) => newest.get(exerciseKey(n.exercise)) === today && prev.get(exerciseKey(n.exercise)) === n.d)].map((n) => [n.exercise, n.d]);
   const { results: lastRows } = pairs.length ? await db.prepare(
     `SELECT s.date, s.exercise, s.weight_kg, s.reps, s.sets FROM strength_sets s
      JOIN json_each(?2) j ON s.exercise = json_extract(j.value, '$[0]') AND s.date = json_extract(j.value, '$[1]')
@@ -202,13 +207,9 @@ async function loadRoutine(db, userId, today) {
   ).bind(userId, JSON.stringify(pairs), MAX_ROWS).all() : { results: [] };
   // Tags from earlier versions of the routine count when that version's day has the same name and exercises.
   const tagged = [...new Set(rows.map((r) => r.routine_id).filter((id) => id != null && id !== cur.id))];
-  const sig = (d) => d.name + "|" + d.exercises.map((e) => exerciseKey(e.exercise)).sort().join(",");
-  const now = routine.days.map(sig), map = new Map();
-  for (const id of tagged) {
-    const old = await db.prepare("SELECT content FROM routines WHERE id = ? AND user_id = ?").bind(id, userId).first();
-    if (old) JSON.parse(old.content).days.forEach((d, i) => { const j = now.indexOf(sig(d)); if (j >= 0) map.set(id + ":" + i, j); });
-  }
-  const dayOf = (id, d) => (id === cur.id ? d : map.get(id + ":" + d) ?? null);
+  const { results: olds } = tagged.length ? await db.prepare("SELECT id, content FROM routines WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))")
+    .bind(userId, JSON.stringify(tagged)).all() : { results: [] };
+  const dayOf = oldDayMap(routine, cur.id, olds.map((o) => ({ id: o.id, days: JSON.parse(o.content).days })));
   return { id: cur.id, name: routine.name, created_at: cur.created_at, ...routineState(routine, rows, today, { routineId: cur.id, lastRows, dayOf }) };
 }
 

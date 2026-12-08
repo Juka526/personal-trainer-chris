@@ -242,3 +242,16 @@ test("no-protein meals through the tool: avg_protein_g is null", async () => {
   assert.equal(s.nutrition.avg_protein_g, null);
   assert.equal(s.nutrition.avg_kcal, 2000);
 });
+
+test("strength groups names that differ by spacing or case (chat '벤치 프레스' vs card '벤치프레스')", () => {
+  const sets = [{ date: ago(20), exercise: "벤치 프레스", weight_kg: 60, reps: 5, sets: 1 }, { date: ago(2), exercise: "벤치프레스", weight_kg: 65, reps: 5, sets: 1 }];
+  const s = coachingStatus({ ...empty, sets });
+  assert.equal(s.strength.exercises.length, 1);
+  assert.equal(s.strength.exercises[0].change_pct, 8.3);
+});
+
+test("weekly rate uses the raw weight change, not the 0.1 kg rounded one", () => {
+  // +0.14 kg over 7 days on 70 kg = 0.2%/week (rounded change 0.1 would give 0.1%)
+  const s = coachingStatus({ ...empty, weights: [{ date: ago(7), weight_kg: 70 }, { date: ago(0), weight_kg: 70.14 }] });
+  assert.equal(s.body.weekly_rate_pct, 0.2);
+});

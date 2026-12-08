@@ -1,3 +1,4 @@
+import { exerciseKey } from "./routine.js";
 // #83: coaching numbers and signals, computed here so every chat gets the same judgement.
 // The chat model (Claude/ChatGPT) turns them into advice; the server runs no LLM.
 // Pure: no DB, no clock. Dates are the user's local YYYY-MM-DD; `today` is passed in.
@@ -64,7 +65,9 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
   for (const s of sets) {
     const a = age(today, s.date);
     if (a < 0 || a > 27) continue;
-    const x = per.get(s.exercise) ?? { exercise: s.exercise, last_date: s.date };
+    // one series per exercise however it is spaced or cased ('벤치 프레스' = '벤치프레스'); the newest spelling is shown
+    const k = exerciseKey(s.exercise);
+    const x = per.get(k) ?? { exercise: s.exercise, last_date: s.date };
     const when = a <= 13 ? "recent" : "prev";
     if (agg(s)) {
       if (s.best_e1rm != null) bump(x, `${when}_e1rm`, s.best_e1rm);
@@ -72,7 +75,8 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
     } else if (s.weight_kg === 0) bump(x, `${when}_reps`, s.reps);
     else bump(x, `${when}_e1rm`, e1rm(s.weight_kg, s.reps));
     if (s.date > x.last_date) x.last_date = s.date;
-    per.set(s.exercise, x);
+    if (s.date >= x.last_date) x.exercise = s.exercise;
+    per.set(k, x);
   }
   const r1 = (v) => (v === undefined ? null : round1(v));
   // Any weighted row makes it a weighted exercise (e1RM); only bodyweight rows: best reps.
@@ -102,7 +106,7 @@ export function coachingStatus({ today, workouts, sets, sleep, weights, meals, g
   // weekly rate as % of body weight, from the 14-day change (needs points at least 7 days apart)
   const span = w14.length >= 2 ? age(w14.at(-1).date, w14[0].date) : 0;
   const body = { goal, weight_latest_kg: latest, weight_change_14d_kg: change14, weight_span_days: w14.length >= 2 ? span : null,
-    weekly_rate_pct: span >= 7 ? round1(((change14 / span) * 7 / latest) * 100) : null };
+    weekly_rate_pct: span >= 7 ? round1((((w14.at(-1).weight_kg - w14[0].weight_kg) / span) * 7 / latest) * 100) : null };
   // finished days only: today's meals so far would pull the average down
   const m7 = meals.filter((m) => within(today, m.date, 1, 7));
   // protein only over days whose meals all carry it: a missing value is unknown, not 0 g

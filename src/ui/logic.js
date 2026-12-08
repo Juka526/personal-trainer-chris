@@ -90,7 +90,7 @@ export function sayToday(today) {
     : "아직 기록한 근력 운동이 없어요.";
   const rt = today.routine, day = rt?.days?.[rt.today?.index];
   if (!day) return `${food} ${lift}`;
-  return `${food} ${lift} ${rt.today.done_today ? `오늘 ${day.name} 루틴을 마쳤어요.` : `다음 루틴은 ${day.name} 차례예요.`}`;
+  return `${food} ${lift} ${rt.today.done_today ? `오늘 ${day.name} 루틴 기록이 있어요.` : `다음 루틴은 ${day.name} 차례예요.`}`;
 }
 
 // Index of the point nearest to x on a linePath(values, w, h, pad) chart with n points; -1 when empty.

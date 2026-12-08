@@ -500,3 +500,20 @@ test("today card: day chips lock after any change, and the routine tag needs the
   assert.match(html, /if \(tagged\) for \(const b of batches\)/);
   assert.match(html, /const locked = \(\) =>/);
 });
+
+test("today card (review 3b5e787): server-saved rows don't lock the chips, saved rows can't be selected or edited, routine button can't double-send", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /x\.done \|\| x\.local/);
+  assert.match(html, /if \(set\.saved\) return/);
+  assert.match(html, /!y\.done && !y\.saved/);
+  assert.match(html, /delete_sets/);
+  assert.match(html, /\$\("#rsave"\)\.disabled = true/);
+  assert.match(html, /basis = basisOf\(i\)/);
+});
+
+test("sayToday: a routine day with sets today is 'in progress', not finished", async () => {
+  const { sayToday } = await import("../src/ui/logic.js");
+  const t = sayToday({ meals: {}, last_sets: null, routine: { today: { index: 0, done_today: true }, days: [{ name: "A 가슴" }] } });
+  assert.match(t, /기록이 있어요/);
+  assert.doesNotMatch(t, /마쳤어요/);
+});

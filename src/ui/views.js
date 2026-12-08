@@ -245,7 +245,7 @@ const LIMITS = ${JSON.stringify({ ...SET_LIMITS, entries: MAX_SET_ENTRIES })};
 let rows = [], basis = null, restEnd = 0, timerId = 0, saving = false;
 // #98 self-trainer: the saved routine and the day the table was built from (-1 = no routine, last session instead).
 // tagged: saves carry {routine id, day} only when the table really was built for this routine's day; dirty: any edit.
-let routine = null, day = -1, lastEntries = null, tagged = false, dirty = false;
+let routine = null, day = -1, lastEntries = null, tagged = false, dirty = false, lastD = null;
 const ROUTINE_PROMPT = "내 운동 루틴 저장하고 싶어";
 // The in-progress workout survives a reload of the card (storage may be blocked in the sandbox). One fixed key, so a
 // workout that crosses midnight is not lost; the value remembers which last_sets it started from.
@@ -277,29 +277,34 @@ view.onResult = (d) => {
   // With a routine (#98) the table starts from the day that is up, prefilled from last time.
   routine = d.routine && Array.isArray(d.routine.days) && d.routine.days.length ? d.routine : null;
   lastEntries = d.last_sets && d.last_sets.entries;
+  lastD = d;
   day = routine ? routine.today.index : -1;
-  basis = basisOf(day, d);
+  basis = basisOf(day);
   const saved = store.load();
   const ok = saved && Array.isArray(saved.rows) && saved.rows.every((r) => Array.isArray(r.sets));
-  const resume = ok && (saved.basis === basis || saved.rows.some((r) => r.sets.some((x) => x.done)));
+  // a table built for another chip of this routine is compared against that chip's basis, so its edits come back
+  const savedDay = ok && routine && saved.routineId === routine.id && Number.isInteger(saved.day) && routine.days[saved.day] ? saved.day : null;
+  const resume = ok && (saved.basis === (savedDay !== null ? basisOf(savedDay) : basis) || saved.rows.some((r) => r.sets.some((x) => x.done)));
   // A resumed table keeps its routine tag only when it was built for this same routine (id) and a valid day.
   tagged = !!routine;
   if (resume) {
     tagged = !!routine && saved.routineId === routine.id && Number.isInteger(saved.day) && !!routine.days[saved.day];
-    if (tagged) { day = saved.day; basis = basisOf(day, d); }
+    if (tagged) { day = saved.day; basis = basisOf(day); }
     dirty = !!saved.dirty;
   } else dirty = false;
   rows = resume ? saved.rows : freshRows();
   renderRoutine();
   show(rows.some((r) => r.sets.some((x) => x.done)) ? "workout" : "summary");
 };
-function basisOf(i, d) {
-  return routine ? "routine:" + routine.id + ":" + i + ":" + (routine.today.last_date || "") : (d.last_sets && d.last_sets.date) || null;
+function basisOf(i) {
+  return routine ? "routine:" + routine.id + ":" + i + ":" + (routine.today.last_date || "") : (lastD && lastD.last_sets && lastD.last_sets.date) || null;
 }
 const freshRows = () => planRows(routine ? routine.days[day].entries : lastEntries);
 const anyDone = () => rows.some((r) => r.sets.some((x) => x.done));
 // Chips lock once the table holds anything of the user's: a checked or saved set, or any edit.
-const locked = () => dirty || rows.some((r) => r.sets.some((x) => x.done || x.saved)) || (routine && !tagged);
+// Only what happened on this card locks: a check, an edit, or a set this card saved (local), not rows the server
+// prefilled as saved today (e.g. one lift logged in chat).
+const locked = () => dirty || rows.some((r) => r.sets.some((x) => x.done || x.local)) || (routine && !tagged);
 // Day chips: the day that is up is preselected; another chip rebuilds the table, but not once the table is locked().
 function renderRoutine() {
   $("#routine").hidden = !routine;
@@ -312,20 +317,21 @@ function renderRoutine() {
     b.type = "button";
     b.setAttribute("aria-pressed", String(i === day));
     b.disabled = locked() && i !== day;
-    b.onclick = () => { if (locked() || i === day) return; day = i; basis = "routine:" + routine.id + ":" + i + ":" + (routine.today.last_date || ""); rows = freshRows(); store.save(); renderRoutine(); };
+    b.onclick = () => { if (locked() || i === day) return; day = i; basis = basisOf(i); rows = freshRows(); store.save(); renderRoutine(); };
     box.append(b);
   });
   const t = routine.today;
   $("#rnote").textContent = day !== t.index ? "고른 날로 바꿨어요" : t.uncertain ? "지난번에 어느 날을 했는지 확실하지 않아요 · 오늘 할 날을 확인해 주세요"
-    : t.done_today ? "오늘 이미 한 루틴이에요" : "다음 차례예요 · 지난번 기록으로 채웠어요";
+    : t.done_today ? "오늘 기록이 있는 루틴이에요" : "다음 차례예요 · 지난번 기록으로 채웠어요";
   $("#start").textContent = routine.days[day].name + " 시작";
 }
 $("#rsave").onclick = async () => {
+  $("#rsave").disabled = true;
   try {
     const r = await request("ui/message", { role: "user", content: [{ type: "text", text: ROUTINE_PROMPT }] }, 0);
     if (r && r.isError) throw new Error("refused");
     $("#rhint").textContent = "채팅에서 루틴을 알려 주세요.";
-  } catch { $("#rhint").textContent = "채팅창에 '" + ROUTINE_PROMPT + "'라고 입력해 주세요."; }
+  } catch { $("#rhint").textContent = "채팅창에 '" + ROUTINE_PROMPT + "'라고 입력해 주세요."; $("#rsave").disabled = false; }
 };
 function show(which) {
   $("#summary").hidden = which !== "summary";
@@ -346,7 +352,8 @@ const CHECK = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" strok
 const kg = (w) => (w ? fmt(w, w % 1 ? 1 : 0) + "kg" : "맨몸");
 // The set table: one row per set, each with its own weight and reps. The steppers edit the selected row (the first
 // set not yet done, or the row tapped); the check marks a set done, starts the rest timer and moves to the next set.
-const selOf = (r) => (r.sel != null && r.sets[r.sel] ? r.sel : Math.max(0, r.sets.findIndex((x) => !x.done && !x.saved)));
+// Saved sets are read-only (to fix one: delete_sets in chat, then log again), so they are never selected; -1 = none.
+const selOf = (r) => (r.sel != null && r.sets[r.sel] && !r.sets[r.sel].saved ? r.sel : r.sets.findIndex((x) => !x.done && !x.saved));
 function renderList() {
   const list = $("#list"); list.innerHTML = "";
   rows.forEach((r) => {
@@ -373,13 +380,16 @@ function renderList() {
       ok.onclick = (e) => {
         e.stopPropagation();
         x.done = !x.done;
-        if (x.done) { const next = r.sets.findIndex((y, j) => j > k && !y.done); r.sel = next < 0 ? k : next; startRest(); }
+        if (x.done) { const next = r.sets.findIndex((y, j) => j > k && !y.done && !y.saved); r.sel = next < 0 ? k : next; startRest(); }
         commit();
       };
       const td = el("td", "ok"); td.append(ok);
       tr.append(el("td", "k", String(k + 1)), el("td", "prev", x.prev ? kg(x.prev.weight_kg) + " × " + x.prev.reps : "–"),
         el("td", "now", kg(x.weight_kg) + " × " + x.reps), td);
-      tr.onclick = () => { r.sel = k; renderList(); };
+      tr.onclick = () => {
+        if (x.saved) { $("#status").textContent = "저장된 세트는 여기서 고칠 수 없어요. 채팅에서 지우고 다시 기록해 주세요."; return; }
+        r.sel = k; renderList();
+      };
       t.append(tr);
     });
     const add = el("button", "addset", "+ 세트 추가");
@@ -390,7 +400,7 @@ function renderList() {
   });
   $("#save").disabled = saving || !rows.some((r) => r.sets.some((x) => x.done));
 }
-function edit(set, k, v) { set[k] = v; dirty = true; commit(); }
+function edit(set, k, v) { if (set.saved) return; set[k] = v; dirty = true; commit(); }
 function commit() { store.save(); renderList(); }
 function startRest() {
   restEnd = Date.now() + REST_SEC * 1000;
@@ -434,7 +444,7 @@ $("#save").onclick = async () => {
     for (const b of batches) {
       const r = await callTool("run_feature", { name: "log_sets", arguments: b.args });
       if (!r || r.isError) throw new Error((r && r.content && r.content[0] && r.content[0].text) || "error");
-      for (const [ri, si] of b.sets) { const x = rows[ri].sets[si]; x.done = false; x.saved = true; }
+      for (const [ri, si] of b.sets) { const x = rows[ri].sets[si]; x.done = false; x.saved = true; x.local = true; }
       store.save();
       said.push((r.structuredContent && r.structuredContent.say) || saySets(b.args.entries));
     }

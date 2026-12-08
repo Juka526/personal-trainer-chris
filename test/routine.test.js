@@ -49,7 +49,7 @@ test("routineState: a session that matches no day (under half its exercises) is 
 });
 
 test("routineState: a day already done today stays on today, marked done; future rows are ignored", () => {
-  const rows = [row("2026-12-05", "스쿼트", 80, 5, 5), row("2026-12-09", "데드리프트", 100, 5)];
+  const rows = [row("2026-12-05", "스쿼트", 80, 5, 5), row("2026-12-05", "런지", 10, 10, 3), row("2026-12-09", "데드리프트", 100, 5)];
   assert.deepEqual(routineState(R, rows, "2026-12-05").today, { index: 1, done_today: true, last_date: "2026-12-05" });
 });
 
@@ -71,7 +71,7 @@ test("self-trainer coach: picked for a saved routine unless another coach is ask
   assert.equal(c.saved_goal, "cut");
   assert.equal(pickCoach("cut", "bulk", true).id, "bulk");
   assert.equal(pickCoach("cut").id, "cut");
-  assert.equal(pickCoach(null, "self").chosen_by, "request");
+  assert.equal(pickCoach(null, "self", true).chosen_by, "request");
   assert.match(c.brief, /routine/i);
 });
 
@@ -205,4 +205,49 @@ test("prefill finds names that differ only by any whitespace or case (NBSP, ideo
 
 test("validateRoutine: an empty name is no name", () => {
   assert.equal(validateRoutine({ name: "", days: [A] }).value.name, null);
+});
+
+// --- review of 3b5e787 ---
+const ABC = { name: "3분할", days: [
+  { name: "A", exercises: [{ exercise: "벤치프레스", sets: 3, reps: 10 }, { exercise: "딥스", sets: 3, reps: 10 }] },
+  { name: "B", exercises: [{ exercise: "스쿼트", sets: 3, reps: 5 }, { exercise: "런지", sets: 3, reps: 10 }] },
+  { name: "C", exercises: [{ exercise: "스쿼트", sets: 3, reps: 5 }, { exercise: "데드리프트", sets: 3, reps: 5 }, { exercise: "로우", sets: 3, reps: 8 }] }] };
+
+test("routineState: one exercise logged in chat today doesn't make today 'done'; the card's tag yesterday still decides", () => {
+  const rows = [{ ...row("2026-12-04", "벤치프레스", 60, 10, 3), routine_id: 1, routine_day: 0 }, row("2026-12-05", "스쿼트", 80, 5, 1)];
+  assert.deepEqual(routineState(ABC, rows, "2026-12-05", { routineId: 1 }).today, { index: 1, done_today: false, last_date: "2026-12-04" });
+  // a full untagged match today still counts as done today
+  const full = [row("2026-12-05", "스쿼트", 80, 5, 1), row("2026-12-05", "런지", 10, 10, 1)];
+  assert.equal(routineState(ABC, full, "2026-12-05").today.done_today, true);
+});
+
+test("routineState: a day that is a subset of another loses the tie to the day that holds the whole session", () => {
+  const D = { name: "x", days: [{ name: "A", exercises: [{ exercise: "벤치", sets: 1, reps: 1 }, { exercise: "로우", sets: 1, reps: 1 }] },
+    { name: "B", exercises: [{ exercise: "벤치", sets: 1, reps: 1 }, { exercise: "로우", sets: 1, reps: 1 }, { exercise: "OHP", sets: 1, reps: 1 }] },
+    { name: "C", exercises: [{ exercise: "스쿼트", sets: 1, reps: 1 }] }] };
+  const rows = ["벤치", "로우", "OHP"].map((e) => row("2026-12-04", e, 40, 5));
+  const t = routineState(D, rows, "2026-12-05").today;
+  assert.equal(t.index, 2);
+  assert.equal(t.uncertain, undefined);
+});
+
+test("routineState: after saving part of an exercise today, the rest of last time's sets stay to do", () => {
+  const rows = [row("2026-12-01", "벤치프레스", 60, 10, 3), row("2026-12-05", "벤치프레스", 60, 10, 1)];
+  assert.deepEqual(routineState(R, rows, "2026-12-05").days[0].entries.filter((e) => e.exercise === "벤치프레스"), [
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 1, saved: true },
+    { exercise: "벤치프레스", weight_kg: 60, reps: 10, sets: 2 }]);
+});
+
+test("oldDayMap: earlier routine versions' days map to current days with the same name and exercises", async () => {
+  const { oldDayMap } = await import("../src/mcp/routine.js");
+  const dayOf = oldDayMap(SAME, 9, [{ id: 3, days: [BB, AA] }]);
+  assert.equal(dayOf(3, 0), 1);
+  assert.equal(dayOf(3, 1), 0);
+  assert.equal(dayOf(9, 1), 1);
+  assert.equal(dayOf(4, 0), null);
+});
+
+test("coach self without a saved routine falls back to the goal coach", () => {
+  assert.equal(pickCoach("cut", "self", false).id, "cut");
+  assert.equal(pickCoach("cut", "self", true).id, "self");
 });
