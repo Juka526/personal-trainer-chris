@@ -338,9 +338,10 @@ function show(which) {
   $("#workout").hidden = which !== "workout";
   if (which === "workout") renderList();
 }
-function stepper(label, value, unit, onStep, step) {
+function stepper(label, value, unit, onStep, step, off) {
   const s = el("div", "stepper"), minus = el("button", null, "−"), plus = el("button", null, "+"), out = el("output");
   minus.type = plus.type = "button";
+  minus.disabled = plus.disabled = !!off;
   minus.setAttribute("aria-label", label + " " + step + unit + " 줄이기");
   plus.setAttribute("aria-label", label + " " + step + unit + " 늘리기");
   out.append(String(value), el("small", null, unit));
@@ -362,8 +363,8 @@ function renderList() {
     if (cur) {
       const st = el("div", "steppers");
       st.append(
-        stepper("무게", cur.weight_kg ? fmt(cur.weight_kg, cur.weight_kg % 1 ? 1 : 0) : "맨몸", cur.weight_kg ? "kg" : "", (dv) => edit(cur, "weight_kg", stepValue(cur.weight_kg, dv, { min: LIMITS.weight_kg[0], max: LIMITS.weight_kg[1] })), 2.5),
-        stepper("횟수", cur.reps, "회", (dv) => edit(cur, "reps", stepValue(cur.reps, dv, { min: LIMITS.reps[0], max: LIMITS.reps[1] })), 1));
+        stepper("무게", cur.weight_kg ? fmt(cur.weight_kg, cur.weight_kg % 1 ? 1 : 0) : "맨몸", cur.weight_kg ? "kg" : "", (dv) => edit(cur, "weight_kg", stepValue(cur.weight_kg, dv, { min: LIMITS.weight_kg[0], max: LIMITS.weight_kg[1] })), 2.5, saving),
+        stepper("횟수", cur.reps, "회", (dv) => edit(cur, "reps", stepValue(cur.reps, dv, { min: LIMITS.reps[0], max: LIMITS.reps[1] })), 1, saving));
       card.append(st);
     }
     const t = el("table", "settable"), head = el("tr");
@@ -374,7 +375,7 @@ function renderList() {
       const tr = el("tr", (k === sel ? "sel " : "") + (x.done || x.saved ? "done" : ""));
       const ok = el("button", "check" + (x.done || x.saved ? " on" : ""));
       ok.type = "button"; ok.innerHTML = CHECK;
-      ok.disabled = !!x.saved;
+      ok.disabled = !!x.saved || saving; // while saving the rows must stay as sent
       ok.setAttribute("aria-label", (k + 1) + "세트 " + (x.saved ? "저장됨" : x.done ? "완료 취소" : "완료"));
       ok.setAttribute("aria-pressed", String(x.done || !!x.saved));
       ok.onclick = (e) => {
@@ -395,11 +396,13 @@ function renderList() {
     });
     const add = el("button", "addset", "+ 세트 추가");
     add.type = "button";
+    add.disabled = saving;
     add.onclick = () => { if (saving) return; const last = r.sets[r.sets.length - 1] || { weight_kg: 20, reps: 10 }; r.sets.push({ weight_kg: last.weight_kg, reps: last.reps, prev: null, done: false }); r.sel = r.sets.length - 1; dirty = true; commit(); };
     card.append(t, add);
     list.append(card);
   });
   $("#save").disabled = saving || !rows.some((r) => r.sets.some((x) => x.done));
+  $("#alldone").disabled = $("#addform button").disabled = saving;
 }
 function edit(set, k, v) { if (saving || set.saved) return; set[k] = v; dirty = true; commit(); }
 function commit() { store.save(); renderList(); }
@@ -419,6 +422,7 @@ $("#back").onclick = () => { renderRoutine(); show("summary"); };
 $("#alldone").onclick = () => { if (saving) return; markAllDone(rows); commit(); };
 $("#addform").onsubmit = (e) => {
   e.preventDefault();
+  if (saving) return; // keep the typed name; it can be added after the save
   const name = $("#newname").value.trim();
   if (!name) return;
   rows.push({ exercise: name, sets: [{ weight_kg: 20, reps: 10, prev: null, done: false }] });
@@ -436,10 +440,10 @@ $("#save").onclick = async () => {
   // #98: the routine day this table follows, so the next day is known even when days share exercises
   if (tagged) for (const b of batches) b.args.routine = { id: routine.id, day };
   saving = true;
-  $("#save").disabled = true;
-  $("#status").textContent = "저장 중";
+  renderList();
+  $("#status").textContent = "저장 중 · 저장이 끝날 때까지 세트는 고칠 수 없어요";
   // No timeout on the call (a retry could duplicate sets); after a while, say where to look instead.
-  const slow = setTimeout(() => { $("#status").textContent = "응답을 기다리는 중 · 채팅에서 결과를 확인하세요"; }, 30000);
+  const slow = setTimeout(() => { $("#status").textContent = "응답을 기다리는 중 · 채팅에서 결과를 확인하세요. 저장이 끝날 때까지 세트는 고칠 수 없어요"; }, 30000);
   const said = [];
   try {
     for (const b of batches) {
