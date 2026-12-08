@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { buildPayload } from "./src/payload";
 import { readHealth, SOURCE_HINT } from "./src/health";
 import { parseToken, tokenHint } from "./src/token";
 import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS, watchRunner } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
+import { LINKS, ORIGIN } from "./src/links";
 
-const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
 const INGEST_URL = `${ORIGIN}/ingest/health`;
 const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged, and only its length and ends are shown
 const SYNC_DAYS = 7;
@@ -176,6 +176,12 @@ export default function App() {
       )}
       {!!status && <Text style={s.status}>{status}</Text>}
       {!!watchStatus && <Text style={s.status}>{watchStatus}</Text>}
+      <View style={s.footer}>
+        <Text style={s.hint}>건강 데이터는 이 앱이 읽기만 하고, 연결한 계정의 PT Chris 서버에만 보냅니다. 광고나 AI 학습에 쓰지 않습니다.</Text>
+        {Object.values(LINKS).map((l) => (
+          <Pressable key={l.url} onPress={() => Linking.openURL(l.url)}><Text style={s.footerLink}>{l.label}</Text></Pressable>
+        ))}
+      </View>
     </View>
   );
 }
@@ -192,4 +198,6 @@ const s = StyleSheet.create({
   buttonText: { color: "#000", fontSize: 17, fontWeight: "600" },
   link: { color: "#ff453a", fontSize: 15, textAlign: "center" },
   status: { color: "#fff", fontSize: 15, marginTop: 20 },
+  footer: { marginTop: "auto", gap: 8, paddingBottom: 24 },
+  footerLink: { color: "#0a84ff", fontSize: 15 },
 });
