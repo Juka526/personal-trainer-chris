@@ -566,3 +566,21 @@ test("today card: while saving, sets can't be edited, checked or added (the sent
   assert.match(html, /add\.onclick = \(\) => \{ if \(saving\) return;/);
   assert.match(html, /\$\("#alldone"\)\.onclick = \(\) => \{ if \(saving\) return;/);
 });
+
+test("today card: while saving, the locked controls look disabled and the status says why (#113 review)", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  // steppers, checks, add-set, 전부 완료 and the add-exercise button render disabled while saving
+  assert.match(html, /function stepper\(label, value, unit, onStep, step, off\)/);
+  assert.match(html, /minus\.disabled = plus\.disabled = !!off/);
+  assert.match(html, /ok\.disabled = !!x\.saved \|\| saving/);
+  assert.match(html, /add\.disabled = saving/);
+  assert.match(html, /\$\("#alldone"\)\.disabled = \$\("#addform button"\)\.disabled = saving/);
+  // the save handler re-renders right after locking, and the status names the lock
+  assert.match(html, /saving = true;\s*renderList\(\);/);
+  assert.match(html, /저장이 끝날 때까지 세트는 고칠 수 없어요/);
+});
+
+test("today card: an exercise can't be added while saving, and the typed name stays", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /\$\("#addform"\)\.onsubmit = \(e\) => \{\s*e\.preventDefault\(\);\s*if \(saving\) return;/);
+});
