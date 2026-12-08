@@ -251,3 +251,26 @@ test("coach self without a saved routine falls back to the goal coach", () => {
   assert.equal(pickCoach("cut", "self", false).id, "cut");
   assert.equal(pickCoach("cut", "self", true).id, "self");
 });
+
+// --- review of f7d6578 ---
+test("routineState: a first-time exercise half saved today keeps the routine's remaining target sets", () => {
+  const D = { name: "x", days: [{ name: "A", exercises: [{ exercise: "스쿼트", sets: 3, reps: 5, weight_kg: 60 }] }] };
+  assert.deepEqual(routineState(D, [row("2026-12-05", "스쿼트", 60, 5, 1)], "2026-12-05").days[0].entries, [
+    { exercise: "스쿼트", weight_kg: 60, reps: 5, sets: 1, saved: true },
+    { exercise: "스쿼트", weight_kg: 60, reps: 5, sets: 2, target: true }]);
+});
+
+test("routineState: mixed day tags on one date go by majority; an even split is uncertain", () => {
+  const t = (day) => ({ ...row("2026-12-04", "스쿼트", 80, 5), routine_id: 1, routine_day: day });
+  assert.equal(routineState(ABC, [t(0), t(2), t(2)], "2026-12-05", { routineId: 1 }).today.index, 0);
+  assert.equal(routineState(ABC, [t(0), t(2)], "2026-12-05", { routineId: 1 }).today.uncertain, true);
+});
+
+test("coach self without a routine says why it fell back", async () => {
+  const { coachReport } = await import("../src/mcp/coaches.js");
+  const { coachingStatus } = await import("../src/mcp/coaching.js");
+  const c = pickCoach("cut", "self", false);
+  assert.equal(c.fallback_from, "self");
+  const v = coachReport(coachingStatus({ today: "2026-12-05", workouts: [], sets: [], sleep: [], weights: [], meals: [], goal: "cut", target: null }), c);
+  assert.ok(v.signals.some((s) => s.code === "routine_missing" && s.level === "info"));
+});

@@ -63,7 +63,7 @@ export function planRows(entries) {
   for (const e of entries ?? []) {
     if (!by.has(e.exercise)) by.set(e.exercise, { exercise: e.exercise, sets: [] });
     for (let k = 0; k < (e.sets ?? 1); k++) {
-      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: e.target ? null : { weight_kg: e.weight_kg, reps: e.reps }, done: false, ...(e.saved ? { saved: true } : {}) });
+      by.get(e.exercise).sets.push({ weight_kg: e.weight_kg, reps: e.reps, prev: e.target || e.saved ? null : { weight_kg: e.weight_kg, reps: e.reps }, done: false, ...(e.saved ? { saved: true } : {}) });
     }
   }
   return [...by.values()];
@@ -90,7 +90,7 @@ export function sayToday(today) {
     : "아직 기록한 근력 운동이 없어요.";
   const rt = today.routine, day = rt?.days?.[rt.today?.index];
   if (!day) return `${food} ${lift}`;
-  return `${food} ${lift} ${rt.today.done_today ? `오늘 ${day.name} 루틴 기록이 있어요.` : `다음 루틴은 ${day.name} 차례예요.`}`;
+  return `${food} ${lift} ${rt.today.uncertain ? `지난번에 어느 루틴 날을 했는지 확실하지 않아요. 오늘 할 날을 확인해 주세요.` : rt.today.done_today ? `오늘 ${day.name} 루틴 기록이 있어요.` : `다음 루틴은 ${day.name} 차례예요.`}`;
 }
 
 // Index of the point nearest to x on a linePath(values, w, h, pad) chart with n points; -1 when empty.

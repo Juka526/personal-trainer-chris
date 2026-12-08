@@ -517,3 +517,16 @@ test("sayToday: a routine day with sets today is 'in progress', not finished", a
   assert.match(t, /기록이 있어요/);
   assert.doesNotMatch(t, /마쳤어요/);
 });
+
+test("planRows: a row saved today has no 'last time' value; sayToday asks when the day is uncertain", async () => {
+  assert.equal(planRows([{ exercise: "a", weight_kg: 10, reps: 5, sets: 1, saved: true }])[0].sets[0].prev, null);
+  const { sayToday } = await import("../src/ui/logic.js");
+  assert.match(sayToday({ meals: {}, routine: { today: { index: 0, uncertain: true }, days: [{ name: "A" }] } }), /확인해 주세요/);
+});
+
+test("today card (review f7d6578): routine hint text has its own span, and switching chips doesn't store the table", () => {
+  const html = UI_RESOURCES.get(URIS.get_today).html();
+  assert.match(html, /id="rmsg"/);
+  assert.doesNotMatch(html, /\$\("#rhint"\)\.textContent =/);
+  assert.match(html, /basis = basisOf\(i\); rows = freshRows\(\); store\.clear\(\);/);
+});

@@ -203,8 +203,9 @@ async function loadRoutine(db, userId, today) {
   const { results: lastRows } = pairs.length ? await db.prepare(
     `SELECT s.date, s.exercise, s.weight_kg, s.reps, s.sets FROM strength_sets s
      JOIN json_each(?2) j ON s.exercise = json_extract(j.value, '$[0]') AND s.date = json_extract(j.value, '$[1]')
-     WHERE s.user_id = ?1 ORDER BY s.date, s.id LIMIT ?3`,
+     WHERE s.user_id = ?1 ORDER BY s.date DESC, s.id DESC LIMIT ?3`,
   ).bind(userId, JSON.stringify(pairs), MAX_ROWS).all() : { results: [] };
+  lastRows.reverse(); // newest kept under the cap, then oldest first
   // Tags from earlier versions of the routine count when that version's day has the same name and exercises.
   const tagged = [...new Set(rows.map((r) => r.routine_id).filter((id) => id != null && id !== cur.id))];
   const { results: olds } = tagged.length ? await db.prepare("SELECT id, content FROM routines WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))")

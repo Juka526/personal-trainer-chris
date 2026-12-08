@@ -62,6 +62,7 @@ const MESSAGES = {
   strength_stall: "최근 2주 동안 추정 1RM이나 최고 횟수가 오른 종목이 없어요. 무게나 횟수를 조금씩 올려 보세요.",
   below_150min: "최근 7일 운동 시간이 150분보다 적어요(동기화된 운동 기준).",
   weight_drift: "최근 2주 체중이 1.5kg 이상 바뀌었어요. 유지가 목표라면 식사량을 점검하세요.",
+  routine_missing: "저장된 루틴이 없어서 목표 코치가 맡았어요. 지금 하는 루틴을 저장하면 셀프 트레이너를 부를 수 있어요.",
   goal_missing: "저장된 목표가 없어서 건강·체력 코치가 맡았어요. 감량·유지·증량 중 목표를 정하면 맞는 코치로 바뀌어요.",
 };
 
@@ -71,7 +72,8 @@ const MESSAGES = {
 export function pickCoach(goal, requested, hasRoutine = false) {
   const saved_goal = goal ?? null;
   const pick = (id, chosen_by) => { const { rate_pct, ...c } = COACHES[id]; return { ...c, weekly_rate_alert_pct: rate_pct, chosen_by, saved_goal }; };
-  if (requested === "self" && !hasRoutine) requested = null; // self needs a saved routine
+  // self needs a saved routine: fall back to the goal coach and say so (fallback_from -> routine_missing signal)
+  if (requested === "self" && !hasRoutine) { const c = pickCoach(goal, null, false); return { ...c, fallback_from: "self" }; }
   if (requested && COACHES[requested]) return pick(requested, requested === goal ? "goal" : "request");
   if (hasRoutine) return pick("self", "routine");
   if (goal && COACHES[goal]) return pick(goal, "goal");
@@ -88,6 +90,7 @@ export function coachSignals(status, coach) {
   const comparable = status.strength.exercises.filter((x) => x.change_pct != null || (x.best_reps_14d != null && x.best_reps_prev_14d != null));
   const enoughMeals = n.days_logged_7d >= 3 && n.target_kcal;
   if (coach.chosen_by === "default") out.push("goal_missing");
+  if (coach.fallback_from === "self") out.push("routine_missing");
   if (coach.id === "cut") {
     if (rate !== null && rate < coach.weekly_rate_alert_pct[0]) out.push("cut_too_fast");
     else if (rate !== null && rate > coach.weekly_rate_alert_pct[1] && !offGoal) out.push("cut_stalled");
@@ -108,7 +111,7 @@ export function coachSignals(status, coach) {
 }
 
 const GOOD = new Set(["strength_progress"]);
-const INFO = new Set(["goal_missing"]);
+const INFO = new Set(["goal_missing", "routine_missing"]);
 
 // The data the tool returns: status + the coach's own signals, ranked by the coach's priority, each with a level for the card.
 export function coachReport(status, coach) {

@@ -37,18 +37,24 @@ export function oldDayMap(routine, currentId, olds) {
 export function routineState(routine, rows, today, { routineId = null, lastRows = null, dayOf = null } = {}) {
   const tagDay = dayOf ?? ((id, d) => (routineId != null && id === routineId ? d : null));
   const past = rows.filter((r) => r.date <= today);
-  const sessions = new Map(); // date -> { names, day }
+  const sessions = new Map(); // date -> { names, votes: day -> rows tagged with it }
   for (const r of past) {
-    const s = sessions.get(r.date) ?? sessions.set(r.date, { names: new Set(), day: null }).get(r.date);
+    const s = sessions.get(r.date) ?? sessions.set(r.date, { names: new Set(), votes: new Map() }).get(r.date);
     s.names.add(key(r.exercise));
     const d = r.routine_id != null && Number.isInteger(r.routine_day) ? tagDay(r.routine_id, r.routine_day) : null;
-    if (Number.isInteger(d) && routine.days[d]) s.day = d;
+    if (Number.isInteger(d) && routine.days[d]) s.votes.set(d, (s.votes.get(d) ?? 0) + 1);
+  }
+  // Mixed tags on one date: the day with the most tagged rows; an even split is a tie the card asks about.
+  for (const s of sessions.values()) {
+    const v = [...s.votes].sort((a, b) => b[1] - a[1]);
+    s.day = v.length ? v[0][0] : null;
+    s.tagTie = v.length > 1 && v[0][1] === v[1][1];
   }
   // Newest session that matches a day: done today -> that day, else the one after it. None: the first day.
   let state = { index: 0, done_today: false, last_date: null };
   for (const date of [...sessions.keys()].sort().reverse()) {
     const s = sessions.get(date);
-    const m = s.day !== null ? { index: s.day, tie: false, full: true } : matchDay(routine.days, s.names);
+    const m = s.day !== null ? { index: s.day, tie: s.tagTie, full: true } : matchDay(routine.days, s.names);
     if (m.index < 0) continue;
     // Today without a card tag counts only when it holds the whole day; a lift or two logged in chat doesn't decide.
     if (date === today && s.day === null && !m.full) continue;
@@ -66,14 +72,17 @@ export function routineState(routine, rows, today, { routineId = null, lastRows 
   }
   // Today's rows are saved; the rest of the last earlier session's sets (after as many sets as today holds) are to do.
   const rowsOf = (k, when) => last.filter((r) => r.date === when && key(r.exercise) === k);
-  const prefill = (e, k, when) => {
+  // Without an earlier session (first time), the rest comes from the routine's own targets for that exercise.
+  const prefill = (e, k, when, dayExercises) => {
     const out = rowsOf(k, when).map((r) => ({ exercise: e.exercise, weight_kg: r.weight_kg, reps: r.reps, sets: r.sets ?? 1, ...(when === today ? { saved: true } : {}) }));
-    if (when !== today || !prevDate.has(k)) return out;
+    if (when !== today) return out;
     let skip = out.reduce((t, x) => t + x.sets, 0);
-    for (const r of rowsOf(k, prevDate.get(k))) {
+    const rest = prevDate.has(k) ? rowsOf(k, prevDate.get(k))
+      : dayExercises.filter((x) => key(x.exercise) === k).map((x) => ({ weight_kg: x.weight_kg ?? 0, reps: x.reps, sets: x.sets, target: true }));
+    for (const r of rest) {
       const left = (r.sets ?? 1) - Math.min(skip, r.sets ?? 1);
       skip = Math.max(0, skip - (r.sets ?? 1));
-      if (left > 0) out.push({ exercise: e.exercise, weight_kg: r.weight_kg, reps: r.reps, sets: left });
+      if (left > 0) out.push({ exercise: e.exercise, weight_kg: r.weight_kg, reps: r.reps, sets: left, ...(r.target ? { target: true } : {}) });
     }
     return out;
   };
@@ -87,7 +96,7 @@ export function routineState(routine, rows, today, { routineId = null, lastRows 
       if (!when) return [{ exercise: e.exercise, weight_kg: e.weight_kg ?? 0, reps: e.reps, sets: e.sets, target: true }];
       if (seen.has(k)) return [];
       seen.add(k);
-      return prefill(e, k, when);
+      return prefill(e, k, when, d.exercises);
     }))(new Set()),
   }));
   return { today: state, days };

@@ -228,7 +228,7 @@ export const todayView = () => page({
     <div id="days" class="chips" role="group" aria-label="루틴 날짜"></div>
     <p id="rnote" class="cap" style="margin:8px 0 0"></p>
   </section>
-  <p id="rhint" class="cap" hidden style="margin:0">루틴을 저장하면 다음 차례가 지난번 기록으로 채워져요. <button id="rsave" class="linkbtn">내 루틴 저장하기</button></p>
+  <p id="rhint" class="cap" hidden style="margin:0">루틴을 저장하면 다음 차례가 지난번 기록으로 채워져요. <button id="rsave" class="linkbtn">내 루틴 저장하기</button> <span id="rmsg" role="status"></span></p>
   <button id="start" class="primary" style="width:100%">운동 시작</button>
 </main>
 <main id="workout" class="stack" hidden>
@@ -317,7 +317,7 @@ function renderRoutine() {
     b.type = "button";
     b.setAttribute("aria-pressed", String(i === day));
     b.disabled = locked() && i !== day;
-    b.onclick = () => { if (locked() || i === day) return; day = i; basis = basisOf(i); rows = freshRows(); store.save(); renderRoutine(); };
+    b.onclick = () => { if (locked() || i === day) return; day = i; basis = basisOf(i); rows = freshRows(); store.clear(); renderRoutine(); }; // just looking: nothing to keep
     box.append(b);
   });
   const t = routine.today;
@@ -330,8 +330,8 @@ $("#rsave").onclick = async () => {
   try {
     const r = await request("ui/message", { role: "user", content: [{ type: "text", text: ROUTINE_PROMPT }] }, 0);
     if (r && r.isError) throw new Error("refused");
-    $("#rhint").textContent = "채팅에서 루틴을 알려 주세요.";
-  } catch { $("#rhint").textContent = "채팅창에 '" + ROUTINE_PROMPT + "'라고 입력해 주세요."; $("#rsave").disabled = false; }
+    $("#rmsg").textContent = "채팅에서 루틴을 알려 주세요.";
+  } catch { $("#rmsg").textContent = "채팅창에 '" + ROUTINE_PROMPT + "'라고 입력해 주세요."; $("#rsave").disabled = false; }
 };
 function show(which) {
   $("#summary").hidden = which !== "summary";
