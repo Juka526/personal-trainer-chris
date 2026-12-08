@@ -9,7 +9,8 @@ import { READ_TYPES } from "./src/health";
 
 TaskManager.defineTask(TASK, async () => {
   const r = await runSync("periodic").catch(() => ({ code: "error" }));
-  return r.code && !["ok", "empty"].includes(r.code) ? BackgroundTask.BackgroundTaskResult.Failed : BackgroundTask.BackgroundTaskResult.Success;
+  // Success: sent, nothing to send, or skipped (locked, recent, another run). Failed: anything else.
+  return !r.code || ["ok", "empty"].includes(r.code) ? BackgroundTask.BackgroundTaskResult.Success : BackgroundTask.BackgroundTaskResult.Failed;
 });
 
 // iOS: the native observers (configureBackgroundTypes, turned on in sync-run.js enableAuto) wake the app; this

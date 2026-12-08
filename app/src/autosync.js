@@ -2,42 +2,60 @@
 // (test/app-autosync.test.js). sync-run.js does the I/O.
 // Triggers: "manual" (the button, may show permission screens), "observer" (iOS HealthKit woke the app),
 // "periodic" (expo-background-task, both platforms).
-import { localDate } from "./payload.js";
 
 const DAY_MS = 86400000;
-const FIRST_DAYS = 7; // never synced: the same window as the manual sync always used
-const MIN_DAYS = 2; // last night's sleep and yesterday's final step count can still change
-const MAX_DAYS = 30; // Health Connect's default history, and one request's size
+export const SYNC_DAYS = 7; // every trigger re-reads the same 7 days; the server's upserts make resending safe
 export const PERIODIC_GAP_MS = 10 * 60000;
 export const CODES = ["ok", "empty", "unauthorized", "rejected", "network", "locked", "no_permission", "error"];
 
-// Local dates from the last success to today, plus one, within MIN_DAYS..MAX_DAYS.
-export function syncDays(lastOkAt, now) {
-  if (!Number.isFinite(lastOkAt) || lastOkAt > now) return FIRST_DAYS;
-  const gap = Math.round((Date.parse(localDate(now)) - Date.parse(localDate(lastOkAt))) / DAY_MS);
-  return Math.min(MAX_DAYS, Math.max(MIN_DAYS, gap + 1));
-}
+// On = a token is saved and a sync has succeeded with it (permissions were settled by that button press).
+export const autoOn = (hasToken, state) => !!hasToken && Number.isFinite(state.lastOkAt);
 
-// The button keeps reading at least the window it always showed ("최근 7일"); automatic runs read only what changed.
-export const windowDays = (trigger, lastOkAt, now) =>
-  trigger === "manual" ? Math.max(FIRST_DAYS, syncDays(lastOkAt, now)) : syncDays(lastOkAt, now);
-
-// {action: "run" | "wait" | "rerun" | "skip", reason?}. "wait": share the run in flight (the button shows its
-// result). "rerun": run once more after it, since samples saved during a run may have missed its read.
-export function decide({ trigger, running, hasToken, state = {}, now }) {
-  if (running) {
-    if (trigger === "manual") return { action: "wait" };
-    if (trigger === "observer") return { action: "rerun" };
-    return { action: "skip", reason: "running" };
-  }
+// Whether a trigger runs now: {action: "run"} or {action: "skip", reason}. Reasons: "locked" (the token or state
+// couldn't be read: a locked iPhone), "no_token", "off" (never succeeded), "unauthorized" (stopped after a 401
+// until the user fixes the token), "recent" (periodic task, last success < 10 min ago).
+export function decide({ trigger, hasToken, state, now, locked = false }) {
+  if (locked) return { action: "skip", reason: "locked" };
   if (trigger === "manual") return { action: "run" };
   if (!hasToken) return { action: "skip", reason: "no_token" };
-  // A rejected token fails every time; only the user can fix it (new token or a manual run).
+  if (!autoOn(hasToken, state)) return { action: "skip", reason: "off" };
   if (state.lastCode === "unauthorized") return { action: "skip", reason: "unauthorized" };
-  if (trigger === "periodic" && ["ok", "empty"].includes(state.lastCode) && now - state.lastOkAt < PERIODIC_GAP_MS) {
-    return { action: "skip", reason: "recent" };
-  }
+  if (trigger === "periodic" && now - state.lastOkAt < PERIODIC_GAP_MS) return { action: "skip", reason: "recent" };
   return { action: "run" };
+}
+
+// One run at a time (like watchRunner in watch.js). During a run: "observer" queues one more automatic run (samples
+// saved meanwhile may have missed its read), "manual" queues its own interactive run (it may need a permission
+// screen the automatic run couldn't show) and gets that run's result, "periodic" is dropped. At most one run is
+// queued; a manual press upgrades a queued automatic one. doRun(trigger, isCurrent): isCurrent() turns false once
+// reset() (token saved or forgotten) is called, so a run never records a result for a token that is gone.
+export function createRunner(doRun) {
+  let gen = 0, current = null, queued = null;
+  const start = (trigger) => {
+    const g = gen;
+    const p = Promise.resolve().then(() => doRun(trigger, () => g === gen));
+    current = p;
+    p.catch(() => {}).finally(() => {
+      current = null;
+      if (queued) {
+        const q = queued;
+        queued = null;
+        start(q.trigger).then(q.resolve, q.reject);
+      }
+    });
+    return p;
+  };
+  const run = (trigger) => {
+    if (!current) return start(trigger);
+    if (trigger === "periodic") return Promise.resolve({ skipped: "running" });
+    if (!queued) {
+      let resolve, reject;
+      const p = new Promise((a, b) => { resolve = a; reject = b; });
+      queued = { trigger, p, resolve, reject };
+    } else if (trigger === "manual") queued.trigger = "manual";
+    return trigger === "manual" ? queued.p : Promise.resolve({ skipped: "queued" });
+  };
+  return { run, reset: () => { gen += 1; }, running: () => !!current };
 }
 
 const LOCKED = /errSecInteractionNotAllowed|interaction is not allowed|Protected health data is inaccessible/i;
@@ -46,7 +64,8 @@ const NO_PERMISSION = /SecurityException|permission/i;
 // One run's outcome -> a code. {status} from the server, {empty: true} when there was nothing to send, {error}.
 export function classify({ status, empty, error }) {
   if (error) {
-    if (error.code === "no_permission") return "no_permission";
+    if (CODES.includes(error.code)) return error.code;
+    if (error.code === "unavailable") return "error";
     const msg = String(error.message ?? error);
     if (LOCKED.test(msg)) return "locked";
     if (error.name === "AbortError" || error instanceof TypeError) return "network";
@@ -62,11 +81,8 @@ export function classify({ status, empty, error }) {
 
 export function nextState(prev, code, now) {
   if (code === "locked") return prev; // nothing about the sync changed; the next unlocked trigger retries
-  if (code === "ok" || code === "empty") return { lastOkAt: now, lastAttemptAt: now, lastCode: code, failures: 0 };
-  return {
-    ...(prev.lastOkAt !== undefined ? { lastOkAt: prev.lastOkAt } : {}),
-    lastAttemptAt: now, lastCode: code, failures: (prev.failures ?? 0) + 1,
-  };
+  if (code === "ok" || code === "empty") return { lastOkAt: now, lastAttemptAt: now, lastCode: code };
+  return { ...(prev.lastOkAt !== undefined ? { lastOkAt: prev.lastOkAt } : {}), lastAttemptAt: now, lastCode: code };
 }
 
 // The stored JSON -> a state with only known, well-formed fields.
@@ -77,7 +93,6 @@ export function parseState(raw) {
   const out = {};
   for (const k of ["lastOkAt", "lastAttemptAt"]) if (Number.isFinite(v[k])) out[k] = v[k];
   if (CODES.includes(v.lastCode)) out.lastCode = v.lastCode;
-  if (Number.isInteger(v.failures) && v.failures >= 0) out.failures = v.failures;
   return out;
 }
 
@@ -88,12 +103,13 @@ const ago = (ms) => {
   return `${Math.floor(ms / DAY_MS)}일 전`;
 };
 const STOPPED = { unauthorized: "토큰이 맞지 않습니다", no_permission: "읽기 권한이 없습니다" };
-const RETRYING = { network: "연결 실패", rejected: "서버가 거절", error: "오류" };
+const FAILED = { network: "연결 실패", rejected: "서버 거절", error: "오류" };
 
-export function statusLine(state, now, { enabled }) {
-  if (!enabled) return "자동 동기화: 꺼짐 · \"지금 동기화\"를 한 번 눌러 주세요";
+// 꺼짐: autoOn is false. 멈춤: a 401 or a missing permission (only the user can fix it). 켜짐: with the time since the
+// last success, and the last attempt's failure if there was one (retried on the next trigger). `locked` never shows.
+export function statusLine(state, now, { on }) {
+  if (!on) return "자동 동기화: 꺼짐 · \"지금 동기화\"를 한 번 눌러 주세요";
   if (STOPPED[state.lastCode]) return `자동 동기화: 멈춤 · ${STOPPED[state.lastCode]}`;
-  if (!Number.isFinite(state.lastOkAt)) return "자동 동기화: 켜짐 · 아직 보낸 적 없음";
-  const retry = RETRYING[state.lastCode] ? ` (최근 시도: ${RETRYING[state.lastCode]}, 다시 시도합니다)` : "";
-  return `자동 동기화: 켜짐 · 마지막 성공 ${ago(now - state.lastOkAt)}${retry}`;
+  const failed = FAILED[state.lastCode] ? ` (마지막 시도 실패: ${FAILED[state.lastCode]}, 다시 시도합니다)` : "";
+  return `자동 동기화: 켜짐 · 마지막 성공 ${ago(now - state.lastOkAt)}${failed}`;
 }

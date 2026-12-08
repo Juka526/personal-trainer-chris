@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { AppState, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { SOURCE_HINT } from "./src/health";
-import { statusLine } from "./src/autosync";
-import { autoEnabled, clearState, disableAuto, enableAuto, loadState, onResult, ORIGIN, runSync, TOKEN_KEY } from "./src/sync-run";
+import { statusLine, SYNC_DAYS } from "./src/autosync";
+import { clearState, disableAuto, enableAuto, loadAuto, onResult, ORIGIN, resetRuns, runSync, TOKEN_KEY } from "./src/sync-run";
 import { subscribe } from "./background";
 import { parseToken, tokenHint } from "./src/token";
 import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS, watchRunner } from "./src/watch";
@@ -87,11 +87,15 @@ export default function App() {
   const [auto, setAuto] = useState("");
 
   const refreshAuto = async () => {
-    const [enabled, state] = await Promise.all([autoEnabled(), loadState()]);
-    setAuto(statusLine(state, Date.now(), { enabled }));
+    const { state, on } = await loadAuto();
+    setAuto(statusLine(state, Date.now(), { on }));
   };
-  // A background run that finishes while the screen is open updates the line.
-  useEffect(() => onResult(() => { refreshAuto().catch(() => {}); }), []);
+  // A background run that finishes while the screen is open, or coming back to the screen, updates the line.
+  useEffect(() => {
+    const off = onResult(() => { refreshAuto().catch(() => {}); });
+    const sub = AppState.addEventListener("change", (s) => { if (s === "active") refreshAuto().catch(() => {}); });
+    return () => { off(); sub.remove(); };
+  }, []);
 
   // One run at a time: launch and "지금 동기화" can overlap, and two runs would schedule the same pending list twice.
   // Token generation is read with the token, so a run with a token since saved over or forgotten is skipped (app/src/watch.js).
@@ -99,6 +103,20 @@ export default function App() {
   if (!watch.current) watch.current = watchRunner(syncWatch, setWatchStatus);
 
   useEffect(() => {
+    // An iOS observer or the periodic task can start the app in the background, which also mounts this screen.
+    // Only a launch the user sees runs the watch check (it may ask for permission) and turns auto sync back on.
+    let started = false;
+    const start = () => {
+      if (started) return;
+      started = true;
+      launch();
+    };
+    if (AppState.currentState === "active") start();
+    const sub = AppState.addEventListener("change", (s) => { if (s === "active") start(); });
+    return () => sub.remove();
+  }, []);
+
+  const launch = () => {
     // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no single token).
     (async () => {
       const gen = watch.current.gen();
@@ -113,13 +131,13 @@ export default function App() {
       }
       setHint(token ? tokenHint(token) : "");
       if (token) watch.current.run(token, gen);
-      if (token && ((await autoEnabled()) || (await loadState()).lastOkAt)) await turnOnAuto().catch(() => {});
+      if ((await loadAuto()).on) await turnOnAuto().catch(() => {});
       await refreshAuto();
     })().catch(() => {
       setHint("");
       setStatus("저장된 토큰을 읽거나 정리하지 못했습니다. 토큰을 다시 붙여 넣어 주세요.");
     });
-  }, []);
+  };
 
   const saveToken = async () => {
     const { token, error } = parseToken(draft);
@@ -128,6 +146,7 @@ export default function App() {
     setDraft("");
     setHint(tokenHint(token));
     setStatus("토큰을 저장했습니다.");
+    resetRuns();
     await clearState(); // the old token's results (a 401 stop) don't apply to this one
     refreshAuto().catch(() => {});
     // Not run here: the user just pasted a token and may be on a phone whose watch never had a canceled workout.
@@ -137,7 +156,9 @@ export default function App() {
 
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
+    resetRuns();
     await disableAuto().catch(() => {});
+    await clearState();
     refreshAuto().catch(() => {});
     watch.current.reset();
     setHint("");
@@ -156,7 +177,7 @@ export default function App() {
       if (r.code === "unauthorized") return setStatus(TOKEN_HELP);
       setStatus({
         ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개`,
-        empty: `최근 ${r.window}일에 보낼 데이터가 없습니다.`,
+        empty: `최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`,
         rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
       }[r.code] ?? r.message ?? "");
@@ -186,7 +207,7 @@ export default function App() {
       {!!hint && (
         <View style={s.card}>
           <Pressable style={[s.button, busy && s.disabled]} onPress={sync} disabled={busy}>
-            <Text style={s.buttonText}>지금 동기화</Text>
+            <Text style={s.buttonText}>지금 동기화 (최근 {SYNC_DAYS}일)</Text>
           </Pressable>
           {!!auto && <Text style={s.label}>{auto}</Text>}
           <Text style={s.hint}>{AUTO_HINT}</Text>

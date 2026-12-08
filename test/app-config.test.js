@@ -10,14 +10,15 @@ const plugin = (name) => expo.plugins.find((p) => (Array.isArray(p) ? p[0] : p) 
 test("iOS: the HealthKit plugin keeps the background-delivery entitlement", () => {
   const hk = plugin("@kingstinct/react-native-healthkit");
   assert.ok(hk, "healthkit plugin");
-  assert.notEqual(hk[1]?.background, false); // the plugin adds the entitlement unless this is false
+  assert.equal(hk[1]?.background, true); // adds com.apple.developer.healthkit.background-delivery
 });
 
 test("Android: background reads are declared", () => {
   assert.ok(expo.android.permissions.includes("android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"));
 });
 
-test("the periodic task library is installed", () => {
+test("the periodic task library is installed, with its plugin (iOS BGTaskScheduler identifiers)", () => {
+  assert.ok(plugin("expo-background-task"));
   assert.ok(pkg.dependencies["expo-background-task"]);
   assert.ok(pkg.dependencies["expo-task-manager"]);
 });
