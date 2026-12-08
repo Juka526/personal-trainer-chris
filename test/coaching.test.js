@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { handleMcp } from "../src/mcp/server.js";
 import { coachingStatus, e1rm, acwrFlag } from "../src/mcp/coaching.js";
 import { d1 } from "./d1.js";
+import { seoulDate } from "../src/lib/validate.js";
 
 // #83: get_coaching_status. Numbers and signals are computed on the server; the chat model coaches from them.
 const TODAY = "2026-12-05";
@@ -124,7 +125,9 @@ const call = async (db, userId) => {
 test("get_coaching_status is read-only and only sees the caller's data", async () => {
   const db = d1();
   for (const id of ["u1", "u2"]) db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at) VALUES (?, 'google', ?, 'x')").run(id, `s-${id}`);
-  const start = new Date(Date.now() - 3600000).toISOString(), end = new Date().toISOString();
+  // Starts at 00:00 today in Seoul: "an hour ago" fell on yesterday's date when the suite ran just after midnight.
+  const startMs = Date.parse(`${seoulDate()}T00:00:00+09:00`);
+  const start = new Date(startMs).toISOString(), end = new Date(startMs + 3600000).toISOString();
   db.s.prepare("INSERT INTO workouts (user_id, external_id, type, start_at, end_at, received_at) VALUES ('u2', 'w1', 'running', ?, ?, 'x')").run(start, end);
   db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES ('u2', '2026-01-01', '스쿼트', 80, 5, 1, 'x')").run();
   const mine = await call(db, "u1");
