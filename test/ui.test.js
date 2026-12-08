@@ -530,3 +530,14 @@ test("today card (review f7d6578): routine hint text has its own span, and switc
   assert.doesNotMatch(html, /\$\("#rhint"\)\.textContent =/);
   assert.match(html, /basis = basisOf\(i\); rows = freshRows\(\); store\.clear\(\);/);
 });
+
+test("coachPrompt: the self-trainer asks for the next routine day, not a new plan", async () => {
+  const { coachPrompt } = await import("../src/ui/logic.js");
+  const p = coachPrompt({ id: "self", name: "셀프 트레이너" });
+  assert.match(p, /루틴/);
+  assert.doesNotMatch(p, /계획을 짜/);
+});
+
+test("today card: with every set done the steppers stay on the last done, unsaved set", () => {
+  assert.match(UI_RESOURCES.get(URIS.get_today).html(), /lastDone/);
+});

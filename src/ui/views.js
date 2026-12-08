@@ -353,7 +353,14 @@ const kg = (w) => (w ? fmt(w, w % 1 ? 1 : 0) + "kg" : "맨몸");
 // The set table: one row per set, each with its own weight and reps. The steppers edit the selected row (the first
 // set not yet done, or the row tapped); the check marks a set done, starts the rest timer and moves to the next set.
 // Saved sets are read-only (to fix one: delete_sets in chat, then log again), so they are never selected; -1 = none.
-const selOf = (r) => (r.sel != null && r.sets[r.sel] && !r.sets[r.sel].saved ? r.sel : r.sets.findIndex((x) => !x.done && !x.saved));
+const selOf = (r) => {
+  if (r.sel != null && r.sets[r.sel] && !r.sets[r.sel].saved) return r.sel;
+  const next = r.sets.findIndex((x) => !x.done && !x.saved);
+  if (next >= 0) return next;
+  // all done (e.g. after 전부 완료): keep the steppers on the last done set that isn't saved yet
+  const lastDone = r.sets.map((x, i) => (x.done && !x.saved ? i : -1)).filter((i) => i >= 0).pop();
+  return lastDone ?? -1;
+};
 function renderList() {
   const list = $("#list"); list.innerHTML = "";
   rows.forEach((r) => {

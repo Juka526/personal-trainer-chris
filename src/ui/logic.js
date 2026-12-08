@@ -140,6 +140,8 @@ export function loadPos(acwr) {
 
 // #93 coach card: the sentence the "ask the coach" button sends, naming the coach so the model answers as it.
 export function coachPrompt(coach) {
+  // the self-trainer follows the user's routine, so it asks for the next day rather than a new plan
+  if (coach?.id === "self") return `${coach.name}, 내 루틴 다음 차례와 지난번 기록 알려 줘.`;
   return `${coach?.name ?? "코치"}, 내 데이터로 이번 주 계획을 짜 줘.`;
 }
 

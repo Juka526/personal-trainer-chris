@@ -178,3 +178,15 @@ test("bulk: bodyweight lifts count for progress and stall by best reps", () => {
 test("maintain: below_150min counts any workout row in 28 days, even one recorded as 0 minutes", () => {
   assert.ok(codes(view({ ...base, goal: "maintain", workouts: [run(ago(3), 0)] })).includes("below_150min"));
 });
+
+test("self-trainer also gives the saved goal's coach warnings (user decision 2026-12-08)", () => {
+  const w = [{ date: ago(13), weight_kg: 80 }, { date: ago(0), weight_kg: 78 }];
+  const c = pickCoach("cut", undefined, true);
+  const v = coachReport(coachingStatus({ ...base, goal: "cut", weights: w }), c);
+  assert.equal(v.coach.id, "self");
+  assert.ok(codes(v).includes("cut_too_fast"));
+  const meals = [1, 2, 3].map((d) => ({ date: ago(d), kcal: 2500, protein_g: 150 }));
+  assert.ok(codes(coachReport(coachingStatus({ ...base, goal: "bulk", meals, target: { kcal: 3000, protein_g: 150 } }), pickCoach("bulk", undefined, true))).includes("kcal_under"));
+  // no saved goal: nothing extra
+  assert.deepEqual(codes(coachReport(coachingStatus({ ...base, weights: w }), pickCoach(null, undefined, true))), []);
+});

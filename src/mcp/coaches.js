@@ -44,10 +44,11 @@ export const COACHES = {
     name: "셀프 트레이너",
     mission: "내 루틴을 내 방식대로 꾸준히 이어가요.",
     rate_pct: null,
-    priority: ["load_spike", "no_rest_7d", "short_sleep", "inactive_7d", "load_high", "load_low", "weight_off_goal", "low_protein",
-      "strength_progress", "goal_missing"],
+    priority: ["load_spike", "cut_too_fast", "bulk_too_fast", "no_rest_7d", "short_sleep", "inactive_7d", "strength_drop", "kcal_over",
+      "kcal_under", "low_protein", "weight_off_goal", "cut_stalled", "bulk_stalled", "weight_drift", "below_150min", "strength_stall",
+      "load_high", "load_low", "strength_progress", "goal_missing"],
     brief:
-      "Self-trainer for a user who keeps their own routine (get_routine). The user leads: do not rewrite or replace the routine, do not push a new program. Help them continue it: say which day is up next and what they did last time. Speak up only for safety signals (load spike, no rest, short sleep) and long breaks; suggest a load change only when asked. Brief and practical.",
+      "Self-trainer for a user who keeps their own routine (get_routine). The user leads: do not rewrite or replace the routine, do not push a new program. Help them continue it: say which day is up next and what they did last time. Speak up for safety signals (load spike, no rest, short sleep), long breaks, and the saved goal's warnings (weight rate, calories, protein, strength); keep any fix inside their routine (food, rest, load on the same exercises) and suggest a load change only when asked. Brief and practical.",
   },
 };
 
@@ -91,19 +92,23 @@ export function coachSignals(status, coach) {
   const enoughMeals = n.days_logged_7d >= 3 && n.target_kcal;
   if (coach.chosen_by === "default") out.push("goal_missing");
   if (coach.fallback_from === "self") out.push("routine_missing");
-  if (coach.id === "cut") {
-    if (rate !== null && rate < coach.weekly_rate_alert_pct[0]) out.push("cut_too_fast");
-    else if (rate !== null && rate > coach.weekly_rate_alert_pct[1] && !offGoal) out.push("cut_stalled");
+  // The self-trainer also gives the saved goal's warnings (user decision 2026-12-08): they are health signals, not
+  // a new program. goal = the coach whose rules apply, band = its weekly rate alert band.
+  const goal = coach.id === "self" ? coach.saved_goal : coach.id;
+  const band = COACHES[goal]?.rate_pct ?? null;
+  if (goal === "cut") {
+    if (rate !== null && rate < band[0]) out.push("cut_too_fast");
+    else if (rate !== null && rate > band[1] && !offGoal) out.push("cut_stalled");
     if (enoughMeals && n.avg_kcal > 1.1 * n.target_kcal) out.push("kcal_over");
     if (ex.some((x) => x.change_pct <= -5)) out.push("strength_drop");
   }
-  if (coach.id === "bulk") {
-    if (rate !== null && rate > coach.weekly_rate_alert_pct[1]) out.push("bulk_too_fast");
-    else if (rate !== null && rate < coach.weekly_rate_alert_pct[0] && !offGoal) out.push("bulk_stalled");
+  if (goal === "bulk") {
+    if (rate !== null && rate > band[1]) out.push("bulk_too_fast");
+    else if (rate !== null && rate < band[0] && !offGoal) out.push("bulk_stalled");
     if (enoughMeals && n.avg_kcal < 0.9 * n.target_kcal) out.push("kcal_under");
     if (comparable.length && !comparable.some(liftUp)) out.push("strength_stall");
   }
-  if (coach.id === "maintain") {
+  if (goal === "maintain") {
     if (status.load.sessions_28d > 0 && status.load.last_7d_min < 150) out.push("below_150min");
     if (status.body.weight_change_14d_kg !== null && status.body.weight_span_days >= 7 && Math.abs(status.body.weight_change_14d_kg) >= 1.5) out.push("weight_drift");
   }
