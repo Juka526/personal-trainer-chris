@@ -12,13 +12,20 @@ import PtWatch from "./modules/pt-watch";
 const TOKEN_HELP = "토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
 // #114: what keeps automatic sync running, per platform.
 const AUTO_HINT = Platform.OS === "ios"
-  ? "앱 전환기에서 위로 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다. iPhone이 잠겨 있으면 잠금을 푼 뒤에 보냅니다."
-  : "자동 동기화가 늦으면: 설정 → 애플리케이션 → PT Chris → 배터리 → 제한 없음. 멈춤이면 헬스 커넥트 → 앱 권한 → PT Chris에서 백그라운드 접근을 허용해 주세요.";
+  ? "앱 전환기에서 위로 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다. iPhone이 잠겨 있으면 잠금을 푼 뒤에 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
+  : "자동 동기화가 늦으면: 설정 → 애플리케이션 → PT Chris → 배터리 → 제한 없음. 멈춤이면 헬스 커넥트 → 앱 권한 → PT Chris에서 백그라운드 접근을 허용해 주세요. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요.";
 
 // After a successful button sync (permissions are settled), and on launch for a user who had it on.
+// -> "" when on, else why it couldn't be turned on (shown in the status line).
 async function turnOnAuto() {
-  await enableAuto();
-  subscribe(); // move the HealthKit subscriptions onto the observers just configured
+  try {
+    await enableAuto();
+    return "";
+  } catch (e) {
+    return e.message || "자동 동기화를 켜지 못했습니다";
+  } finally {
+    subscribe(); // configureBackgroundTypes drops earlier JS callbacks; re-subscribe even if a later step failed
+  }
 }
 
 // Why a pasted (or previously saved) value holds no usable token; app/src/token.js parseToken errors.
@@ -86,9 +93,16 @@ export default function App() {
   const [watchStatus, setWatchStatus] = useState("");
   const [auto, setAuto] = useState("");
 
+  const autoFailed = useRef(""); // why turning auto sync on failed last time, "" when it worked
   const refreshAuto = async () => {
     const { state, on } = await loadAuto();
-    setAuto(statusLine(state, Date.now(), { on }));
+    setAuto(statusLine(state, Date.now(), { on, failed: autoFailed.current }));
+  };
+  // Only while the token it was started with is still the token (saving or forgetting one bumps the generation).
+  const enableIfCurrent = async (gen) => {
+    if (gen !== watch.current.gen()) return;
+    const failed = await turnOnAuto();
+    if (gen === watch.current.gen()) autoFailed.current = failed;
   };
   // A background run that finishes while the screen is open, or coming back to the screen, updates the line.
   useEffect(() => {
@@ -131,7 +145,7 @@ export default function App() {
       }
       setHint(token ? tokenHint(token) : "");
       if (token) watch.current.run(token, gen);
-      if ((await loadAuto()).on) await turnOnAuto().catch(() => {});
+      if ((await loadAuto()).on) await enableIfCurrent(gen);
       await refreshAuto();
     })().catch(() => {
       setHint("");
@@ -146,21 +160,24 @@ export default function App() {
     setDraft("");
     setHint(tokenHint(token));
     setStatus("토큰을 저장했습니다.");
+    // Not run here: the user just pasted a token and may be on a phone whose watch never had a canceled workout.
+    // The next launch or sync picks the workouts up. Reset before any await (see forgetToken).
+    watch.current.reset();
     resetRuns();
+    autoFailed.current = "";
     await clearState(); // the old token's results (a 401 stop) don't apply to this one
     refreshAuto().catch(() => {});
-    // Not run here: the user just pasted a token and may be on a phone whose watch never had a canceled workout.
-    // The next launch or sync picks the workouts up.
-    watch.current.reset();
   };
 
   const forgetToken = async () => {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
+    // First, before any await: a sync in flight sees the new generation and doesn't turn auto back on.
+    watch.current.reset();
     resetRuns();
+    autoFailed.current = "";
     await disableAuto().catch(() => {});
     await clearState();
     refreshAuto().catch(() => {});
-    watch.current.reset();
     setHint("");
     setStatus("이 기기에서 토큰을 지웠습니다. 서버의 토큰까지 끊으려면 채팅에서 link_health로 새 토큰을 받으세요(이전 토큰은 그때 폐기됩니다).");
   };
@@ -173,15 +190,19 @@ export default function App() {
       const gen = watch.current.gen();
       const token = await SecureStore.getItemAsync(TOKEN_KEY);
       const r = await runSync("manual");
+      // The token was forgotten or replaced meanwhile: this result is about the old one.
+      if (gen !== watch.current.gen()) return;
       // 401: the same token would fail the watch check too, so it is skipped rather than showing the steps twice.
       if (r.code === "unauthorized") return setStatus(TOKEN_HELP);
+      // Only when the token or sync record can't be read (a locked phone, a storage error).
+      if (r.skipped) return setStatus("저장된 정보를 읽지 못했습니다. 잠시 뒤 다시 눌러 주세요.");
       setStatus({
         ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개`,
         empty: `최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`,
         rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
       }[r.code] ?? r.message ?? "");
-      if (r.code === "ok" || r.code === "empty") await turnOnAuto().catch(() => {});
+      if (r.code === "ok" || r.code === "empty") await enableIfCurrent(gen);
       // The watch check doesn't depend on there being health data (review of e57ea34).
       await watch.current.run(token, gen);
     } catch (e) {

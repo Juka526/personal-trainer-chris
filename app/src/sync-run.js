@@ -43,22 +43,32 @@ async function doRun(trigger, isCurrent) {
   const d = decide({ trigger, hasToken: !!token, state, now: Date.now(), locked });
   if (d.action === "skip") return { skipped: d.reason };
   if (!token) return { code: "no_token", message: "저장된 토큰이 없습니다." }; // the button only
-  let result;
+  let result, health;
   try {
-    const body = buildPayload(await readHealth(SYNC_DAYS, { interactive: trigger === "manual" }));
+    health = await readHealth(SYNC_DAYS, { interactive: trigger === "manual" });
+    const body = buildPayload(health);
     if (!body) result = { code: classify({ empty: true }) };
     else {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
       try {
-        const r = await fetch(INGEST_URL, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal: ctl.signal,
-        });
-        const j = await r.json().catch(() => ({}));
-        result = { code: classify({ status: r.status }), status: r.status, error: j.error, days: j.days, workouts: j.workouts };
+        let r;
+        try {
+          r = await fetch(INGEST_URL, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: ctl.signal,
+          });
+        } catch (e) {
+          // expo/fetch throws FetchError ("fetch failed: …") for offline, DNS and the timeout alike
+          r = null;
+          result = { code: classify({ error: e, fetchFailed: true }), message: e.message };
+        }
+        if (r) {
+          const j = await r.json().catch(() => ({}));
+          result = { code: classify({ status: r.status }), status: r.status, error: j.error, days: j.days, workouts: j.workouts };
+        }
       } finally {
         clearTimeout(timer);
       }
@@ -67,7 +77,8 @@ async function doRun(trigger, isCurrent) {
     result = { code: classify({ error: e }), message: e.message };
   }
   // If iOS suspends the app before this line, nothing is written and the next trigger simply runs again.
-  if (isCurrent()) await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(nextState(state, result.code, Date.now()))).catch(() => {});
+  const next = nextState(state, result.code, Date.now(), { noBackground: !!health?.noBackground });
+  if (isCurrent()) await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(next)).catch(() => {});
   for (const fn of listeners) fn(result);
   return result;
 }
@@ -79,21 +90,24 @@ export const runSync = (trigger) => runner.run(trigger);
 export const resetRuns = () => runner.reset();
 
 // Turned on after a successful button sync (permissions are settled by then), and at launch for a user who has it
-// on; both calls are harmless when already on. Off when the token is forgotten.
+// on; both calls are harmless when already on. Off when the token is forgotten. Throws when it can't be turned on;
+// the message is shown in the status line.
 export async function enableAuto() {
   if (Platform.OS === "ios") {
     const { configureBackgroundTypes, UpdateFrequency } = require("@kingstinct/react-native-healthkit");
     await configureBackgroundTypes(READ_TYPES, UpdateFrequency.immediate);
   }
-  if ((await BackgroundTask.getStatusAsync()) === BackgroundTask.BackgroundTaskStatus.Available) {
-    await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 15 });
+  if ((await BackgroundTask.getStatusAsync()) !== BackgroundTask.BackgroundTaskStatus.Available) {
+    throw new Error("이 기기에서 백그라운드 실행이 제한돼 있습니다");
   }
+  await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 15 });
 }
 
 export async function disableAuto() {
   if (Platform.OS === "ios") {
-    const { clearBackgroundTypes } = require("@kingstinct/react-native-healthkit");
+    const { clearBackgroundTypes, disableAllBackgroundDelivery } = require("@kingstinct/react-native-healthkit");
     await clearBackgroundTypes().catch(() => {});
+    await disableAllBackgroundDelivery().catch(() => {}); // clearBackgroundTypes leaves HealthKit's registration on
   }
   if (await TaskManager.isTaskRegisteredAsync(TASK).catch(() => false)) await BackgroundTask.unregisterTaskAsync(TASK).catch(() => {});
 }

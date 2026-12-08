@@ -118,7 +118,11 @@ test("classify: errors, by code first, then native message text", () => {
   assert.equal(classify({ error: coded("no_permission") }), "no_permission");
   assert.equal(classify({ error: coded("locked") }), "locked");
   assert.equal(classify({ error: coded("unavailable") }), "error");
-  assert.equal(classify({ error: new TypeError("Network request failed") }), "network");
+  // the fetch itself failed (expo/fetch throws FetchError "fetch failed: …", not TypeError): sync-run.js marks it
+  assert.equal(classify({ error: Object.assign(new Error("fetch failed: The Internet connection appears to be offline."), { name: "Error" }), fetchFailed: true }), "network");
+  assert.equal(classify({ error: new Error("fetch failed: Canceled"), fetchFailed: true }), "network");
+  // a TypeError outside the fetch is a code bug, not the network
+  assert.equal(classify({ error: new TypeError("Cannot read properties of undefined") }), "error");
   assert.equal(classify({ error: Object.assign(new Error("Aborted"), { name: "AbortError" }) }), "network");
   assert.equal(classify({ error: new Error("User interaction is not allowed. (errSecInteractionNotAllowed)") }), "locked");
   assert.equal(classify({ error: new Error("Protected health data is inaccessible") }), "locked");
@@ -145,6 +149,15 @@ test("parseState: anything unreadable is an empty state", () => {
   assert.deepEqual(parseState(JSON.stringify({ ...ON, lastCode: "bogus", token: "x" })), { lastOkAt: ON.lastOkAt, lastAttemptAt: ON.lastAttemptAt });
 });
 
+test("Android background permission: a button success without it records it, and auto shows stopped", () => {
+  assert.deepEqual(nextState(ON, "ok", NOW, { noBackground: true }), { lastOkAt: NOW, lastAttemptAt: NOW, lastCode: "ok", noBackground: true });
+  assert.deepEqual(nextState({ ...ON, noBackground: true }, "ok", NOW), { lastOkAt: NOW, lastAttemptAt: NOW, lastCode: "ok" }); // granted since
+  assert.deepEqual(nextState({ ...ON, noBackground: true }, "network", NOW).noBackground, true);
+  assert.deepEqual(parseState(JSON.stringify({ ...ON, noBackground: true })), { ...ON, noBackground: true });
+  assert.deepEqual(parseState(JSON.stringify({ ...ON, noBackground: "yes" })), ON);
+  assert.equal(statusLine({ ...ON, noBackground: true }, NOW, { on: true }), "자동 동기화: 멈춤 · 백그라운드 읽기 권한이 없습니다");
+});
+
 test("statusLine: one line per state", () => {
   assert.equal(statusLine({}, NOW, { on: false }), "자동 동기화: 꺼짐 · \"지금 동기화\"를 한 번 눌러 주세요");
   const ok = (ms, lastCode = "ok") => statusLine({ lastOkAt: NOW - ms, lastCode }, NOW, { on: true });
@@ -157,4 +170,5 @@ test("statusLine: one line per state", () => {
   assert.equal(ok(MIN, "error"), "자동 동기화: 켜짐 · 마지막 성공 1분 전 (마지막 시도 실패: 오류, 다시 시도합니다)");
   assert.equal(ok(MIN, "unauthorized"), "자동 동기화: 멈춤 · 토큰이 맞지 않습니다");
   assert.equal(ok(MIN, "no_permission"), "자동 동기화: 멈춤 · 읽기 권한이 없습니다");
+  assert.equal(statusLine(ON, NOW, { on: true, failed: "등록하지 못했습니다" }), "자동 동기화: 멈춤 · 등록하지 못했습니다");
 });

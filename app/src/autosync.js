@@ -62,13 +62,16 @@ const LOCKED = /errSecInteractionNotAllowed|interaction is not allowed|Protected
 const NO_PERMISSION = /SecurityException|permission/i;
 
 // One run's outcome -> a code. {status} from the server, {empty: true} when there was nothing to send, {error}.
-export function classify({ status, empty, error }) {
+// fetchFailed: the error came from fetch itself (expo/fetch throws FetchError "fetch failed: …" for offline, DNS and
+// abort alike), which is always the network; a TypeError anywhere else is a code bug and stays "error".
+export function classify({ status, empty, error, fetchFailed = false }) {
   if (error) {
+    if (fetchFailed) return "network";
     if (CODES.includes(error.code)) return error.code;
     if (error.code === "unavailable") return "error";
     const msg = String(error.message ?? error);
     if (LOCKED.test(msg)) return "locked";
-    if (error.name === "AbortError" || error instanceof TypeError) return "network";
+    if (error.name === "AbortError") return "network";
     if (NO_PERMISSION.test(msg)) return "no_permission";
     return "error";
   }
@@ -79,10 +82,17 @@ export function classify({ status, empty, error }) {
   return "rejected";
 }
 
-export function nextState(prev, code, now) {
+// noBackground: the button's run read fine but Android's background read permission is missing, so automatic runs
+// can't work; kept until a success without it.
+export function nextState(prev, code, now, { noBackground = false } = {}) {
   if (code === "locked") return prev; // nothing about the sync changed; the next unlocked trigger retries
-  if (code === "ok" || code === "empty") return { lastOkAt: now, lastAttemptAt: now, lastCode: code };
-  return { ...(prev.lastOkAt !== undefined ? { lastOkAt: prev.lastOkAt } : {}), lastAttemptAt: now, lastCode: code };
+  if (code === "ok" || code === "empty") {
+    return { lastOkAt: now, lastAttemptAt: now, lastCode: code, ...(noBackground ? { noBackground: true } : {}) };
+  }
+  return {
+    ...(prev.lastOkAt !== undefined ? { lastOkAt: prev.lastOkAt } : {}),
+    lastAttemptAt: now, lastCode: code, ...(prev.noBackground ? { noBackground: true } : {}),
+  };
 }
 
 // The stored JSON -> a state with only known, well-formed fields.
@@ -93,6 +103,7 @@ export function parseState(raw) {
   const out = {};
   for (const k of ["lastOkAt", "lastAttemptAt"]) if (Number.isFinite(v[k])) out[k] = v[k];
   if (CODES.includes(v.lastCode)) out.lastCode = v.lastCode;
+  if (v.noBackground === true) out.noBackground = true;
   return out;
 }
 
@@ -107,9 +118,12 @@ const FAILED = { network: "연결 실패", rejected: "서버 거절", error: "�
 
 // 꺼짐: autoOn is false. 멈춤: a 401 or a missing permission (only the user can fix it). 켜짐: with the time since the
 // last success, and the last attempt's failure if there was one (retried on the next trigger). `locked` never shows.
-export function statusLine(state, now, { on }) {
+// failed: turning auto sync on failed (the reason, shown as stopped).
+export function statusLine(state, now, { on, failed: setupFailed }) {
   if (!on) return "자동 동기화: 꺼짐 · \"지금 동기화\"를 한 번 눌러 주세요";
+  if (setupFailed) return `자동 동기화: 멈춤 · ${setupFailed}`;
   if (STOPPED[state.lastCode]) return `자동 동기화: 멈춤 · ${STOPPED[state.lastCode]}`;
+  if (state.noBackground) return "자동 동기화: 멈춤 · 백그라운드 읽기 권한이 없습니다";
   const failed = FAILED[state.lastCode] ? ` (마지막 시도 실패: ${FAILED[state.lastCode]}, 다시 시도합니다)` : "";
   return `자동 동기화: 켜짐 · 마지막 성공 ${ago(now - state.lastOkAt)}${failed}`;
 }

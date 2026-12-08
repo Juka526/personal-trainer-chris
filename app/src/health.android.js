@@ -77,6 +77,8 @@ export async function readHealth(days, { interactive = true } = {}) {
   const recent = [...workouts].sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime)).slice(0, LIMITS.maxWorkouts);
   const totals = await Promise.all(recent.map(totalsOf));
   return {
+    // The button's read worked, but automatic runs will fail without this (#114): the status line says so.
+    ...(interactive && !hasBackground(granted) ? { noBackground: true } : {}),
     steps,
     sleep: sleep.filter((r) => sleepDay(r.endTime) >= localDate(start)).map((r) => ({ start: r.startTime, end: r.endTime })),
     weights: weights.map((r) => ({ time: r.time, kg: r.weight.inKilograms })),
