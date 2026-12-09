@@ -8,9 +8,9 @@ import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { buildPayload } from "./payload";
 import { readHealth, READ_TYPES } from "./health";
+import { ORIGIN } from "./links";
 import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, QUIET_MS, SYNC_DAYS } from "./autosync";
 
-export const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
 const INGEST_URL = `${ORIGIN}/ingest/health`;
 export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged
 export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
