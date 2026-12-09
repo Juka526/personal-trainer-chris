@@ -76,3 +76,8 @@ test("the app's copy of the limits matches the server's", () => {
   assert.deepEqual(HR_APP_LIMITS, { buckets: HR_LIMITS.buckets, bucket_min: HR_LIMITS.bucket_sec[0], bucket_max: HR_LIMITS.bucket_sec[1], bpm: HR_LIMITS.bpm });
   assert.equal(HR_PER_RUN.manual, HR_LIMITS.workouts);
 });
+
+test("bucketize: HealthKit's Date objects (with milliseconds) land in the right bucket; a bad time is skipped (review)", () => {
+  const d = (sec) => new Date(Date.parse(t0) + sec * 1000 + 500);
+  assert.deepEqual(bucketize([{ time: d(14), bpm: 100 }, { time: d(15), bpm: 120 }, { time: "nonsense", bpm: 90 }], new Date(t0), d(29)), { bucket_sec: 15, bpm: [100, 120] });
+});

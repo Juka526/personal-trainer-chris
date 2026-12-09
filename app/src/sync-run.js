@@ -49,7 +49,14 @@ async function sendHeartRate(token, workouts, trigger, isCurrent, budgetMs) {
   const list = [], empty = [];
   for (const w of hrToSend(workouts, state, HR_PER_RUN[trigger] ?? HR_PER_RUN.observer)) {
     if (left() < 3000) break; // keep time for the send
-    const samples = await readHeartRate(w.start_at, w.end_at);
+    // Each read races what is left, so a slow one can't push the run past its limit (review of 915fcdb).
+    let timer;
+    const samples = await Promise.race([
+      readHeartRate(w.start_at, w.end_at),
+      // the button has no limit (Infinity): no timer, since setTimeout would fire at once for it
+      new Promise((resolve) => { if (Number.isFinite(left())) timer = setTimeout(() => resolve(undefined), Math.max(0, left() - 2000)); }),
+    ]).finally(() => clearTimeout(timer));
+    if (samples === undefined) break; // out of time: send what was read
     if (samples === null || !isCurrent()) return 0; // no read access (Android), or given up / token changed
     const b = bucketize(samples, w.start_at, w.end_at);
     if (b) list.push({ ...w, ...b });

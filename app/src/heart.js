@@ -12,13 +12,14 @@ const SAVED_MAX = 300;
 // samples [{time, bpm}] within [start, end) -> {bucket_sec, bpm: [avg | null]} or null when none is usable.
 // Buckets are 15 s, widened in 15 s steps so a long workout still fits in 600; past 900 s (over 150 h) the tail is cut.
 export function bucketize(samples, start, end) {
-  const t0 = Date.parse(start), dur = Math.max(1, (Date.parse(end) - t0) / 1000);
+  const t0 = new Date(start).getTime(), dur = Math.max(1, (new Date(end).getTime() - t0) / 1000);
   const bucket = Math.min(BUCKET_MAX, STEP * Math.max(1, Math.ceil(dur / BUCKETS / STEP)));
   const n = Math.min(BUCKETS, Math.ceil(dur / bucket));
   const sums = Array(n).fill(0), counts = Array(n).fill(0);
   for (const s of samples) {
-    const i = Math.floor((Date.parse(s.time) - t0) / 1000 / bucket);
-    if (i < 0 || i >= n || !(s.bpm >= BPM[0] && s.bpm <= BPM[1])) continue;
+    // HealthKit gives Date objects, Health Connect ISO strings
+    const i = Math.floor((new Date(s.time).getTime() - t0) / 1000 / bucket);
+    if (!Number.isFinite(i) || i < 0 || i >= n || !(s.bpm >= BPM[0] && s.bpm <= BPM[1])) continue;
     sums[i] += s.bpm;
     counts[i]++;
   }

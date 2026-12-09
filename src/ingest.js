@@ -28,7 +28,9 @@ const UPSERT_WORKOUT =
 // The ingest token (Authorization: Bearer) -> {row} with row.user_id, or {response} to send back: 401 for a missing
 // or revoked token, 403 health_consent_required for an account without the separate health-data consent (it has to
 // reconnect the connector first). Only an allowed request counts as activity for retention.
-async function authUser(request, env) {
+// needHr (#125): the heart-rate endpoints also need a consent whose text lists heart rate (403
+// heart_rate_consent_required), refused before touchActive like the other refusals.
+async function authUser(request, env, { needHr = false } = {}) {
   const token = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   const row = token ? await env.DB.prepare(
     `SELECT t.user_id, ${healthConsentExists("t.user_id")} AS health_ok, ${heartRateConsentExists("t.user_id")} AS hr_ok
@@ -36,6 +38,7 @@ async function authUser(request, env) {
   ).bind(await sha256Hex(token)).first() : null;
   if (!row) return { response: json({ error: "unauthorized" }, 401) };
   if (!row.health_ok) return { response: json({ error: "health_consent_required" }, 403) };
+  if (needHr && !row.hr_ok) return { response: json({ error: "heart_rate_consent_required" }, 403) };
   await touchActive(env.DB, row.user_id);
   return { row };
 }
@@ -153,9 +156,8 @@ const UPSERT_HR =
    ON CONFLICT (user_id, external_id) DO UPDATE SET bucket_sec = excluded.bucket_sec, bpm = excluded.bpm, received_at = excluded.received_at`;
 export async function handleWorkoutHr(request, env) {
   if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-  const { row, response } = await authUser(request, env);
+  const { row, response } = await authUser(request, env, { needHr: true });
   if (response) return response;
-  if (!row.hr_ok) return json({ error: "heart_rate_consent_required" }, 403);
   const u = row.user_id;
   if (request.method === "GET") {
     const v = validateHrId(new URL(request.url).searchParams.get("id"));

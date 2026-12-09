@@ -45,6 +45,7 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(null);
+  const [pulls, setPulls] = useState(0); // pull-to-refresh count: the open detail's graph refetches too
 
   // Only the latest load counts: a pull-to-refresh overlapping the first load must not be overwritten by the older one.
   const seq = useRef(0);
@@ -70,7 +71,7 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
 
   const now = data?.at ?? new Date();
   const list = data?.list ?? [];
-  const refresh = <RefreshControl refreshing={loading} onRefresh={load} tintColor="#8e8e93" />;
+  const refresh = <RefreshControl refreshing={loading} onRefresh={() => { setPulls((n) => n + 1); load(); }} tintColor="#8e8e93" />;
 
   if (open) {
     const d = detail(open, data.sets);
@@ -96,7 +97,7 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
               <Stat label="평균" value={`${hr.avg}`} sub="bpm" />
               <Stat label="최고" value={`${hr.max}`} sub="bpm" />
             </View>
-            <HeartGraph token={token} id={hr.id} hrMax={data.hrMax} />
+            <HeartGraph token={token} id={hr.id} hrMax={data.hrMax} refreshKey={`${pulls}-${reload}`} />
             {hr.zones ? <Zones zones={hr.zones} hrMax={data.hrMax} /> : <Text style={s.hint}>{NO_AGE}</Text>}
           </View>
         )}
@@ -249,19 +250,20 @@ function Zones({ zones, hrMax }) {
 }
 
 // One workout's heart rate over time, fetched when the detail opens; columns colored by zone.
-function HeartGraph({ token, id, hrMax }) {
+function HeartGraph({ token, id, hrMax, refreshKey }) {
   const [hr, setHr] = useState(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
     setHr(null);
+    setFailed(false);
     getJson(token, `/ingest/workout-hr?id=${encodeURIComponent(id)}`).then((r) => {
       if (!live) return;
       if (r.error) setFailed(true);
       else setHr(r);
     });
     return () => { live = false; };
-  }, [token, id]);
+  }, [token, id, refreshKey]);
   if (failed) return <Text style={s.hint}>심박 그래프를 불러오지 못했습니다.</Text>;
   if (!hr) return <Text style={s.hint}>심박 그래프 불러오는 중…</Text>;
   const cols = graphColumns(hr.bpm);

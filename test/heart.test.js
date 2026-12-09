@@ -4,6 +4,8 @@ import { hrMaxFromBirthYear, hrStats, HR_ZONES } from "../src/lib/heart.js";
 import { validateWorkoutHr, validateHrId, HR_LIMITS } from "../src/lib/validate.js";
 import { handleWorkoutHr, handleWorkoutHistory } from "../src/ingest.js";
 import { sha256Hex } from "../src/lib/token.js";
+import { recordConsents, HEART_RATE_CONSENT_VERSIONS } from "../src/auth/consents.js";
+import { TERMS_VERSION, consentPage } from "../src/auth/consent-page.js";
 import { d1 } from "./d1.js";
 
 // #125 stage 2: heart rate during workouts, zones by % of estimated max HR (208 - 0.7 x age, Tanaka).
@@ -168,4 +170,28 @@ test("consent from before heart rate joined the text: heart rate is neither take
   // reconnecting at the new version opens it
   db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES ('u1', 'sensitive_health', '2026-12-10-heart-rate', 'y')").run();
   assert.equal((await get(db, "?id=w1")).status, 200);
+});
+
+// Review of 915fcdb: the gate is a list of versions, so a TERMS_VERSION bump must be added to it while the text still
+// lists heart rate; otherwise everyone who reconnects would be refused forever.
+test("consent given through the current consent screen opens heart rate", async () => {
+  assert.ok(HEART_RATE_CONSENT_VERSIONS.includes(TERMS_VERSION), `add ${TERMS_VERSION} to HEART_RATE_CONSENT_VERSIONS if the text still lists heart rate`);
+  assert.match(consentPage({ scope: [], clientName: "c", redirectHost: "h" }, "hd"), /운동 중 심박수/);
+  const db = d1();
+  await seed(db, "u1");
+  db.s.prepare("DELETE FROM consents WHERE user_id = 'u1'").run();
+  await recordConsents(db, "u1", "now");
+  addWorkout(db, "u1", "w1");
+  const res = await post(db, { workouts: [{ external_id: "w1", bucket_sec: 15, bpm: [100] }] });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).saved, ["w1"]);
+});
+
+test("a heart-rate refusal is not activity (review of 915fcdb)", async () => {
+  const db = d1();
+  await seed(db, "u1");
+  db.s.prepare("UPDATE consents SET version = '2026-12-10-health-notice' WHERE user_id = 'u1'").run();
+  db.s.prepare("UPDATE users SET last_active_at = 'old' WHERE id = 'u1'").run();
+  assert.equal((await get(db, "?id=w1")).status, 403);
+  assert.equal(db.s.prepare("SELECT last_active_at FROM users WHERE id = 'u1'").get().last_active_at, "old");
 });

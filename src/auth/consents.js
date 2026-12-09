@@ -19,12 +19,13 @@ export function recordConsents(db, userId, givenAt) {
 export const healthConsentExists = (userColumn) =>
   `EXISTS (SELECT 1 FROM consents c WHERE c.user_id = ${userColumn} AND c.kind = 'sensitive_health')`;
 
-// #125: heart rate during workouts joined the consent text at this version. Storing or reading it needs a
-// sensitive_health row from this version on (PIPA art. 23: consent per item), so earlier consenters reconnect first.
-// Versions start with their date, so later versions sort after it.
-export const HEART_RATE_CONSENT_FROM = "2026-12-10-heart-rate";
+// #125: heart rate during workouts joined the consent text at 2026-12-10-heart-rate. Storing or reading it needs a
+// sensitive_health row at a version whose text lists it (PIPA art. 23: consent per item), so earlier consenters
+// reconnect first. An explicit list, not string order (several versions shared one date): every TERMS_VERSION bump
+// whose text still lists heart rate is added here, and test/heart.test.js fails until it is.
+export const HEART_RATE_CONSENT_VERSIONS = ["2026-12-10-heart-rate"];
 export const heartRateConsentExists = (userColumn) =>
-  `EXISTS (SELECT 1 FROM consents c WHERE c.user_id = ${userColumn} AND c.kind = 'sensitive_health' AND c.version >= '${HEART_RATE_CONSENT_FROM}')`;
+  `EXISTS (SELECT 1 FROM consents c WHERE c.user_id = ${userColumn} AND c.kind = 'sensitive_health' AND c.version IN (${HEART_RATE_CONSENT_VERSIONS.map((v) => `'${v}'`).join(", ")}))`;
 
 export async function hasHealthConsent(db, userId) {
   const row = await db.prepare(`SELECT ${healthConsentExists("?")} AS ok`).bind(userId).first();

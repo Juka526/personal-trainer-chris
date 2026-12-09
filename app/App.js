@@ -236,7 +236,7 @@ export default function App() {
       // Only when the token or sync record can't be read (a locked phone, a storage error).
       if (r.skipped) return setStatus("저장된 정보를 읽지 못했습니다. 잠시 뒤 다시 눌러 주세요.");
       setStatus({
-        ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개${r.hr ? `, 운동 심박 ${r.hr}개` : ""}`,
+        ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개${r.hr ? `, 운동 심박 ${r.hr}개 갱신` : ""}`,
         empty: `최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`,
         // 403 health_consent_required: the account signed up before the separate health-data consent.
         no_consent: "건강정보 처리 동의가 필요합니다. Claude에서 pt-chris 커넥터를 다시 연결해 동의한 뒤 다시 눌러 주세요.",
