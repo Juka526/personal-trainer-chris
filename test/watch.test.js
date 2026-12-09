@@ -152,6 +152,7 @@ test("get_watch_workouts: newest first, limit", async () => {
 async function token(db, userId) {
   const t = `tok-${userId}`;
   db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, ?, 'x')").run(await sha256Hex(t), userId);
+  db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, 'sensitive_health', 'v', 'x')").run(userId);
   return t;
 }
 const get = async (db, t, target = "apple_watch") => {

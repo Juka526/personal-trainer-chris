@@ -9,6 +9,7 @@ async function setup() {
   const db = d1();
   db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at, last_active_at) VALUES ('u1', 'google', 's', 'x', 'x')").run();
   db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, 'u1', 'x')").run(await sha256Hex("tok"));
+  db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, 'sensitive_health', 'v', 'x')").run("u1");
   return db;
 }
 const post = (db, body, raw) =>

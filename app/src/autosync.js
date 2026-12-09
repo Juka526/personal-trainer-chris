@@ -12,7 +12,7 @@ export const PERIODIC_GAP_MS = 10 * 60000;
 // may wait on a permission screen. A JS timer may not fire while Android keeps the app in the background (unverified
 // on a device); then the limit does nothing and a stuck run behaves as before.
 export const RUN_LIMITS_MS = { observer: 20000, periodic: 120000 };
-export const CODES = ["ok", "empty", "unauthorized", "rejected", "network", "locked", "no_permission", "error"];
+export const CODES = ["ok", "empty", "unauthorized", "no_consent", "rejected", "network", "locked", "no_permission", "error"];
 
 // On = a token is saved and a sync has succeeded with it (permissions were settled by that button press).
 export const autoOn = (hasToken, state) => !!hasToken && Number.isFinite(state.lastOkAt);
@@ -27,6 +27,8 @@ export function decide({ trigger, hasToken, state, now, locked = false }) {
   if (!hasToken) return { action: "skip", reason: "no_token" };
   if (!autoOn(hasToken, state)) return { action: "skip", reason: "off" };
   if (state.lastCode === "unauthorized") return { action: "skip", reason: "unauthorized" };
+  // 403 health_consent_required: only reconnecting the connector fixes it, so retrying would only hit the server
+  if (state.lastCode === "no_consent") return { action: "skip", reason: "no_consent" };
   const sinceOk = now - state.lastOkAt;
   if (trigger === "periodic" && sinceOk >= 0 && sinceOk < PERIODIC_GAP_MS) return { action: "skip", reason: "recent" };
   return { action: "run" };
@@ -94,7 +96,8 @@ const NO_PERMISSION = /SecurityException|permission/i;
 // One run's outcome -> a code. {status} from the server, {empty: true} when there was nothing to send, {error}.
 // fetchFailed: the error came from fetch itself (expo/fetch throws FetchError "fetch failed: …" for offline, DNS and
 // abort alike), which is always the network; a TypeError anywhere else is a code bug and stays "error".
-export function classify({ status, empty, error, fetchFailed = false }) {
+// serverError: the server's `error` field, for answers that need the user (403 health_consent_required).
+export function classify({ status, empty, error, fetchFailed = false, serverError }) {
   if (error) {
     if (fetchFailed) return "network";
     if (CODES.includes(error.code)) return error.code;
@@ -108,6 +111,7 @@ export function classify({ status, empty, error, fetchFailed = false }) {
   if (empty) return "empty";
   if (status >= 200 && status < 300) return "ok";
   if (status === 401) return "unauthorized";
+  if (status === 403 && serverError === "health_consent_required") return "no_consent";
   if (status >= 500) return "network";
   return "rejected";
 }
@@ -143,7 +147,7 @@ const ago = (ms) => {
   if (ms < DAY_MS) return `${Math.floor(ms / 3600000)}시간 전`;
   return `${Math.floor(ms / DAY_MS)}일 전`;
 };
-const STOPPED = { unauthorized: "토큰이 맞지 않습니다", no_permission: "읽기 권한이 없습니다" };
+const STOPPED = { unauthorized: "토큰이 맞지 않습니다", no_consent: "건강정보 동의가 필요합니다(Claude에서 커넥터 다시 연결)", no_permission: "읽기 권한이 없습니다" };
 const FAILED = { network: "연결 실패", rejected: "서버 거절", error: "오류" };
 
 // 꺼짐: autoOn is false. 멈춤: a 401 or a missing permission (only the user can fix it). 켜짐: with the time since the

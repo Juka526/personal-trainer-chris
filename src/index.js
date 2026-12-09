@@ -3,8 +3,10 @@ import { handleIngest, handleWatchWorkouts, handleWatchAck } from "./ingest.js";
 import { googleAuthorizeUrl, exchangeGoogleCode } from "./auth/google.js";
 import { upsertUser } from "./auth/users.js";
 import { handleMcp } from "./mcp/server.js";
-import { consentPage, TERMS_VERSION } from "./auth/consent-page.js";
+import { consentAccepted, consentPage } from "./auth/consent-page.js";
+import { recordConsents, grantProps, grantHealthConsent } from "./auth/consents.js";
 import { touchActive, runRetention } from "./lib/account.js";
+import { sitePage } from "./site/pages.js";
 
 
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -12,9 +14,11 @@ const s256 = async (v) => b64url(await crypto.subtle.digest("SHA-256", new TextE
 const html = (headers, body, status = 200) => { headers.set("content-type", "text/html; charset=utf-8"); return new Response(body, { status, headers }); };
 
 const apiHandler = {
-  fetch(request, env, ctx) {
-    ctx.waitUntil(touchActive(env.DB, ctx.props.userId));
-    return handleMcp(request, { env, userId: ctx.props.userId, scopes: ctx.auth?.scope ?? [] });
+  async fetch(request, env, ctx) {
+    // Without the health-data consent, health tools answer with a reconnect notice (server.js); not activity.
+    const healthConsent = await grantHealthConsent(env.DB, ctx.props);
+    if (healthConsent) ctx.waitUntil(touchActive(env.DB, ctx.props.userId));
+    return handleMcp(request, { env, userId: ctx.props.userId, scopes: ctx.auth?.scope ?? [], healthConsent });
   },
 };
 
@@ -24,7 +28,8 @@ const defaultHandler = {
     const oauth = env.OAUTH_PROVIDER;
     const redirectUri = `${url.origin}/callback`;
 
-    if (url.pathname === "/") return Response.json({ ok: true, service: "personal-trainer-chris" });
+    const page = sitePage(request); // public pages: /, /privacy, /terms, /delete, /contact (#61)
+    if (page) return page;
     if (url.pathname === "/ingest/health") return handleIngest(request, env);
     if (url.pathname === "/ingest/watch-workouts") return handleWatchWorkouts(request, env);
     if (url.pathname === "/ingest/watch-workouts/ack") return handleWatchAck(request, env);
@@ -38,7 +43,7 @@ const defaultHandler = {
       }
       const form = await request.formData();
       const handle = String(form.get("handle"));
-      if (form.get("decision") !== "approve" || form.get("agree") !== "yes") {
+      if (!consentAccepted(form)) {
         const denied = await oauth.denyConsent(request, handle);
         return new Response(null, { status: 302, headers: denied.headers });
       }
@@ -57,10 +62,9 @@ const defaultHandler = {
       }
       const { sub } = await exchangeGoogleCode({ code: url.searchParams.get("code"), verifier: data.verifier, redirectUri, env });
       const userId = await upsertUser(env.DB, "google", sub);
-      await env.DB.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, ?, ?, ?)")
-        .bind(userId, "service_terms", TERMS_VERSION, new Date().toISOString()).run();
+      await recordConsents(env.DB, userId, new Date().toISOString());
       const { redirectTo } = await oauth.completeAuthorization({
-        request: original, userId, metadata: {}, scope: original.scope, props: { userId },
+        request: original, userId, metadata: {}, scope: original.scope, props: grantProps(userId),
       });
       headers.set("Location", redirectTo);
       return new Response(null, { status: 302, headers });
