@@ -185,3 +185,10 @@ test("zoneOf: 0 below zone 1, else 1..5; null without a max", () => {
   assert.equal(zoneOf(185, 200), 5);
   assert.equal(zoneOf(150, null), null);
 });
+
+test("detail: pace only for workouts on foot, not rides (review)", () => {
+  const ride = sessions([w("r", "cycling", "2026-12-08T07:00+09:00", "2026-12-08T08:00+09:00", { distance_km: 30 })])[0];
+  const walk = sessions([w("k", "walking", "2026-12-08T07:00+09:00", "2026-12-08T07:50+09:00", { distance_km: 5 })])[0];
+  assert.equal(detail(ride).secPerKm, undefined);
+  assert.equal(detail(walk).secPerKm, 600);
+});

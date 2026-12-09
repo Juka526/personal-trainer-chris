@@ -1,10 +1,11 @@
 // Pure: heart rate during synced workouts -> POST /ingest/workout-hr (#125 stage 2). No React Native imports, so
 // node:test runs it (test/app-heart.test.js checks the body against the server's validateWorkoutHr).
 // Only workout time is read and sent, never all-day heart rate.
+import { RUN_LIMITS_MS } from "./autosync.js";
 
 // Mirrors src/lib/validate.js HR_LIMITS (the app can't import server code; the test keeps them in step).
-export const HR_APP_LIMITS = { buckets: 600, bucket_max: 900, bpm: [25, 250] };
-const { buckets: BUCKETS, bucket_max: BUCKET_MAX, bpm: BPM } = HR_APP_LIMITS;
+export const HR_APP_LIMITS = { buckets: 600, bucket_min: 15, bucket_max: 900, bpm: [25, 250] };
+const { buckets: BUCKETS, bucket_min: STEP, bucket_max: BUCKET_MAX, bpm: BPM } = HR_APP_LIMITS;
 export const HR_PER_RUN = { manual: 20, observer: 5, periodic: 10 }; // workouts read per run; background runs are short
 const SAVED_MAX = 300;
 
@@ -12,7 +13,7 @@ const SAVED_MAX = 300;
 // Buckets are 15 s, widened in 15 s steps so a long workout still fits in 600; past 900 s (over 150 h) the tail is cut.
 export function bucketize(samples, start, end) {
   const t0 = Date.parse(start), dur = Math.max(1, (Date.parse(end) - t0) / 1000);
-  const bucket = Math.min(BUCKET_MAX, 15 * Math.max(1, Math.ceil(dur / BUCKETS / 15)));
+  const bucket = Math.min(BUCKET_MAX, STEP * Math.max(1, Math.ceil(dur / BUCKETS / STEP)));
   const n = Math.min(BUCKETS, Math.ceil(dur / bucket));
   const sums = Array(n).fill(0), counts = Array(n).fill(0);
   for (const s of samples) {
@@ -25,22 +26,44 @@ export function bucketize(samples, start, end) {
   return { bucket_sec: bucket, bpm: sums.map((x, i) => (counts[i] ? Math.round(x / counts[i]) : null)) };
 }
 
-// The /ingest/health workouts just sent whose heart rate the server hasn't saved yet, newest first. A workout with no
-// samples (no watch, or access not allowed) is tried again on later runs while it's in the 7-day sync window.
-export const hrToSend = (workouts = [], saved = [], max = HR_PER_RUN.manual) =>
-  workouts.filter((w) => !saved.includes(w.external_id))
-    .sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at))
-    .slice(0, max);
+// The /ingest/health workouts just sent whose heart rate isn't settled on the server yet, newest first. Ones that had
+// no samples last time (no watch, or access not allowed) go after the rest, so they can't hold every slot of a short
+// background run; they are still tried while they're in the 7-day sync window.
+export function hrToSend(workouts = [], state = { saved: [], empty: [] }, max = HR_PER_RUN.manual) {
+  const left = workouts.filter((w) => !state.saved.includes(w.external_id))
+    .sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at));
+  const tried = (w) => state.empty.includes(w.external_id);
+  return [...left.filter((w) => !tried(w)), ...left.filter(tried)].slice(0, max);
+}
 
 export const hrBody = (list) => ({ workouts: list.map(({ external_id, bucket_sec, bpm }) => ({ external_id, bucket_sec, bpm })) });
 
-// Ids the server confirmed (its `saved`), newest last, capped.
-export const nextSaved = (saved, ids) => [...saved.filter((x) => !ids.includes(x)), ...ids].slice(-SAVED_MAX);
-export function parseSaved(raw) {
+// Settled = not worth reading again: most buckets have a value, or the workout ended long enough ago that the watch has
+// synced. A workout read right after it ended may have only part of its samples on the phone yet; it is sent (the
+// server replaces it) but read again on later runs.
+const SETTLE_MS = 6 * 3600000;
+export const isSettled = (b, endAt, now = Date.now()) =>
+  b.bpm.filter((v) => v != null).length >= 0.8 * b.bpm.length || now - Date.parse(endAt) > SETTLE_MS;
+
+// What to remember after a run: `saved` = ids the server stored that are settled, `empty` = ids read with no samples.
+const KEEP = 300;
+export function nextHrState(state, { saved = [], empty = [] }) {
+  const add = (list, ids) => [...list.filter((x) => !ids.includes(x)), ...ids].slice(-KEEP);
+  const savedNext = add(state.saved, saved);
+  return { saved: savedNext, empty: add(state.empty.filter((x) => !savedNext.includes(x)), empty) };
+}
+export function parseHrState(raw) {
+  const ids = (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? v : []);
   try {
     const v = JSON.parse(raw);
-    return Array.isArray(v) && v.every((x) => typeof x === "string") ? v : [];
+    return { saved: ids(v?.saved), empty: ids(v?.empty) };
   } catch {
-    return [];
+    return { saved: [], empty: [] };
   }
 }
+
+// How long the heart-rate step may take in this run: automatic runs are cut at RUN_LIMITS_MS (autosync.js) and a cut
+// run is recorded as a timeout, so the step stops early enough to finish inside it. Infinity for the button.
+const HR_MARGIN_MS = 3000;
+export const hrBudgetMs = (trigger, elapsedMs, limits = RUN_LIMITS_MS) =>
+  limits[trigger] ? limits[trigger] - elapsedMs - HR_MARGIN_MS : Infinity;

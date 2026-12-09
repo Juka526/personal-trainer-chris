@@ -1,8 +1,8 @@
-import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday, seoulDate, validateHistoryDays, validateWorkoutHr } from "./lib/validate.js";
+import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday, seoulDate, validateHistoryDays, validateWorkoutHr, validateHrId } from "./lib/validate.js";
 import { sha256Hex } from "./lib/token.js";
 import { touchActive } from "./lib/account.js";
 import { hrMaxFromBirthYear, hrStats } from "./lib/heart.js";
-import { healthConsentExists } from "./auth/consents.js";
+import { healthConsentExists, heartRateConsentExists } from "./auth/consents.js";
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
@@ -31,7 +31,7 @@ const UPSERT_WORKOUT =
 async function authUser(request, env) {
   const token = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   const row = token ? await env.DB.prepare(
-    `SELECT t.user_id, ${healthConsentExists("t.user_id")} AS health_ok
+    `SELECT t.user_id, ${healthConsentExists("t.user_id")} AS health_ok, ${heartRateConsentExists("t.user_id")} AS hr_ok
      FROM ingest_tokens t WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
   ).bind(await sha256Hex(token)).first() : null;
   if (!row) return { response: json({ error: "unauthorized" }, 401) };
@@ -134,9 +134,12 @@ export async function handleWorkoutHistory(request, env) {
     `SELECT date, exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date >= ?
      ORDER BY date DESC, id LIMIT ?`,
   ).bind(row.user_id, seoulDate(since), FEED_LIMITS.sets).all();
+  // hr_consent false: consented before heart rate was in the text, so none is shown (or accepted) until reconnecting.
+  const hrOk = !!row.hr_ok;
   return json({
+    hr_consent: hrOk,
     hr_max: hrMax ? { bpm: hrMax, basis: "age" } : null,
-    workouts: workouts.results.map(({ bucket_sec, bpm, ...w }) => ({ ...w, hr: bpm ? hrStats(JSON.parse(bpm), bucket_sec, hrMax) : null })),
+    workouts: workouts.results.map(({ bucket_sec, bpm, ...w }) => ({ ...w, hr: hrOk && bpm ? hrStats(JSON.parse(bpm), bucket_sec, hrMax) : null })),
     sets: sets.results,
   });
 }
@@ -152,10 +155,12 @@ export async function handleWorkoutHr(request, env) {
   if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   const { row, response } = await authUser(request, env);
   if (response) return response;
+  if (!row.hr_ok) return json({ error: "heart_rate_consent_required" }, 403);
   const u = row.user_id;
   if (request.method === "GET") {
-    const id = new URL(request.url).searchParams.get("id");
-    if (!id) return json({ error: "invalid_id" }, 400);
+    const v = validateHrId(new URL(request.url).searchParams.get("id"));
+    if (!v.ok) return json({ error: v.error }, 400);
+    const id = v.value;
     const r = await env.DB.prepare(
       `SELECT w.external_id AS id, w.start_at, h.bucket_sec, h.bpm FROM workout_heart_rate h
        JOIN workouts w ON w.user_id = h.user_id AND w.external_id = h.external_id WHERE h.user_id = ? AND h.external_id = ?`,

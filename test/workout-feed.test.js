@@ -68,3 +68,14 @@ test("caps at 500 workouts", async () => {
   assert.equal(body.workouts.length, 500);
   assert.equal(body.workouts[0].id, "w0");
 });
+
+test("sets: newest date first, same date in the order logged, capped at 1000 (review)", async () => {
+  const db = d1();
+  await seed(db, "u1");
+  addSet(db, "u1", seoul(2), "a");
+  addSet(db, "u1", seoul(1), "b");
+  addSet(db, "u1", seoul(1), "c");
+  assert.deepEqual((await (await get(db)).json()).sets.map((x) => x.exercise), ["b", "c", "a"]);
+  for (let i = 0; i < 1000; i++) addSet(db, "u1", seoul(3), `s${i}`);
+  assert.equal((await (await get(db)).json()).sets.length, 1000);
+});

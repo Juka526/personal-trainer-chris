@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hrMaxFromBirthYear, hrStats, HR_ZONES } from "../src/lib/heart.js";
-import { validateWorkoutHr, HR_LIMITS } from "../src/lib/validate.js";
+import { validateWorkoutHr, validateHrId, HR_LIMITS } from "../src/lib/validate.js";
 import { handleWorkoutHr, handleWorkoutHistory } from "../src/ingest.js";
 import { sha256Hex } from "../src/lib/token.js";
 import { d1 } from "./d1.js";
@@ -46,7 +46,7 @@ test("validateWorkoutHr: 1..20 workouts, bucket 15..900 s, 1..600 values of 25..
 async function seed(db, id, birthYear) {
   db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at, last_active_at) VALUES (?, 'google', ?, 'x', 'x')").run(id, `sub-${id}`);
   db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, ?, 'x')").run(await sha256Hex(`tok-${id}`), id);
-  db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, 'sensitive_health', 'v', 'x')").run(id);
+  db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, 'sensitive_health', '2026-12-10-heart-rate', 'x')").run(id);
   if (birthYear) db.s.prepare("INSERT INTO profiles (user_id, birth_year, updated_at) VALUES (?, ?, 'x')").run(id, birthYear);
 }
 const start = new Date(Date.now() - 86400000).toISOString();
@@ -101,6 +101,7 @@ test("GET ?id= returns one workout's samples for the graph; 404 for another user
   assert.deepEqual(await res.json(), { id: "w1", start_at: start, bucket_sec: 15, bpm: [120, null, 130] });
   assert.equal((await get(db, "?id=w1", "u2")).status, 404);
   assert.equal((await get(db, "")).status, 400);
+  assert.equal((await get(db, `?id=${"x".repeat(101)}`)).status, 400);
 });
 
 test("the workout feed carries hr stats per workout and the max HR it used", async () => {
@@ -142,4 +143,29 @@ test("both endpoints need the separate health-data consent (403 health_consent_r
     assert.equal(res.status, 403);
     assert.equal((await res.json()).error, "health_consent_required");
   }
+});
+
+test("validateHrId: a workout id as /ingest/health takes it", () => {
+  assert.deepEqual(validateHrId("w1"), { ok: true, value: "w1" });
+  for (const bad of [null, "", "x".repeat(101)]) assert.deepEqual(validateHrId(bad), { ok: false, error: "invalid_id" });
+});
+
+// Review of 863d17e: an account that consented before heart rate was in the consent text has no consent for it.
+test("consent from before heart rate joined the text: heart rate is neither taken nor shown (403 heart_rate_consent_required)", async () => {
+  const db = d1();
+  await seed(db, "u1", 1996);
+  addWorkout(db, "u1", "w1");
+  db.s.prepare("INSERT INTO workout_heart_rate (user_id, external_id, bucket_sec, bpm, received_at) VALUES ('u1', 'w1', 15, '[120]', 'x')").run();
+  db.s.prepare("UPDATE consents SET version = '2026-12-10-health-notice' WHERE user_id = 'u1'").run();
+  for (const res of [await post(db, { workouts: [{ external_id: "w1", bucket_sec: 15, bpm: [100] }] }), await get(db, "?id=w1")]) {
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error, "heart_rate_consent_required");
+  }
+  const feed = await (await handleWorkoutHistory(new Request("https://x/ingest/workouts", { headers: { Authorization: "Bearer tok-u1" } }), { DB: db })).json();
+  assert.equal(feed.hr_consent, false);
+  assert.equal(feed.workouts[0].hr, null);
+  assert.equal(db.s.prepare("SELECT bpm FROM workout_heart_rate").get().bpm, "[120]"); // nothing overwritten
+  // reconnecting at the new version opens it
+  db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES ('u1', 'sensitive_health', '2026-12-10-heart-rate', 'y')").run();
+  assert.equal((await get(db, "?id=w1")).status, 200);
 });

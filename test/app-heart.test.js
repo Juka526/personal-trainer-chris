@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bucketize, hrToSend, nextSaved, parseSaved, hrBody, HR_PER_RUN, HR_APP_LIMITS } from "../app/src/heart.js";
+import { bucketize, hrToSend, nextHrState, parseHrState, hrBody, isSettled, hrBudgetMs, HR_PER_RUN, HR_APP_LIMITS } from "../app/src/heart.js";
+import { RUN_LIMITS_MS } from "../app/src/autosync.js";
 import { validateWorkoutHr, HR_LIMITS, MAX_INGEST_CHARS } from "../src/lib/validate.js";
 
 // #125 stage 2: the app turns the platform's heart-rate samples of each synced workout into the
@@ -25,22 +26,43 @@ test("bucketize: long workouts widen the bucket (multiples of 15 s) so there are
   assert.ok(day.bucket_sec <= HR_LIMITS.bucket_sec[1] && day.bpm.length <= HR_LIMITS.buckets);
 });
 
+const ws = [1, 2, 3, 4, 5, 6, 7].map((i) => ({ external_id: `w${i}`, start_at: at(i * 3600), end_at: at(i * 3600 + 1800) }));
+const st = (saved = [], empty = []) => ({ saved, empty });
+
 test("hrToSend: synced workouts not saved yet, newest first, capped per run", () => {
-  const ws = [1, 2, 3, 4, 5, 6, 7].map((i) => ({ external_id: `w${i}`, start_at: at(i * 3600), end_at: at(i * 3600 + 1800) }));
-  assert.deepEqual(hrToSend(ws, ["w7"], 3).map((w) => w.external_id), ["w6", "w5", "w4"]);
+  assert.deepEqual(hrToSend(ws, st(["w7"]), 3).map((w) => w.external_id), ["w6", "w5", "w4"]);
   assert.deepEqual(HR_PER_RUN, { manual: 20, observer: 5, periodic: 10 });
-  assert.deepEqual(hrToSend(undefined, [], 3), []);
+  assert.deepEqual(hrToSend(undefined, st(), 3), []);
 });
 
-test("nextSaved / parseSaved: keeps the newest 300 ids, ignores junk", () => {
-  assert.deepEqual(nextSaved(["a", "b"], ["b", "c"]), ["a", "b", "c"]);
+test("hrToSend: workouts that had no samples go last, so a short run still reaches older watch workouts (review)", () => {
+  // the 5 newest were recorded without a watch; w2 (older) has heart rate
+  assert.deepEqual(hrToSend(ws, st([], ["w7", "w6", "w5", "w4", "w3"]), 5).map((w) => w.external_id), ["w2", "w1", "w7", "w6", "w5"]);
+});
+
+test("nextHrState / parseHrState: saved and empty ids, newest 300 each, a saved id leaves empty, junk ignored", () => {
+  assert.deepEqual(nextHrState(st(["a"], ["b", "c"]), { saved: ["b"], empty: ["d"] }), st(["a", "b"], ["c", "d"]));
   const many = Array.from({ length: 310 }, (_, i) => `w${i}`);
-  const kept = nextSaved(many, ["new"]);
+  const kept = nextHrState(st(many), { saved: ["new"] }).saved;
   assert.equal(kept.length, 300);
   assert.equal(kept.at(-1), "new");
-  assert.deepEqual(parseSaved("not json"), []);
-  assert.deepEqual(parseSaved('["a", 3]'), []);
-  assert.deepEqual(parseSaved('["a"]'), ["a"]);
+  assert.deepEqual(parseHrState("not json"), st());
+  assert.deepEqual(parseHrState('{"saved": ["a", 3], "empty": ["b"]}'), st([], ["b"]));
+  assert.deepEqual(parseHrState('{"saved": ["a"]}'), st(["a"]));
+});
+
+test("isSettled: mostly filled, or ended over 6 h ago; a half-synced fresh workout is read again (review)", () => {
+  const now = Date.parse(at(3600));
+  const half = { bucket_sec: 15, bpm: [100, null, 110, null] };
+  const full = { bucket_sec: 15, bpm: [100, 105, 110, null, 120] };
+  assert.equal(isSettled(half, at(1800), now), false);
+  assert.equal(isSettled(full, at(1800), now), true);
+  assert.equal(isSettled(half, at(1800), now + 7 * 3600000), true);
+});
+
+test("hrBudgetMs: what is left of an automatic run's limit, minus a margin; no limit for the button (review)", () => {
+  assert.equal(hrBudgetMs("observer", 8000), RUN_LIMITS_MS.observer - 8000 - 3000);
+  assert.equal(hrBudgetMs("manual", 999999), Infinity);
 });
 
 test("hrBody: what the server's validator accepts, and a full request fits under the size cap", () => {
@@ -51,6 +73,6 @@ test("hrBody: what the server's validator accepts, and a full request fits under
 });
 
 test("the app's copy of the limits matches the server's", () => {
-  assert.deepEqual(HR_APP_LIMITS, { buckets: HR_LIMITS.buckets, bucket_max: HR_LIMITS.bucket_sec[1], bpm: HR_LIMITS.bpm });
+  assert.deepEqual(HR_APP_LIMITS, { buckets: HR_LIMITS.buckets, bucket_min: HR_LIMITS.bucket_sec[0], bucket_max: HR_LIMITS.bucket_sec[1], bpm: HR_LIMITS.bpm });
   assert.equal(HR_PER_RUN.manual, HR_LIMITS.workouts);
 });

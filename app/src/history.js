@@ -90,6 +90,7 @@ export function sportSplit(list, from) {
 }
 
 const MIN_RUN_KM = 0.5;
+const PACE_TYPES = ["running", "walking", "hiking"]; // min/km reads naturally only on foot (review of 863d17e)
 const avgPace = (runs) => {
   const km = runs.reduce((n, s) => n + s.distance_km, 0);
   return km ? Math.round(runs.reduce((n, s) => n + lengthMin(s) * 60, 0) / km) : null;
@@ -116,7 +117,7 @@ export function detail(s, sets = []) {
     minutes: s.minutes,
     km: s.distance_km ?? null,
     kcal: s.energy_kcal != null ? Math.round(s.energy_kcal) : null,
-    ...(s.distance_km >= MIN_RUN_KM && s.minutes > 0 ? { secPerKm: Math.round((lengthMin(s) * 60) / s.distance_km) } : {}),
+    ...(PACE_TYPES.includes(s.type) && s.distance_km >= MIN_RUN_KM && s.minutes > 0 ? { secPerKm: Math.round((lengthMin(s) * 60) / s.distance_km) } : {}),
     sources: [...new Set([s, ...s.others].map((x) => x.source_app).filter(Boolean))],
     sets: sets.filter((x) => x.date === date),
   };

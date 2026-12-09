@@ -317,6 +317,9 @@ export const validateHistoryDays = (raw) => {
   return n >= 1 && n <= HISTORY_MAX_DAYS ? { ok: true, value: n } : { ok: false, error: "invalid_days" };
 };
 
+// GET /ingest/workout-hr?id= (#125): a workout's external id, as /ingest/health accepts it.
+export const validateHrId = (v) => (str(WORKOUT_MAX_CHARS.external_id)(v) ? { ok: true, value: v } : { ok: false, error: "invalid_id" });
+
 // POST /ingest/workout-hr (#125 stage 2): heart rate of up to 20 synced workouts per request (stays under MAX_INGEST_CHARS).
 export const HR_LIMITS = { workouts: 20, buckets: 600, bucket_sec: [15, 900], bpm: [25, 250] };
 export function validateWorkoutHr(body) {

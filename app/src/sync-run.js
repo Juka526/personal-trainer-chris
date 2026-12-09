@@ -8,13 +8,13 @@ import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { buildPayload } from "./payload";
 import { readHealth, readHeartRate, READ_TYPES } from "./health";
-import { bucketize, hrBody, hrToSend, HR_PER_RUN, nextSaved, parseSaved } from "./heart";
+import { bucketize, hrBody, hrBudgetMs, hrToSend, HR_PER_RUN, isSettled, nextHrState, parseHrState } from "./heart";
 import { ORIGIN } from "./links";
 import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, QUIET_MS, SYNC_DAYS } from "./autosync";
 
 const INGEST_URL = `${ORIGIN}/ingest/health`;
 const HR_URL = `${ORIGIN}/ingest/workout-hr`;
-const HR_KEY = "hr_saved"; // workout ids whose heart rate the server saved (#125), not a secret
+const HR_KEY = "hr_state"; // {saved, empty}: workout ids whose heart rate is settled / had no samples (#125), not a secret
 export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged
 export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
 export const TASK = "pt-chris-health-sync";
@@ -38,34 +38,43 @@ export async function loadAuto() {
 }
 export const clearState = () => Promise.all([STATE_KEY, HR_KEY].map((k) => SecureStore.deleteItemAsync(k).catch(() => {})));
 
-// #125 stage 2, after the workouts themselves were accepted: heart rate during the ones the server has none for yet.
-// Best effort: any failure leaves them for the next run and doesn't change the sync result. -> how many were saved.
-async function sendHeartRate(token, workouts, trigger, isCurrent) {
-  const saved = parseSaved(await SecureStore.getItemAsync(HR_KEY));
-  const list = [];
-  for (const w of hrToSend(workouts, saved, HR_PER_RUN[trigger] ?? HR_PER_RUN.observer)) {
+// #125 stage 2, after the workouts themselves were accepted and that result was recorded: heart rate during the ones
+// not settled on the server yet. Best effort within `budgetMs` (an automatic run is cut at its limit): any failure
+// leaves them for the next run and never changes the sync result. -> how many the server saved.
+async function sendHeartRate(token, workouts, trigger, isCurrent, budgetMs) {
+  const deadline = Date.now() + budgetMs;
+  const left = () => deadline - Date.now();
+  if (left() < 4000) return 0;
+  const state = parseHrState(await SecureStore.getItemAsync(HR_KEY));
+  const list = [], empty = [];
+  for (const w of hrToSend(workouts, state, HR_PER_RUN[trigger] ?? HR_PER_RUN.observer)) {
+    if (left() < 3000) break; // keep time for the send
     const samples = await readHeartRate(w.start_at, w.end_at);
     if (samples === null || !isCurrent()) return 0; // no read access (Android), or given up / token changed
     const b = bucketize(samples, w.start_at, w.end_at);
-    if (b) list.push({ external_id: w.external_id, ...b });
+    if (b) list.push({ ...w, ...b });
+    else empty.push(w.external_id);
   }
-  if (!list.length) return 0;
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-  try {
-    const r = await fetch(HR_URL, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(hrBody(list)),
-      signal: ctl.signal,
-    });
-    if (!r.ok) return 0;
-    const ids = (await r.json()).saved ?? [];
-    if (isCurrent()) await SecureStore.setItemAsync(HR_KEY, JSON.stringify(nextSaved(saved, ids)));
-    return ids.length;
-  } finally {
-    clearTimeout(timer);
+  let saved = [];
+  if (list.length) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.min(TIMEOUT_MS, Math.max(0, left())));
+    try {
+      const r = await fetch(HR_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(hrBody(list)),
+        signal: ctl.signal,
+      });
+      // 403 heart_rate_consent_required: consented before heart rate was in the text; the 기록 screen says so.
+      if (r.ok) saved = (await r.json()).saved ?? [];
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  const settled = list.filter((w) => saved.includes(w.external_id) && isSettled(w, w.end_at)).map((w) => w.external_id);
+  if (isCurrent()) await SecureStore.setItemAsync(HR_KEY, JSON.stringify(nextHrState(state, { saved: settled, empty })));
+  return saved.length;
 }
 
 const listeners = new Set();
@@ -73,16 +82,17 @@ const listeners = new Set();
 export const onResult = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
 async function doRun(trigger, isCurrent) {
+  const startedAt = Date.now();
   const { token, state, locked } = await readStored();
   const d = decide({ trigger, hasToken: !!token, state, now: Date.now(), locked });
   if (d.action === "skip") return { skipped: d.reason };
   if (!token) return { code: "no_token", message: "저장된 토큰이 없습니다." }; // the button only
-  let result, health;
+  let result, health, body;
   try {
     health = await readHealth(SYNC_DAYS, { interactive: trigger === "manual" });
     // Given up (timed out) or the token changed while reading: don't send what a newer run has superseded.
     if (!isCurrent()) return { skipped: "stale" };
-    const body = buildPayload(health);
+    body = buildPayload(health);
     if (!body) result = { code: classify({ empty: true }) };
     else {
       const ctl = new AbortController();
@@ -104,7 +114,6 @@ async function doRun(trigger, isCurrent) {
         if (r) {
           const j = await r.json().catch(() => ({}));
           result = { code: classify({ status: r.status, serverError: j.error }), status: r.status, error: j.error, days: j.days, workouts: j.workouts };
-          if (result.code === "ok" && body.workouts && isCurrent()) result.hr = await sendHeartRate(token, body.workouts, trigger, isCurrent).catch(() => 0);
         }
       } finally {
         clearTimeout(timer);
@@ -116,6 +125,11 @@ async function doRun(trigger, isCurrent) {
   // If iOS suspends the app before this line, nothing is written and the next trigger simply runs again.
   const next = nextState(state, result.code, Date.now(), { noBackground: !!health?.noBackground });
   if (isCurrent()) await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(next)).catch(() => {});
+  // Heart rate only after the result is recorded, and within what is left of the run's limit (review of 863d17e: a
+  // slow heart-rate send must not turn a sent sync into a timeout).
+  if (result.code === "ok" && body?.workouts && isCurrent()) {
+    result.hr = await sendHeartRate(token, body.workouts, trigger, isCurrent, hrBudgetMs(trigger, Date.now() - startedAt)).catch(() => 0);
+  }
   if (isCurrent()) for (const fn of listeners) fn(result);
   return result;
 }

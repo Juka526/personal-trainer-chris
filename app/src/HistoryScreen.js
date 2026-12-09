@@ -1,6 +1,6 @@
 // 기록 screen (#125): synced workouts and this week's numbers, from GET /ingest/workouts. All numbers come from the
 // pure functions in history.js; this file only fetches and draws. Nothing is cached on disk.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ORIGIN } from "./links";
 import {
@@ -10,6 +10,7 @@ import {
 
 // Zone colors: below zone 1, then 1..5 (cool to hot).
 const ZONE_COLORS = ["#636366", "#64d2ff", "#30d158", "#ffd60a", "#ff9f0a", "#ff453a"];
+const NO_HR_CONSENT = "운동 중 심박수를 보려면 심박수가 포함된 건강정보 동의가 필요합니다. Claude에서 pt-chris 커넥터를 다시 연결해 동의한 뒤 \"지금 동기화\"를 눌러 주세요.";
 const NO_AGE = "프로필에 출생연도를 넣으면 심박 구간을 볼 수 있습니다(채팅에서 \"내 프로필 보여줘\").";
 
 const LIST_MAX = 30;
@@ -45,10 +46,14 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(null);
 
+  // Only the latest load counts: a pull-to-refresh overlapping the first load must not be overwritten by the older one.
+  const seq = useRef(0);
   const load = useCallback(async () => {
     if (!token) return;
+    const mine = ++seq.current;
     setLoading(true);
     const r = await getJson(token, "/ingest/workouts");
+    if (mine !== seq.current) return;
     setLoading(false);
     if (r.error) {
       return setError({
@@ -57,9 +62,11 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
       }[r.error] ?? "기록을 불러오지 못했습니다. 아래로 당겨 다시 시도해 주세요.");
     }
     setError("");
-    setData({ list: sessions(r.workouts ?? []), sets: r.sets ?? [], hrMax: r.hr_max?.bpm ?? null, at: new Date() });
+    setData({ list: sessions(r.workouts ?? []), sets: r.sets ?? [], hrMax: r.hr_max?.bpm ?? null, hrConsent: r.hr_consent !== false, at: new Date() });
   }, [token, tokenHelp]);
-  useEffect(() => { setData(null); setOpen(null); load(); }, [load, reload]);
+  // A new token starts empty; a reload after a sync keeps what is shown (and shows it if the refetch fails).
+  useEffect(() => { setData(null); setOpen(null); }, [token]);
+  useEffect(() => { load(); }, [load, reload]);
 
   const now = data?.at ?? new Date();
   const list = data?.list ?? [];
@@ -105,7 +112,14 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
     );
   }
 
-  if (!data) return <Text style={s.hint}>{error || "불러오는 중…"}</Text>;
+  // Inside a ScrollView so a failed first load can be pulled to retry.
+  if (!data) {
+    return (
+      <ScrollView contentContainerStyle={s.gap} refreshControl={refresh}>
+        <Text style={error ? s.error : s.hint}>{error || "불러오는 중…"}</Text>
+      </ScrollView>
+    );
+  }
   if (!list.length) {
     return (
       <ScrollView contentContainerStyle={s.gap} refreshControl={refresh}>
@@ -137,6 +151,13 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
         </View>
         <Text style={s.hint}>지난주 대비 · 지난주 {t.last.count}회 {formatMinutes(t.last.minutes)}</Text>
       </View>
+
+      {!data.hrConsent && (
+        <View style={s.card}>
+          <Text style={s.label}>심박수</Text>
+          <Text style={s.hint}>{NO_HR_CONSENT}</Text>
+        </View>
+      )}
 
       {(zones || hasHr) && (
         <View style={s.card}>

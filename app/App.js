@@ -122,7 +122,10 @@ export default function App() {
   };
   // A background run that finishes while the screen is open, or coming back to the screen, updates the line.
   useEffect(() => {
-    const off = onResult(() => { refreshAuto().catch(() => {}); });
+    const off = onResult((r) => {
+      refreshAuto().catch(() => {});
+      if (r?.code === "ok") setReload((n) => n + 1); // a background sync sent data: 기록 refetches if open
+    });
     const sub = AppState.addEventListener("change", (s) => { if (s === "active") refreshAuto().catch(() => {}); });
     return () => { off(); sub.remove(); };
   }, []);
@@ -240,7 +243,6 @@ export default function App() {
         rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
       }[r.code] ?? r.message ?? "");
-      if (r.code === "ok") setReload((n) => n + 1);
       if (r.code === "ok" || r.code === "empty") await enableIfCurrent(gen, { justSynced: true });
       // The watch check doesn't depend on there being health data (review of e57ea34), but offline it would only
       // add a second "fetch failed" line.
