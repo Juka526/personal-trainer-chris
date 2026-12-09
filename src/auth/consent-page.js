@@ -1,5 +1,15 @@
-export const TERMS_VERSION = "2026-12-10-site"; // bump whenever the consent text changes (test/account.test.js pins it)
-const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const TERMS_VERSION = "2026-12-10-consent"; // bump whenever the consent text changes (test/account.test.js pins it)
+import { esc } from "../lib/html.js";
+
+// Two required consents, each recorded as its own row (PIPA art. 23: sensitive data needs its own consent).
+export const CONSENT_KINDS = ["service_terms", "sensitive_health"];
+
+// The POST from the consent screen goes ahead only with "approve" and both boxes ticked.
+export const consentAccepted = (form) =>
+  form.get("decision") === "approve" && form.get("terms") === "yes" && form.get("health") === "yes";
+
+export const consentRows = (userId, givenAt) =>
+  CONSENT_KINDS.map((kind) => ({ user_id: userId, kind, version: TERMS_VERSION, given_at: givenAt }));
 
 export function consentPage(details, handle) {
   const scopes = details.scope
@@ -14,7 +24,8 @@ export function consentPage(details, handle) {
 <form method="post">
 <input type="hidden" name="handle" value="${esc(handle)}">
 ${scopes}
-<p><label><input type="checkbox" name="agree" value="yes"> 위 내용(건강 관련 기록 저장)에 동의합니다</label></p>
-<p><button name="decision" value="approve">Google로 계속</button> <button name="decision" value="deny">취소</button></p>
+<p><label><input type="checkbox" name="terms" value="yes" required> [필수] 만 14세 이상이며, 이용약관과 개인정보처리방침에 동의합니다</label></p>
+<p><label><input type="checkbox" name="health" value="yes" required> [필수] 건강정보(민감정보: 체중·체성분·걸음 수·수면·운동·식사 기록) 처리에 별도로 동의합니다</label></p>
+<p><button name="decision" value="approve">Google로 계속</button> <button name="decision" value="deny" formnovalidate>취소</button></p>
 </form>`;
 }

@@ -3,7 +3,7 @@ import { handleIngest, handleWatchWorkouts, handleWatchAck } from "./ingest.js";
 import { googleAuthorizeUrl, exchangeGoogleCode } from "./auth/google.js";
 import { upsertUser } from "./auth/users.js";
 import { handleMcp } from "./mcp/server.js";
-import { consentPage, TERMS_VERSION } from "./auth/consent-page.js";
+import { consentAccepted, consentPage, consentRows } from "./auth/consent-page.js";
 import { touchActive, runRetention } from "./lib/account.js";
 import { sitePage } from "./site/pages.js";
 
@@ -40,7 +40,7 @@ const defaultHandler = {
       }
       const form = await request.formData();
       const handle = String(form.get("handle"));
-      if (form.get("decision") !== "approve" || form.get("agree") !== "yes") {
+      if (!consentAccepted(form)) {
         const denied = await oauth.denyConsent(request, handle);
         return new Response(null, { status: 302, headers: denied.headers });
       }
@@ -59,8 +59,8 @@ const defaultHandler = {
       }
       const { sub } = await exchangeGoogleCode({ code: url.searchParams.get("code"), verifier: data.verifier, redirectUri, env });
       const userId = await upsertUser(env.DB, "google", sub);
-      await env.DB.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, ?, ?, ?)")
-        .bind(userId, "service_terms", TERMS_VERSION, new Date().toISOString()).run();
+      const insert = env.DB.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, ?, ?, ?)");
+      await env.DB.batch(consentRows(userId, new Date().toISOString()).map((r) => insert.bind(r.user_id, r.kind, r.version, r.given_at)));
       const { redirectTo } = await oauth.completeAuthorization({
         request: original, userId, metadata: {}, scope: original.scope, props: { userId },
       });

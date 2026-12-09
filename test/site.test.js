@@ -1,5 +1,6 @@
 // Public site (#61): service page, privacy policy, terms, data deletion, contact. Served by the Worker.
 import { test } from "node:test";
+import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { sitePage, SITE_PATHS } from "../src/site/pages.js";
 import { SITE } from "../src/site/operator.js";
@@ -29,7 +30,7 @@ test("titles differ per page", async () => {
 test("HEAD works, other methods and other paths are left to the existing routes", async () => {
   assert.equal(get("/privacy", "HEAD").status, 200);
   assert.equal(get("/privacy", "POST"), null);
-  for (const p of ["/mcp", "/authorize", "/callback", "/ingest/health", "/oauth/token", "/privacy/x", "/unknown"]) {
+  for (const p of ["/mcp", "/authorize", "/callback", "/ingest/health", "/oauth/token", "/privacy/x", "/unknown", "/mcp/"]) {
     assert.equal(get(p), null, p);
   }
 });
@@ -107,4 +108,69 @@ test("consent screen lists routines and watch workouts too, and links the policy
   assert.match(html, /루틴/);
   assert.match(html, /워치/);
   assert.ok(html.includes('href="/privacy"') && html.includes('href="/terms"'));
+});
+
+// Review of abfa9a5: separate sensitive-data consent, age + terms on the consent screen
+import { consentAccepted, consentRows, CONSENT_KINDS } from "../src/auth/consent-page.js";
+
+test("consent screen: age + terms and health data are two separate required checkboxes", () => {
+  const html = consentPage({ scope: ["mcp:read"], clientName: "c", redirectHost: "h" }, "hd");
+  assert.match(html, /name="terms" value="yes"[^>]*>[^<]*만 14세 이상[^<]*이용약관/);
+  assert.match(html, /name="health" value="yes"[^>]*>[^<]*건강정보\(민감정보/);
+  assert.doesNotMatch(html, /name="agree"/);
+});
+
+test("consent is accepted only with approve and both boxes", () => {
+  const f = (o) => { const d = new FormData(); for (const [k, v] of Object.entries(o)) d.append(k, v); return d; };
+  assert.equal(consentAccepted(f({ decision: "approve", terms: "yes", health: "yes" })), true);
+  assert.equal(consentAccepted(f({ decision: "approve", terms: "yes" })), false);
+  assert.equal(consentAccepted(f({ decision: "approve", health: "yes" })), false);
+  assert.equal(consentAccepted(f({ decision: "deny", terms: "yes", health: "yes" })), false);
+  assert.equal(consentAccepted(f({ decision: "approve", agree: "yes" })), false); // the old single box no longer counts
+});
+
+test("each consent is recorded as its own row with the version and time", () => {
+  assert.deepEqual(CONSENT_KINDS, ["service_terms", "sensitive_health"]);
+  const rows = consentRows("u1", "2026-12-10T00:00:00.000Z");
+  assert.deepEqual(rows.map((r) => r.kind), CONSENT_KINDS);
+  for (const r of rows) assert.deepEqual({ user_id: r.user_id, given_at: r.given_at }, { user_id: "u1", given_at: "2026-12-10T00:00:00.000Z" });
+  assert.ok(rows.every((r) => r.version === rows[0].version && r.version));
+});
+
+test("privacy policy describes the consent the code actually takes", async () => {
+  const html = await text("/privacy");
+  assert.match(html, /건강정보[^.]*별도[^.]*체크/);
+  assert.ok(html.includes("만 14세 이상"));
+});
+
+test("cookies: the short-lived sign-in cookies are disclosed with purpose and what refusing does", async () => {
+  const html = await text("/privacy");
+  assert.match(html, /보안 쿠키/);
+  assert.match(html, /거부하면[^.]*로그인/);
+});
+
+test("every user table in migrations is named in the policy (new tables fail here until the policy says what they hold)", async () => {
+  const html = await text("/privacy");
+  const sql = readdirSync(new URL("../migrations/", import.meta.url)).map((f) => readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8")).join("\n");
+  const tables = [...sql.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/g)].map((m) => m[1]);
+  // table -> words the policy must contain for it; tables without user data are listed with null
+  const POLICY = {
+    users: ["로그인 식별값"], consents: ["동의 기록"], health_daily: ["걸음 수", "수면 시간", "체중"], body_measurements: ["체성분", "측정 기기"],
+    ingest_tokens: ["연결 토큰"], profiles: ["출생연도"], inquiries: ["문의"], workouts: ["운동 기록"], plans: ["플랜"],
+    foods: null, strength_sets: ["세트"], usage_events: ["기능 사용 기록"], meal_logs: ["식사"], watch_workouts: ["워치로 보낸 운동"], routines: ["루틴"],
+  };
+  for (const t of tables) {
+    assert.ok(t in POLICY, `migrations add table ${t}: say in /privacy what it holds, then list it here`);
+    for (const w of POLICY[t] ?? []) assert.ok(html.includes(w), `${t}: ${w}`);
+  }
+});
+
+test("a trailing slash serves the same page", () => {
+  assert.equal(get("/privacy/").status, 200);
+  assert.equal(get("/delete/").status, 200);
+  assert.equal(get("/privacy//"), null);
+});
+
+test("operator fields that are null show as pending everywhere, never 'null'", async () => {
+  for (const path of SITE_PATHS) assert.doesNotMatch(await text(path), /\bnull\b/, path);
 });
