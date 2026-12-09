@@ -23,7 +23,7 @@
 - 선택 사항 여부: 필수(앱의 핵심 기능)
 
 ## Play Console: 건강 앱 신고서(헬스 커넥트)
-요청하는 권한은 `app/app.json`의 7개(읽기만)이다. 쓰지 않는 권한은 넣지 않는다(`test/app-healthconnect.test.js`가 앱 코드와 일치를 확인).
+요청하는 권한은 `app/app.json`의 읽기 7개와 백그라운드 읽기 1개다. 쓰지 않는 권한은 넣지 않는다(`test/app-healthconnect.test.js`가 앱 코드와 일치를 확인).
 
 | 권한 | 범주 | 사유(신청서에 적을 문장) |
 |---|---|---|
@@ -34,9 +34,9 @@
 | READ_TOTAL_CALORIES_BURNED | Energy | 활동 칼로리를 기록하지 않는 앱의 운동에서만 대신 쓴다 |
 | READ_WEIGHT | Body composition | 체중 변화를 목표(감량·유지·증량)와 비교한다 |
 | READ_SLEEP | Sleep management | 수면 시간을 회복 판단에 쓴다 |
+| READ_HEALTH_DATA_IN_BACKGROUND | (백그라운드 접근) | 사용자가 켠 자동 동기화(#114)가 앱을 열지 않아도 최근 7일 기록을 주기적으로 보낸다. 토큰을 지우면 멈춘다 |
 
 - 개인정보처리방침: 스토어 등록 정보와 헬스 커넥트 권한 화면에 같은 URL(`/privacy`)
-- 백그라운드 읽기(`READ_HEALTH_DATA_IN_BACKGROUND`)는 자동 동기화(#114, PR #115)가 머지되면 추가하고 신청서를 다시 낸다
 
 ## 한국 법령(개인정보보호법) 체크
 - 건강정보는 민감정보: 다른 동의와 분리한 별도 동의 화면(#61 규제 준비)

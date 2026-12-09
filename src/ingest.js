@@ -18,8 +18,10 @@ const UPSERT_WORKOUT =
   `INSERT INTO workouts (user_id, external_id, type, start_at, end_at, distance_km, energy_kcal, source_app, received_at)
    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
    ON CONFLICT (user_id, external_id) DO UPDATE SET
-     type = excluded.type, start_at = excluded.start_at, end_at = excluded.end_at, distance_km = excluded.distance_km,
-     energy_kcal = excluded.energy_kcal, source_app = excluded.source_app, received_at = excluded.received_at`;
+     type = excluded.type, start_at = excluded.start_at, end_at = excluded.end_at,
+     -- a resend whose totals failed to read this time keeps the saved ones (#91, #114 automatic resends)
+     distance_km = COALESCE(excluded.distance_km, distance_km), energy_kcal = COALESCE(excluded.energy_kcal, energy_kcal),
+     source_app = excluded.source_app, received_at = excluded.received_at`;
 
 // The ingest token (Authorization: Bearer) -> {user_id}, or null. Counts as activity for retention.
 async function authUser(request, env) {

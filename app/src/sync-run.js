@@ -1,0 +1,129 @@
+// The one sync path (#114): the button, HealthKit's observer (iOS) and the periodic task all go through runSync,
+// so two never run at once. The rules (when to run, one at a time, what a result means) are pure, in autosync.js.
+//   trigger -> runSync -> runner (one at a time) -> decide -> readHealth(SYNC_DAYS, {interactive}) -> buildPayload
+//   -> POST /ingest/health -> classify -> nextState (saved only while the token it ran with is still the token)
+import { Platform } from "react-native";
+import * as SecureStore from "expo-secure-store";
+import * as BackgroundTask from "expo-background-task";
+import * as TaskManager from "expo-task-manager";
+import { buildPayload } from "./payload";
+import { readHealth, READ_TYPES } from "./health";
+import { ORIGIN } from "./links";
+import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, QUIET_MS, SYNC_DAYS } from "./autosync";
+
+export { ORIGIN };
+const INGEST_URL = `${ORIGIN}/ingest/health`;
+export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged
+export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
+export const TASK = "pt-chris-health-sync";
+const TIMEOUT_MS = 15000; // the send; the whole automatic run is limited by RUN_LIMITS_MS (autosync.js)
+let quietUntil = 0;
+
+// A read that throws is a locked iPhone (Keychain items are readable only after unlock): it must not look like
+// "no token" or an empty state, which would turn auto off or lift a 401 stop.
+async function readStored() {
+  try {
+    const [token, raw] = await Promise.all([SecureStore.getItemAsync(TOKEN_KEY), SecureStore.getItemAsync(STATE_KEY)]);
+    return { token, state: parseState(raw) };
+  } catch {
+    return { locked: true, token: null, state: {} };
+  }
+}
+
+export async function loadAuto() {
+  const { token, state, locked } = await readStored();
+  return { state, on: !locked && autoOn(!!token, state) };
+}
+export const clearState = () => SecureStore.deleteItemAsync(STATE_KEY).catch(() => {});
+
+const listeners = new Set();
+// The screen listens so a background run that finishes while it is open updates the status line.
+export const onResult = (fn) => (listeners.add(fn), () => listeners.delete(fn));
+
+async function doRun(trigger, isCurrent) {
+  const { token, state, locked } = await readStored();
+  const d = decide({ trigger, hasToken: !!token, state, now: Date.now(), locked });
+  if (d.action === "skip") return { skipped: d.reason };
+  if (!token) return { code: "no_token", message: "저장된 토큰이 없습니다." }; // the button only
+  let result, health;
+  try {
+    health = await readHealth(SYNC_DAYS, { interactive: trigger === "manual" });
+    // Given up (timed out) or the token changed while reading: don't send what a newer run has superseded.
+    if (!isCurrent()) return { skipped: "stale" };
+    const body = buildPayload(health);
+    if (!body) result = { code: classify({ empty: true }) };
+    else {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+      try {
+        let r;
+        try {
+          r = await fetch(INGEST_URL, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: ctl.signal,
+          });
+        } catch (e) {
+          // expo/fetch throws FetchError ("fetch failed: …") for offline, DNS and the timeout alike
+          r = null;
+          result = { code: classify({ error: e, fetchFailed: true }), message: e.message };
+        }
+        if (r) {
+          const j = await r.json().catch(() => ({}));
+          result = { code: classify({ status: r.status }), status: r.status, error: j.error, days: j.days, workouts: j.workouts };
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  } catch (e) {
+    result = { code: classify({ error: e }), message: e.message };
+  }
+  // If iOS suspends the app before this line, nothing is written and the next trigger simply runs again.
+  const next = nextState(state, result.code, Date.now(), { noBackground: !!health?.noBackground });
+  if (isCurrent()) await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(next)).catch(() => {});
+  if (isCurrent()) for (const fn of listeners) fn(result);
+  return result;
+}
+
+// A run given up on time: record the attempt (the status line shows "마지막 시도 실패"), keeping lastOkAt.
+async function recordTimeout(trigger, isCurrentToken) {
+  const { token, state, locked } = await readStored();
+  if (locked || !token || !isCurrentToken()) return; // the token changed while reading: clearState already ran
+  await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(nextState(state, "error", Date.now()))).catch(() => {});
+  for (const fn of listeners) fn({ code: "error", message: "시간 초과" });
+}
+
+const runner = createRunner(doRun, { onTimeout: recordTimeout });
+// -> {code, status?, error?, days?, workouts?, message?} or {skipped: reason}
+export const runSync = (trigger) => (isQuiet(trigger, Date.now(), quietUntil) ? Promise.resolve({ skipped: "just_synced" }) : runner.run(trigger));
+// Token saved or forgotten: a run in flight no longer records its result.
+export const resetRuns = () => runner.reset();
+
+// Turned on after a successful button sync (permissions are settled by then), and at launch for a user who has it
+// on; both calls are harmless when already on. Off when the token is forgotten. Throws when it can't be turned on;
+// the message is shown in the status line. justSynced: the button just sent these 7 days, so the observers' first
+// fire after re-registering is skipped. Not at launch: there that fire may carry changes made while the app was
+// closed. (JS can't ask whether the types are already configured, and a reinstall clears them natively while the
+// Keychain state says on, so launch configures every time.)
+export async function enableAuto({ justSynced = false } = {}) {
+  if (Platform.OS === "ios") {
+    const { configureBackgroundTypes, UpdateFrequency } = require("@kingstinct/react-native-healthkit");
+    if (justSynced) quietUntil = Date.now() + QUIET_MS;
+    await configureBackgroundTypes(READ_TYPES, UpdateFrequency.immediate);
+  }
+  if ((await BackgroundTask.getStatusAsync()) !== BackgroundTask.BackgroundTaskStatus.Available) {
+    throw new Error("이 기기에서 백그라운드 실행이 제한돼 있습니다");
+  }
+  await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 15 });
+}
+
+export async function disableAuto() {
+  if (Platform.OS === "ios") {
+    const { clearBackgroundTypes, disableAllBackgroundDelivery } = require("@kingstinct/react-native-healthkit");
+    await clearBackgroundTypes().catch(() => {});
+    await disableAllBackgroundDelivery().catch(() => {}); // clearBackgroundTypes leaves HealthKit's registration on
+  }
+  if (await TaskManager.isTaskRegisteredAsync(TASK).catch(() => false)) await BackgroundTask.unregisterTaskAsync(TASK).catch(() => {});
+}
