@@ -15,7 +15,7 @@ const INGEST_URL = `${ORIGIN}/ingest/health`;
 export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged
 export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
 export const TASK = "pt-chris-health-sync";
-const TIMEOUT_MS = 15000; // the send; the whole automatic run is limited by RUN_LIMIT_MS (autosync.js)
+const TIMEOUT_MS = 15000; // the send; the whole automatic run is limited by RUN_LIMITS_MS (autosync.js)
 const QUIET_MS = 10000; // see decide's "just_synced"
 let quietUntil = 0;
 
@@ -48,6 +48,8 @@ async function doRun(trigger, isCurrent) {
   let result, health;
   try {
     health = await readHealth(SYNC_DAYS, { interactive: trigger === "manual" });
+    // Given up (timed out) or the token changed while reading: don't send what a newer run has superseded.
+    if (!isCurrent()) return { skipped: "stale" };
     const body = buildPayload(health);
     if (!body) result = { code: classify({ empty: true }) };
     else {
@@ -81,11 +83,18 @@ async function doRun(trigger, isCurrent) {
   // If iOS suspends the app before this line, nothing is written and the next trigger simply runs again.
   const next = nextState(state, result.code, Date.now(), { noBackground: !!health?.noBackground });
   if (isCurrent()) await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(next)).catch(() => {});
-  for (const fn of listeners) fn(result);
+  if (isCurrent()) for (const fn of listeners) fn(result);
   return result;
 }
 
-const runner = createRunner(doRun);
+// A run given up on time: record the attempt (the status line shows "마지막 시도 실패"), keeping lastOkAt.
+async function recordTimeout() {
+  const { token, state, locked } = await readStored();
+  if (locked || !token) return;
+  await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(nextState(state, "error", Date.now()))).catch(() => {});
+}
+
+const runner = createRunner(doRun, { onTimeout: recordTimeout });
 // -> {code, status?, error?, days?, workouts?, message?} or {skipped: reason}
 export const runSync = (trigger) => runner.run(trigger);
 // Token saved or forgotten: a run in flight no longer records its result.

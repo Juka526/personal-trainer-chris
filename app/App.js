@@ -123,21 +123,27 @@ export default function App() {
     // (iOS after a reboot: checked on a device 2026-12-09, #120). Only a launch the user sees runs the watch
     // check (it may ask for permission) and turns auto sync back on. Coming back to an app that stayed alive checks
     // the watch again: workouts sent from chat meanwhile would otherwise wait for the button or a fresh start.
-    let started = false;
+    // Only background -> active counts as coming back: the control center, a system dialog or a permission sheet
+    // also send inactive -> active.
+    let started = false, last = AppState.currentState;
     const start = () => {
       if (started) return checkWatch();
       started = true;
       launch();
     };
-    if (AppState.currentState === "active") start();
-    const sub = AppState.addEventListener("change", (s) => { if (s === "active") start(); });
+    if (last === "active") start();
+    const sub = AppState.addEventListener("change", (s) => {
+      const back = s === "active" && last === "background";
+      last = s;
+      if (s === "active" && (!started || back)) start();
+    });
     return () => sub.remove();
   }, []);
 
   const checkWatch = () => {
     const gen = watch.current.gen();
     SecureStore.getItemAsync(TOKEN_KEY)
-      .then((token) => token && watch.current.run(token, gen)) // tidied at launch; watchRunner skips overlaps
+      .then((token) => token && watch.current.run(token, gen, { quiet: true })) // tidied at launch; watchRunner skips overlaps
       .catch(() => {});
   };
 

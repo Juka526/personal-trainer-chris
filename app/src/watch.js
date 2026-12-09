@@ -65,24 +65,26 @@ export function ackBody(results, canceled = []) {
 // together with the token; reset() (token saved or forgotten) bumps it, so a run with an older token never starts,
 // or never shows its result (an old 401). Runs of the same generation share the one in flight (a second GET would
 // find nothing left and wipe the first one's line). A newer-generation run waits for the older one to finish.
+// run(token, g, {quiet}): the re-check when the app comes back to the front. It shows only a line with news, so
+// neither "nothing to do" ("") nor a failure (offline) replaces the line the last check left.
 export function watchRunner(sync, show) {
   let gen = 0, current = null, queued = null; // { g, p }
-  const start = (token, g) => {
+  const start = (token, g, quiet) => {
     if (g !== gen) return Promise.resolve();
     const p = (async () => {
       let line;
-      try { line = await sync(token); } catch (e) { line = `워치 예약 실패: ${e.message}`; }
-      if (g === gen) show(line);
+      try { line = await sync(token); } catch (e) { line = quiet ? "" : `워치 예약 실패: ${e.message}`; }
+      if (g === gen && !(quiet && !line)) show(line);
     })().finally(() => { if (current?.p === p) current = null; });
     current = { g, p };
     return p;
   };
-  const run = (token, g) => {
+  const run = (token, g, { quiet = false } = {}) => {
     if (g !== gen) return Promise.resolve();
     if (current?.g === g) return current.p;
-    if (!current) return start(token, g);
+    if (!current) return start(token, g, quiet);
     if (queued?.g === g) return queued.p;
-    const p = current.p.then(() => { if (queued?.p === p) queued = null; return start(token, g); });
+    const p = current.p.then(() => { if (queued?.p === p) queued = null; return start(token, g, quiet); });
     queued = { g, p };
     return p;
   };

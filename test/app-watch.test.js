@@ -151,3 +151,20 @@ test("watchRunner: a thrown sync shows a failure line", async () => {
   await w.run("t", w.gen());
   assert.deepEqual(shown, ["워치 예약 실패: boom"]);
 });
+
+test("watchRunner: a quiet re-check (app brought to the front again) keeps the line it found nothing new for", async () => {
+  const shown = [];
+  const answers = ["워치에 운동 1개를 예약했습니다", "", "워치 예약 실패: fetch failed"];
+  const w = watchRunner(async () => { const a = answers.shift(); if (a.startsWith("워치 예약 실패")) throw new Error("fetch failed"); return a; }, (l) => shown.push(l));
+  await w.run("t", w.gen());
+  await w.run("t", w.gen(), { quiet: true }); // nothing to do: no wipe
+  await w.run("t", w.gen(), { quiet: true }); // offline: no second failure line
+  assert.deepEqual(shown, ["워치에 운동 1개를 예약했습니다"]);
+});
+
+test("watchRunner: a quiet re-check still shows something new", async () => {
+  const shown = [];
+  const w = watchRunner(async () => "워치에 운동 2개를 예약했습니다", (l) => shown.push(l));
+  await w.run("t", w.gen(), { quiet: true });
+  assert.deepEqual(shown, ["워치에 운동 2개를 예약했습니다"]);
+});

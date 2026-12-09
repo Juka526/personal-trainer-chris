@@ -6,10 +6,12 @@
 const DAY_MS = 86400000;
 export const SYNC_DAYS = 7; // every trigger re-reads the same 7 days; the server's upserts make resending safe
 export const PERIODIC_GAP_MS = 10 * 60000;
-// An automatic run is given up after this (a read or send that never settles would block every later run). Above
-// the fetch timeout (15 s), inside the 25 s iOS gives an observer wake. Not the button: it may wait on a permission
-// screen. A JS timer may not fire while Android keeps the app in the background; unverified on a device.
-export const RUN_LIMIT_MS = 20000;
+// An automatic run is given up after its trigger's limit (a read or send that never settles would block every later
+// run). observer: iOS gives a HealthKit wake about 25 s, and the fetch alone is limited to 15 s. periodic: WorkManager
+// and BGTask give minutes, and a slow Health Connect read plus send must not be cut off at 20 s. Not the button: it
+// may wait on a permission screen. A JS timer may not fire while Android keeps the app in the background (unverified
+// on a device); then the limit does nothing and a stuck run behaves as before.
+export const RUN_LIMITS_MS = { observer: 20000, periodic: 120000 };
 export const CODES = ["ok", "empty", "unauthorized", "rejected", "network", "locked", "no_permission", "error"];
 
 // On = a token is saved and a sync has succeeded with it (permissions were settled by that button press).
@@ -38,20 +40,29 @@ export function decide({ trigger, hasToken, state, now, locked = false, quietUnt
 // screen the automatic run couldn't show) and gets that run's result, "periodic" is dropped. At most one run is
 // queued; a manual press upgrades a queued automatic one. doRun(trigger, isCurrent): isCurrent() turns false once
 // reset() (token saved or forgotten) is called, so a run never records a result for a token that is gone.
-// An automatic run not settled within limitMs resolves {code: "error", message: "시간 초과"}, stops being current
-// (its late result isn't recorded) and frees the runner.
-export function createRunner(doRun, { limitMs = RUN_LIMIT_MS } = {}) {
+// An automatic run not settled within its limit resolves {code: "error", message: "시간 초과"}, stops being current
+// (its late result isn't recorded), frees the runner and calls onTimeout(trigger) (unless reset() came first) so the
+// caller can record the failed attempt.
+export function createRunner(doRun, { limits = RUN_LIMITS_MS, onTimeout } = {}) {
   let gen = 0, current = null, queued = null;
   const start = (trigger) => {
     const g = gen;
     let timedOut = false, timer;
     const work = Promise.resolve().then(() => doRun(trigger, () => g === gen && !timedOut));
-    const p = trigger === "manual" ? work : Promise.race([
+    const limit = limits[trigger];
+    const p = !limit ? work : Promise.race([
       work,
-      new Promise((resolve) => { timer = setTimeout(() => { timedOut = true; resolve({ code: "error", message: "시간 초과" }); }, limitMs); }),
+      new Promise((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          if (g === gen) Promise.resolve().then(() => onTimeout?.(trigger)).catch(() => {});
+          resolve({ code: "error", message: "시간 초과" });
+        }, limit);
+      }),
     ]).finally(() => clearTimeout(timer));
     current = p;
     p.catch(() => {}).finally(() => {
+      if (current !== p) return; // a later run already took over (the caller was woken before this ran)
       current = null;
       if (queued) {
         const q = queued;

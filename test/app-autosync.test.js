@@ -1,7 +1,7 @@
 process.env.TZ = "Asia/Seoul";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoOn, classify, createRunner, decide, nextState, parseState, statusLine, PERIODIC_GAP_MS, RUN_LIMIT_MS } from "../app/src/autosync.js";
+import { autoOn, classify, createRunner, decide, nextState, parseState, statusLine, PERIODIC_GAP_MS, RUN_LIMITS_MS } from "../app/src/autosync.js";
 
 // #114: the app syncs without being opened (HealthKit observer on iOS, a periodic task on both platforms).
 const NOW = new Date("2026-12-08T14:00:00+09:00").getTime();
@@ -187,11 +187,13 @@ test("statusLine: one line per state", () => {
   assert.equal(statusLine(ON, NOW, { on: true, failed: "등록하지 못했습니다" }), "자동 동기화: 멈춤 · 등록하지 못했습니다 · 마지막 성공 1시간 전");
 });
 
-test("runner: an automatic run that never finishes is given up after RUN_LIMIT_MS, and the next one starts", async () => {
-  const calls = [];
-  const runner = createRunner((trigger, isCurrent) => new Promise((resolve) => calls.push({ trigger, isCurrent, done: resolve })), { limitMs: 20 });
-  const stuck = runner.run("periodic");
+test("runner: an automatic run that never finishes is given up after its trigger's limit, the next one starts, onTimeout hears of it", async () => {
+  const calls = [], timedOut = [];
+  const runner = createRunner((trigger, isCurrent) => new Promise((resolve) => calls.push({ trigger, isCurrent, done: resolve })),
+    { limits: { observer: 20, periodic: 60 }, onTimeout: (t) => timedOut.push(t) });
+  const stuck = runner.run("observer");
   assert.deepEqual(await stuck, { code: "error", message: "시간 초과" });
+  assert.deepEqual(timedOut, ["observer"]);
   assert.equal(calls[0].isCurrent(), false); // its late result is not recorded
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(runner.running(), false);
@@ -199,12 +201,30 @@ test("runner: an automatic run that never finishes is given up after RUN_LIMIT_M
   await new Promise((r) => setTimeout(r, 0));
   calls[1].done({ code: "ok" });
   assert.deepEqual(await next, { code: "ok" });
-  assert.ok(RUN_LIMIT_MS > 15000 && RUN_LIMIT_MS <= 25000); // above the fetch timeout, inside iOS's 25 s wake
+  // periodic gets the longer limit: still running after the observer's 20 ms
+  await new Promise((r) => setTimeout(r, 0));
+  const slow = runner.run("periodic");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(runner.running(), true);
+  calls[2].done({ code: "ok" });
+  assert.deepEqual(await slow, { code: "ok" });
+  // the limits: observer inside iOS's 25 s wake; periodic gets minutes (WorkManager, BGTask) but is still bounded
+  assert.ok(RUN_LIMITS_MS.observer > 15000 && RUN_LIMITS_MS.observer <= 25000);
+  assert.ok(RUN_LIMITS_MS.periodic > RUN_LIMITS_MS.observer && RUN_LIMITS_MS.periodic <= 300000);
+});
+
+test("runner: a timeout after reset() (token changed) is not reported to onTimeout", async () => {
+  const timedOut = [];
+  const runner = createRunner(() => new Promise(() => {}), { limits: { observer: 20 }, onTimeout: (t) => timedOut.push(t) });
+  const p = runner.run("observer");
+  runner.reset();
+  await p;
+  assert.deepEqual(timedOut, []);
 });
 
 test("runner: the button's run has no limit (it may wait on a permission screen)", async () => {
   const calls = [];
-  const runner = createRunner((trigger) => new Promise((resolve) => calls.push({ trigger, done: resolve })), { limitMs: 5 });
+  const runner = createRunner((trigger) => new Promise((resolve) => calls.push({ trigger, done: resolve })), { limits: { observer: 5, periodic: 5 } });
   const press = runner.run("manual");
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(runner.running(), true);
