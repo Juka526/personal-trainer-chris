@@ -12,14 +12,14 @@ import PtWatch from "./modules/pt-watch";
 const TOKEN_HELP = "토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
 // #114: what keeps automatic sync running, per platform.
 const AUTO_HINT = Platform.OS === "ios"
-  ? "앱 전환기에서 밀어 닫거나 iPhone이 앱을 종료하면(재시동, 오래 쓰지 않을 때) 다시 열 때까지 자동 동기화가 멈춥니다. iPhone이 잠겨 있는 동안 들어온 기록은 잠금을 푼 뒤 다음 건강 기록 변경(보통 걸음) 때 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
+  ? "앱 전환기에서 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다(iPhone을 재시동해도 앱을 열지 않고 이어집니다). iPhone이 잠겨 있는 동안 들어온 기록은 잠금을 푼 뒤 다음 건강 기록 변경(보통 걸음) 때 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
   : "자동 동기화가 늦으면: 설정 → 애플리케이션 → PT Chris → 배터리 → 제한 없음. 멈춤이면 헬스 커넥트 → 앱 권한 → PT Chris에서 백그라운드 접근을 허용해 주세요. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요.";
 
 // After a successful button sync (permissions are settled), and on launch for a user who had it on.
 // -> "" when on, else why it couldn't be turned on (shown in the status line).
-async function turnOnAuto() {
+async function turnOnAuto(opts) {
   try {
-    await enableAuto();
+    await enableAuto(opts);
     return "";
   } catch (e) {
     return e.message || "자동 동기화를 켜지 못했습니다";
@@ -36,10 +36,17 @@ const TOKEN_ERRORS = {
 
 // #64: workouts sent from chat ("워치로 보내줘") wait on the server until the app schedules them on the Apple Watch.
 // Runs on launch and after each sync. Returns a status line, or "" when there was nothing to do.
-async function syncWatch(token) {
+// quiet (the re-check when the app comes back to the front): an offline first fetch shows nothing.
+async function syncWatch(token, quiet = false) {
   if (!PtWatch || !token) return ""; // Android, or a build made before the watch module
   const auth = { Authorization: `Bearer ${token}` };
-  const r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
+  let r;
+  try {
+    r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
+  } catch (e) {
+    if (quiet) return "";
+    throw e;
+  }
   if (r.status === 401) return "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
   if (!r.ok) return r.status >= 500 ? "" : `워치 운동을 받지 못했습니다(${r.status}).`; // server outages stay quiet
   const { workouts = [], cancel = [] } = await r.json();
@@ -99,9 +106,9 @@ export default function App() {
     setAuto(statusLine(state, Date.now(), { on, failed: autoFailed.current }));
   };
   // Only while the token it was started with is still the token (saving or forgetting one bumps the generation).
-  const enableIfCurrent = async (gen) => {
+  const enableIfCurrent = async (gen, opts) => {
     if (gen !== watch.current.gen()) return;
-    const failed = await turnOnAuto();
+    const failed = await turnOnAuto(opts);
     if (gen === watch.current.gen()) autoFailed.current = failed;
     // The token was forgotten while turning on: undo, since forgetToken's disableAuto may have run first.
     else if (!(await SecureStore.getItemAsync(TOKEN_KEY).catch(() => null))) await disableAuto().catch(() => {});
@@ -119,18 +126,33 @@ export default function App() {
   if (!watch.current) watch.current = watchRunner(syncWatch, setWatchStatus);
 
   useEffect(() => {
-    // An iOS observer or the periodic task can start the app in the background, which also mounts this screen.
-    // Only a launch the user sees runs the watch check (it may ask for permission) and turns auto sync back on.
-    let started = false;
+    // An iOS observer or Android's periodic task can start the app without showing it, which also mounts this screen
+    // (iOS after a reboot: a Health change was sent without opening the app, 2026-12-09, #120). Only a launch the user sees runs the watch
+    // check (it may ask for permission) and turns auto sync back on. Coming back to an app that stayed alive checks
+    // the watch again: workouts sent from chat meanwhile would otherwise wait for the button or a fresh start.
+    // Only background -> active counts as coming back: the control center, a system dialog or a permission sheet
+    // also send inactive -> active.
+    let started = false, last = AppState.currentState;
     const start = () => {
-      if (started) return;
+      if (started) return checkWatch();
       started = true;
       launch();
     };
-    if (AppState.currentState === "active") start();
-    const sub = AppState.addEventListener("change", (s) => { if (s === "active") start(); });
+    if (last === "active") start();
+    const sub = AppState.addEventListener("change", (s) => {
+      const back = s === "active" && last === "background";
+      last = s;
+      if (s === "active" && (!started || back)) start();
+    });
     return () => sub.remove();
   }, []);
+
+  const checkWatch = () => {
+    const gen = watch.current.gen();
+    SecureStore.getItemAsync(TOKEN_KEY)
+      .then((token) => token && watch.current.run(token, gen, { quiet: true })) // tidied at launch; watchRunner skips overlaps
+      .catch(() => {});
+  };
 
   const launch = () => {
     // Tokens saved by an older build were only trimmed; tidy them once (or drop one that holds no single token).
@@ -205,7 +227,7 @@ export default function App() {
         rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
       }[r.code] ?? r.message ?? "");
-      if (r.code === "ok" || r.code === "empty") await enableIfCurrent(gen);
+      if (r.code === "ok" || r.code === "empty") await enableIfCurrent(gen, { justSynced: true });
       // The watch check doesn't depend on there being health data (review of e57ea34), but offline it would only
       // add a second "fetch failed" line.
       if (r.code === "network" && !r.status) return;

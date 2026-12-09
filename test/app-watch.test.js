@@ -151,3 +151,49 @@ test("watchRunner: a thrown sync shows a failure line", async () => {
   await w.run("t", w.gen());
   assert.deepEqual(shown, ["워치 예약 실패: boom"]);
 });
+
+test("watchRunner: a quiet re-check keeps the line it found nothing new for", async () => {
+  const shown = [];
+  const answers = ["워치에 운동 1개를 예약했습니다", ""];
+  const w = watchRunner(async () => answers.shift(), (l) => shown.push(l));
+  await w.run("t", w.gen());
+  await w.run("t", w.gen(), { quiet: true }); // nothing to do: no wipe
+  assert.deepEqual(shown, ["워치에 운동 1개를 예약했습니다"]);
+});
+
+test("watchRunner: a quiet re-check still shows something new, and a thrown error", async () => {
+  const shown = [];
+  let n = 0;
+  const w = watchRunner(async () => { n += 1; if (n === 2) throw new Error("schedule failed"); return "워치에 운동 2개를 예약했습니다"; }, (l) => shown.push(l));
+  await w.run("t", w.gen(), { quiet: true });
+  await w.run("t", w.gen(), { quiet: true });
+  assert.deepEqual(shown, ["워치에 운동 2개를 예약했습니다", "워치 예약 실패: schedule failed"]);
+});
+
+test("watchRunner: sync is told when it is quiet (so it can skip an offline first fetch)", async () => {
+  const seen = [];
+  const w = watchRunner(async (t, quiet) => { seen.push(quiet); return ""; }, () => {});
+  await w.run("t", w.gen(), { quiet: true });
+  await w.run("t", w.gen());
+  assert.deepEqual(seen, [true, false]);
+});
+
+test("watchRunner: after a failure line, a quiet re-check that finds nothing clears it", async () => {
+  const shown = [];
+  let n = 0;
+  const w = watchRunner(async () => { n += 1; if (n === 1) throw new Error("boom"); return ""; }, (l) => shown.push(l));
+  await w.run("t", w.gen());
+  await w.run("t", w.gen(), { quiet: true });
+  assert.deepEqual(shown, ["워치 예약 실패: boom", ""]);
+});
+
+test("watchRunner: a press joining a quiet re-check in flight turns the quiet off", async () => {
+  const d = (() => { let resolve, reject; const p = new Promise((a, b) => { resolve = a; reject = b; }); return { p, resolve, reject }; })();
+  const shown = [];
+  const w = watchRunner(() => d.p, (l) => shown.push(l));
+  const quiet = w.run("t", w.gen(), { quiet: true });
+  const press = w.run("t", w.gen()); // same generation: shares the run
+  d.reject(new Error("slow network"));
+  await Promise.all([quiet, press]);
+  assert.deepEqual(shown, ["워치 예약 실패: slow network"]);
+});

@@ -8,14 +8,16 @@ import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { buildPayload } from "./payload";
 import { readHealth, READ_TYPES } from "./health";
-import { autoOn, classify, createRunner, decide, nextState, parseState, SYNC_DAYS } from "./autosync";
+import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, SYNC_DAYS } from "./autosync";
 
 export const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
 const INGEST_URL = `${ORIGIN}/ingest/health`;
 export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged
-export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode}, never the token
+export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
 export const TASK = "pt-chris-health-sync";
-const TIMEOUT_MS = 15000; // iOS gives an observer wake 25 s; reading and sending must fit in it
+const TIMEOUT_MS = 15000; // the send; the whole automatic run is limited by RUN_LIMITS_MS (autosync.js)
+const QUIET_MS = 10000; // see isQuiet
+let quietUntil = 0;
 
 // A read that throws is a locked iPhone (Keychain items are readable only after unlock): it must not look like
 // "no token" or an empty state, which would turn auto off or lift a 401 stop.
@@ -46,6 +48,8 @@ async function doRun(trigger, isCurrent) {
   let result, health;
   try {
     health = await readHealth(SYNC_DAYS, { interactive: trigger === "manual" });
+    // Given up (timed out) or the token changed while reading: don't send what a newer run has superseded.
+    if (!isCurrent()) return { skipped: "stale" };
     const body = buildPayload(health);
     if (!body) result = { code: classify({ empty: true }) };
     else {
@@ -79,22 +83,34 @@ async function doRun(trigger, isCurrent) {
   // If iOS suspends the app before this line, nothing is written and the next trigger simply runs again.
   const next = nextState(state, result.code, Date.now(), { noBackground: !!health?.noBackground });
   if (isCurrent()) await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(next)).catch(() => {});
-  for (const fn of listeners) fn(result);
+  if (isCurrent()) for (const fn of listeners) fn(result);
   return result;
 }
 
-const runner = createRunner(doRun);
+// A run given up on time: record the attempt (the status line shows "마지막 시도 실패"), keeping lastOkAt.
+async function recordTimeout(trigger, isCurrentToken) {
+  const { token, state, locked } = await readStored();
+  if (locked || !token || !isCurrentToken()) return; // the token changed while reading: clearState already ran
+  await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(nextState(state, "error", Date.now()))).catch(() => {});
+  for (const fn of listeners) fn({ code: "error", message: "시간 초과" });
+}
+
+const runner = createRunner(doRun, { onTimeout: recordTimeout });
 // -> {code, status?, error?, days?, workouts?, message?} or {skipped: reason}
-export const runSync = (trigger) => runner.run(trigger);
+export const runSync = (trigger) => (isQuiet(trigger, Date.now(), quietUntil) ? Promise.resolve({ skipped: "just_synced" }) : runner.run(trigger));
 // Token saved or forgotten: a run in flight no longer records its result.
 export const resetRuns = () => runner.reset();
 
 // Turned on after a successful button sync (permissions are settled by then), and at launch for a user who has it
 // on; both calls are harmless when already on. Off when the token is forgotten. Throws when it can't be turned on;
-// the message is shown in the status line.
-export async function enableAuto() {
+// the message is shown in the status line. justSynced: the button just sent these 7 days, so the observers' first
+// fire after re-registering is skipped. Not at launch: there that fire may carry changes made while the app was
+// closed. (JS can't ask whether the types are already configured, and a reinstall clears them natively while the
+// Keychain state says on, so launch configures every time.)
+export async function enableAuto({ justSynced = false } = {}) {
   if (Platform.OS === "ios") {
     const { configureBackgroundTypes, UpdateFrequency } = require("@kingstinct/react-native-healthkit");
+    if (justSynced) quietUntil = Date.now() + QUIET_MS;
     await configureBackgroundTypes(READ_TYPES, UpdateFrequency.immediate);
   }
   if ((await BackgroundTask.getStatusAsync()) !== BackgroundTask.BackgroundTaskStatus.Available) {
