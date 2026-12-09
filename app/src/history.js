@@ -132,3 +132,33 @@ export const formatMinutes = (min) => {
   const h = Math.floor(min / 60), m = Math.round(min % 60);
   return h ? `${h}시간${m ? ` ${m}분` : ""}` : `${m}분`;
 };
+
+// #125 stage 2: heart rate. The server sends each workout's {avg, max, zones} (zones: seconds [below zone 1, zone
+// 1..5] by % of max HR, null without a birth year) or null. -> the session's, with the id to fetch its graph by.
+export function sessionHr(s) {
+  const rec = [s, ...s.others].find((x) => x.hr);
+  return rec ? { ...rec.hr, id: rec.id } : null;
+}
+
+// This week's seconds per zone, summed over sessions; null when no session this week has zones.
+export function weekZones(list, now = new Date()) {
+  const mon = weekStart(now);
+  const zs = list.filter((s) => dayOf(s) >= mon).map((s) => sessionHr(s)?.zones).filter(Boolean);
+  return zs.length ? zs.reduce((a, z) => a.map((x, i) => x + z[i])) : null;
+}
+
+export const ZONE_SHARES = [0.5, 0.6, 0.7, 0.8, 0.9]; // same as the server's HR_ZONES
+export const ZONE_NAMES = ["50% 미만", "1 회복", "2 지구력", "3 템포", "4 역치", "5 최대"];
+export const zoneEdges = (hrMax) => ZONE_SHARES.map((z) => Math.round(z * hrMax));
+export const zoneOf = (bpm, hrMax) => (hrMax ? ZONE_SHARES.filter((z) => bpm >= z * hrMax).length : null);
+
+// The detail graph: buckets averaged into at most n columns (null where a column has no sample).
+export function graphColumns(bpm, n = 60) {
+  const per = Math.ceil(bpm.length / n);
+  const out = [];
+  for (let i = 0; i < bpm.length; i += per) {
+    const vals = bpm.slice(i, i + per).filter((v) => v != null);
+    out.push(vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null);
+  }
+  return out;
+}

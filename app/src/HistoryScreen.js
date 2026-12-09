@@ -4,17 +4,22 @@ import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ORIGIN } from "./links";
 import {
-  change, detail, formatMinutes, formatPace, paceTrend, sessions, sportSplit, typeLabel, weekTotals, weeklyMinutes,
+  change, detail, formatMinutes, formatPace, graphColumns, paceTrend, sessionHr, sessions, sportSplit, typeLabel, weekTotals,
+  weeklyMinutes, weekZones, zoneEdges, zoneOf, ZONE_NAMES,
 } from "./history";
+
+// Zone colors: below zone 1, then 1..5 (cool to hot).
+const ZONE_COLORS = ["#636366", "#64d2ff", "#30d158", "#ffd60a", "#ff9f0a", "#ff453a"];
+const NO_AGE = "프로필에 출생연도를 넣으면 심박 구간을 볼 수 있습니다(채팅에서 \"내 프로필 보여줘\").";
 
 const LIST_MAX = 30;
 const TIMEOUT_MS = 15000;
 
-async function fetchHistory(token) {
+async function getJson(token, path) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
-    const r = await fetch(`${ORIGIN}/ingest/workouts`, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal });
+    const r = await fetch(`${ORIGIN}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal });
     if (r.status === 401) return { error: "unauthorized" };
     if (!r.ok) return { error: "server" };
     return await r.json();
@@ -42,11 +47,11 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true);
-    const r = await fetchHistory(token);
+    const r = await getJson(token, "/ingest/workouts");
     setLoading(false);
     if (r.error) return setError(r.error === "unauthorized" ? tokenHelp : "기록을 불러오지 못했습니다. 아래로 당겨 다시 시도해 주세요.");
     setError("");
-    setData({ list: sessions(r.workouts ?? []), sets: r.sets ?? [], at: new Date() });
+    setData({ list: sessions(r.workouts ?? []), sets: r.sets ?? [], hrMax: r.hr_max?.bpm ?? null, at: new Date() });
   }, [token, tokenHelp]);
   useEffect(() => { setData(null); setOpen(null); load(); }, [load, reload]);
 
@@ -56,6 +61,7 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
 
   if (open) {
     const d = detail(open, data.sets);
+    const hr = sessionHr(open);
     return (
       <ScrollView contentContainerStyle={s.gap} refreshControl={refresh}>
         <Pressable onPress={() => setOpen(null)}><Text style={s.link}>‹ 기록</Text></Pressable>
@@ -70,6 +76,17 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
           </View>
           {!!d.sources.length && <Text style={s.hint}>기록한 앱: {d.sources.join(", ")}{open.others.length ? " (겹친 기록은 한 번만 셉니다)" : ""}</Text>}
         </View>
+        {hr && (
+          <View style={s.card}>
+            <Text style={s.label}>심박수</Text>
+            <View style={s.grid}>
+              <Stat label="평균" value={`${hr.avg}`} sub="bpm" />
+              <Stat label="최고" value={`${hr.max}`} sub="bpm" />
+            </View>
+            <HeartGraph token={token} id={hr.id} hrMax={data.hrMax} />
+            {hr.zones ? <Zones zones={hr.zones} hrMax={data.hrMax} /> : <Text style={s.hint}>{NO_AGE}</Text>}
+          </View>
+        )}
         {!!d.sets.length && (
           <View style={s.card}>
             <Text style={s.label}>이날 기록한 세트</Text>
@@ -98,6 +115,8 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
   const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
   const split = sportSplit(list, monthStart);
   const pace = paceTrend(list, now);
+  const zones = weekZones(list, now);
+  const hasHr = list.some((x) => sessionHr(x));
 
   return (
     <ScrollView contentContainerStyle={s.gap} refreshControl={refresh}>
@@ -112,6 +131,13 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
         </View>
         <Text style={s.hint}>지난주 대비 · 지난주 {t.last.count}회 {formatMinutes(t.last.minutes)}</Text>
       </View>
+
+      {(zones || hasHr) && (
+        <View style={s.card}>
+          <Text style={s.label}>이번 주 심박 구간</Text>
+          {zones ? <Zones zones={zones} hrMax={data.hrMax} /> : <Text style={s.hint}>{data.hrMax ? "이번 주에는 심박이 기록된 운동이 없습니다." : NO_AGE}</Text>}
+        </View>
+      )}
 
       <View style={s.card}>
         <Text style={s.label}>최근 12주 운동 시간</Text>
@@ -166,12 +192,69 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
               <Text style={s.hint}>{detail(x).date.slice(5).replace("-", "/")} {time(x.start_at)}</Text>
             </View>
             <Text style={s.hint}>
-              {[formatMinutes(x.minutes), x.distance_km != null ? `${x.distance_km.toFixed(1)}km` : "", x.energy_kcal != null ? `${Math.round(x.energy_kcal)}kcal` : "", x.source_app ?? "", x.others.length ? `+${x.others.length} 앱` : ""].filter(Boolean).join(" · ")}
+              {[formatMinutes(x.minutes), x.distance_km != null ? `${x.distance_km.toFixed(1)}km` : "", x.energy_kcal != null ? `${Math.round(x.energy_kcal)}kcal` : "", sessionHr(x) ? `♥ ${sessionHr(x).avg}` : "", x.source_app ?? "", x.others.length ? `+${x.others.length} 앱` : ""].filter(Boolean).join(" · ")}
             </Text>
           </Pressable>
         ))}
       </View>
     </ScrollView>
+  );
+}
+
+// Seconds per zone as bars, with the bpm range of each zone (zones by % of max HR estimated from age).
+function Zones({ zones, hrMax }) {
+  const total = zones.reduce((a, b) => a + b, 0) || 1;
+  const edges = hrMax ? zoneEdges(hrMax) : [];
+  return (
+    <View style={s.gapSmall}>
+      {zones.map((sec, i) => (i === 0 && !sec ? null : (
+        <View key={i} style={s.gapSmall}>
+          <View style={s.between}>
+            <Text style={s.row}>{ZONE_NAMES[i]}{edges.length ? `  ${i ? edges[i - 1] : ""}${i ? (i < 5 ? `-${edges[i] - 1}` : "+") : `<${edges[0]}`}` : ""}</Text>
+            <Text style={s.hint}>{formatMinutes(Math.round(sec / 60))} · {Math.round((sec / total) * 100)}%</Text>
+          </View>
+          <View style={s.track}><View style={[s.fill, { width: `${(sec / total) * 100}%`, backgroundColor: ZONE_COLORS[i] }]} /></View>
+        </View>
+      )))}
+      {!!hrMax && <Text style={s.hint}>최대 심박 {hrMax}bpm(나이로 추정, 208 - 0.7 × 나이) 기준</Text>}
+    </View>
+  );
+}
+
+// One workout's heart rate over time, fetched when the detail opens; columns colored by zone.
+function HeartGraph({ token, id, hrMax }) {
+  const [hr, setHr] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setHr(null);
+    getJson(token, `/ingest/workout-hr?id=${encodeURIComponent(id)}`).then((r) => {
+      if (!live) return;
+      if (r.error) setFailed(true);
+      else setHr(r);
+    });
+    return () => { live = false; };
+  }, [token, id]);
+  if (failed) return <Text style={s.hint}>심박 그래프를 불러오지 못했습니다.</Text>;
+  if (!hr) return <Text style={s.hint}>심박 그래프 불러오는 중…</Text>;
+  const cols = graphColumns(hr.bpm);
+  const vals = cols.filter((v) => v != null);
+  const lo = Math.min(...vals) - 5, hi = Math.max(...vals) + 5;
+  return (
+    <View style={s.gapSmall}>
+      <View style={s.hrGraph}>
+        {cols.map((v, i) => (
+          <View key={i} style={s.barCol}>
+            {v != null && <View style={[s.bar, { height: Math.max(2, ((v - lo) / (hi - lo)) * 96), backgroundColor: ZONE_COLORS[zoneOf(v, hrMax) ?? 2] }]} />}
+          </View>
+        ))}
+      </View>
+      <View style={s.between}>
+        <Text style={s.hint}>시작</Text>
+        <Text style={s.hint}>{Math.round(lo + 5)}-{Math.round(hi - 5)}bpm</Text>
+        <Text style={s.hint}>끝</Text>
+      </View>
+    </View>
   );
 }
 
@@ -198,6 +281,7 @@ const s = StyleSheet.create({
   stat: { width: "50%" },
   big: { color: "#fff", fontSize: 26, fontWeight: "700", fontVariant: ["tabular-nums"] },
   bars: { flexDirection: "row", alignItems: "flex-end", height: 100, gap: 4 },
+  hrGraph: { flexDirection: "row", alignItems: "flex-end", height: 100, gap: 1 },
   barCol: { flex: 1, justifyContent: "flex-end" },
   bar: { backgroundColor: "#30d158", borderRadius: 3 },
   between: { flexDirection: "row", justifyContent: "space-between" },

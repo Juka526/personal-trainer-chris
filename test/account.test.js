@@ -23,6 +23,7 @@ function seedUser(db, id, lastActive) {
   db.s.prepare("INSERT INTO profiles (user_id, sex, birth_year, height_cm, updated_at) VALUES (?, 'male', 2000, 175, 'x')").run(id);
   db.s.prepare("INSERT INTO inquiries (user_id, category, message, created_at) VALUES (?, 'bug', 'm', 'x')").run(id);
   db.s.prepare("INSERT INTO workouts (user_id, external_id, type, start_at, end_at, received_at) VALUES (?, 'w', 'running', 'x', 'x', 'x')").run(id);
+  db.s.prepare("INSERT INTO workout_heart_rate (user_id, external_id, bucket_sec, bpm, received_at) VALUES (?, 'w', 15, '[120]', 'x')").run(id);
   db.s.prepare("INSERT INTO plans (user_id, kind, content, created_at) VALUES (?, 'workout', 'p', 'x')").run(id);
   db.s.prepare("INSERT INTO strength_sets (user_id, date, exercise, weight_kg, reps, sets, created_at) VALUES (?, '2026-01-01', 'b', 60, 10, 3, 'x')").run(id);
   db.s.prepare("INSERT INTO usage_events (user_id, tool_name, created_at) VALUES (?, 'get_profile', 'x')").run(id);
@@ -30,7 +31,7 @@ function seedUser(db, id, lastActive) {
   db.s.prepare("INSERT INTO meal_logs (user_id, date, meal_type, food_name, amount, unit, kcal, source, source_url, created_at) VALUES (?, '2026-01-01', 'lunch', 'm', 100, 'g', 100, 'web', 'https://e.x', 'x')").run(id);
   db.s.prepare("INSERT INTO watch_workouts (user_id, target, date, title, workout, created_at) VALUES (?, 'apple_watch', '2026-01-01', 't', '{}', 'x')").run(id);
 }
-const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans", "strength_sets", "usage_events", "meal_logs", "watch_workouts", "routines"];
+const TABLES = ["consents", "health_daily", "body_measurements", "ingest_tokens", "profiles", "inquiries", "workouts", "plans", "strength_sets", "usage_events", "meal_logs", "watch_workouts", "routines", "workout_heart_rate"];
 const gone = (db, id) => !userRow(db, id) && TABLES.every((t) => count(db, t, id) === 0);
 // usage_events gains a row per tool call (the delete_my_data attempt itself), so >= 1 there.
 const intact = (db, id) => !!userRow(db, id) && TABLES.every((t) => (t === "usage_events" ? count(db, t, id) >= 1 : count(db, t, id) === 1));

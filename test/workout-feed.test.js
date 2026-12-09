@@ -52,7 +52,7 @@ test("this user's workouts in the window, newest first; sets by date; nobody els
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.deepEqual(body.workouts.map((w) => w.id), ["new", "old"]);
-  assert.deepEqual(Object.keys(body.workouts[1]).sort(), ["distance_km", "end_at", "energy_kcal", "id", "source_app", "start_at", "type"]);
+  assert.deepEqual(Object.keys(body.workouts[1]).sort(), ["distance_km", "end_at", "energy_kcal", "hr", "id", "source_app", "start_at", "type"]);
   assert.equal(body.workouts[1].source_app, "Nike Run Club");
   assert.deepEqual(body.sets, [{ date: seoul(1), exercise: "스쿼트", weight_kg: 60, reps: 8, sets: 3 }]);
   const week = await (await get(db, "?days=2")).json();

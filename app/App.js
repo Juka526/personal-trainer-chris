@@ -233,7 +233,7 @@ export default function App() {
       // Only when the token or sync record can't be read (a locked phone, a storage error).
       if (r.skipped) return setStatus("저장된 정보를 읽지 못했습니다. 잠시 뒤 다시 눌러 주세요.");
       setStatus({
-        ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개`,
+        ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개${r.hr ? `, 운동 심박 ${r.hr}개` : ""}`,
         empty: `최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`,
         rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",

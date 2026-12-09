@@ -1,6 +1,7 @@
-import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday, seoulDate, validateHistoryDays } from "./lib/validate.js";
+import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday, seoulDate, validateHistoryDays, validateWorkoutHr } from "./lib/validate.js";
 import { sha256Hex } from "./lib/token.js";
 import { touchActive } from "./lib/account.js";
+import { hrMaxFromBirthYear, hrStats } from "./lib/heart.js";
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
@@ -117,12 +118,54 @@ export async function handleWorkoutHistory(request, env) {
   if (!d.ok) return json({ error: d.error }, 400);
   const since = new Date(Date.now() - d.value * 86400000);
   const workouts = await env.DB.prepare(
-    `SELECT external_id AS id, type, start_at, end_at, distance_km, energy_kcal, source_app FROM workouts
-     WHERE user_id = ? AND start_at >= ? ORDER BY start_at DESC LIMIT ?`,
+    `SELECT w.external_id AS id, w.type, w.start_at, w.end_at, w.distance_km, w.energy_kcal, w.source_app, h.bucket_sec, h.bpm
+     FROM workouts w LEFT JOIN workout_heart_rate h ON h.user_id = w.user_id AND h.external_id = w.external_id
+     WHERE w.user_id = ? AND w.start_at >= ? ORDER BY w.start_at DESC LIMIT ?`,
   ).bind(row.user_id, since.toISOString(), FEED_LIMITS.workouts).all();
+  // #125 stage 2: zones by % of max HR estimated from the profile's birth year; no birth year, no zones.
+  const profile = await env.DB.prepare("SELECT birth_year FROM profiles WHERE user_id = ?").bind(row.user_id).first();
+  const hrMax = hrMaxFromBirthYear(profile?.birth_year ?? null);
   const sets = await env.DB.prepare(
     `SELECT date, exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date >= ?
      ORDER BY date DESC, id LIMIT ?`,
   ).bind(row.user_id, seoulDate(since), FEED_LIMITS.sets).all();
-  return json({ workouts: workouts.results, sets: sets.results });
+  return json({
+    hr_max: hrMax ? { bpm: hrMax, basis: "age" } : null,
+    workouts: workouts.results.map(({ bucket_sec, bpm, ...w }) => ({ ...w, hr: bpm ? hrStats(JSON.parse(bpm), bucket_sec, hrMax) : null })),
+    sets: sets.results,
+  });
+}
+
+// /ingest/workout-hr (#125 stage 2). POST {workouts: [{external_id, bucket_sec, bpm}]}: heart rate during workouts
+// already synced through /ingest/health; ones the server doesn't have (yet) are skipped, and `saved` lists the rest so
+// the app resends only those. GET ?id=: one workout's buckets for the detail graph.
+const UPSERT_HR =
+  `INSERT INTO workout_heart_rate (user_id, external_id, bucket_sec, bpm, received_at)
+   SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workouts WHERE user_id = ? AND external_id = ?)
+   ON CONFLICT (user_id, external_id) DO UPDATE SET bucket_sec = excluded.bucket_sec, bpm = excluded.bpm, received_at = excluded.received_at`;
+export async function handleWorkoutHr(request, env) {
+  if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const row = await authUser(request, env);
+  if (!row) return json({ error: "unauthorized" }, 401);
+  const u = row.user_id;
+  if (request.method === "GET") {
+    const id = new URL(request.url).searchParams.get("id");
+    if (!id) return json({ error: "invalid_id" }, 400);
+    const r = await env.DB.prepare(
+      `SELECT w.external_id AS id, w.start_at, h.bucket_sec, h.bpm FROM workout_heart_rate h
+       JOIN workouts w ON w.user_id = h.user_id AND w.external_id = h.external_id WHERE h.user_id = ? AND h.external_id = ?`,
+    ).bind(u, id).first();
+    if (!r) return json({ error: "not_found" }, 404);
+    return json({ ...r, bpm: JSON.parse(r.bpm) });
+  }
+  const text = await request.text();
+  if (text.length > MAX_INGEST_CHARS) return json({ error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(text); } catch { return json({ error: "invalid_json" }, 400); }
+  const v = validateWorkoutHr(body);
+  if (!v.ok) return json({ error: v.error }, 400);
+  const now = new Date().toISOString();
+  const res = await env.DB.batch(v.value.map((w) =>
+    env.DB.prepare(UPSERT_HR).bind(u, w.external_id, w.bucket_sec, JSON.stringify(w.bpm), now, u, w.external_id)));
+  return json({ ok: true, saved: v.value.filter((_, i) => (res[i].meta?.changes ?? 0) > 0).map((w) => w.external_id) });
 }

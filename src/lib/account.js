@@ -25,6 +25,7 @@ export async function deleteUser(db, oauth, userId) {
   for (const sql of [
     "DELETE FROM body_measurements WHERE user_id = ?",
     "DELETE FROM health_daily WHERE user_id = ?",
+    "DELETE FROM workout_heart_rate WHERE user_id = ?",
     "DELETE FROM workouts WHERE user_id = ?",
     "DELETE FROM plans WHERE user_id = ?",
     "DELETE FROM strength_sets WHERE user_id = ?",

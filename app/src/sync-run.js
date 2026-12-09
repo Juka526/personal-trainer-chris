@@ -7,11 +7,14 @@ import * as SecureStore from "expo-secure-store";
 import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { buildPayload } from "./payload";
-import { readHealth, READ_TYPES } from "./health";
+import { readHealth, readHeartRate, READ_TYPES } from "./health";
+import { bucketize, hrBody, hrToSend, HR_PER_RUN, nextSaved, parseSaved } from "./heart";
 import { ORIGIN } from "./links";
 import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, QUIET_MS, SYNC_DAYS } from "./autosync";
 
 const INGEST_URL = `${ORIGIN}/ingest/health`;
+const HR_URL = `${ORIGIN}/ingest/workout-hr`;
+const HR_KEY = "hr_saved"; // workout ids whose heart rate the server saved (#125), not a secret
 export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged
 export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
 export const TASK = "pt-chris-health-sync";
@@ -33,7 +36,37 @@ export async function loadAuto() {
   const { token, state, locked } = await readStored();
   return { state, on: !locked && autoOn(!!token, state) };
 }
-export const clearState = () => SecureStore.deleteItemAsync(STATE_KEY).catch(() => {});
+export const clearState = () => Promise.all([STATE_KEY, HR_KEY].map((k) => SecureStore.deleteItemAsync(k).catch(() => {})));
+
+// #125 stage 2, after the workouts themselves were accepted: heart rate during the ones the server has none for yet.
+// Best effort: any failure leaves them for the next run and doesn't change the sync result. -> how many were saved.
+async function sendHeartRate(token, workouts, trigger, isCurrent) {
+  const saved = parseSaved(await SecureStore.getItemAsync(HR_KEY));
+  const list = [];
+  for (const w of hrToSend(workouts, saved, HR_PER_RUN[trigger] ?? HR_PER_RUN.observer)) {
+    const samples = await readHeartRate(w.start_at, w.end_at);
+    if (samples === null || !isCurrent()) return 0; // no read access (Android), or given up / token changed
+    const b = bucketize(samples, w.start_at, w.end_at);
+    if (b) list.push({ external_id: w.external_id, ...b });
+  }
+  if (!list.length) return 0;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  try {
+    const r = await fetch(HR_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(hrBody(list)),
+      signal: ctl.signal,
+    });
+    if (!r.ok) return 0;
+    const ids = (await r.json()).saved ?? [];
+    if (isCurrent()) await SecureStore.setItemAsync(HR_KEY, JSON.stringify(nextSaved(saved, ids)));
+    return ids.length;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const listeners = new Set();
 // The screen listens so a background run that finishes while it is open updates the status line.
@@ -71,6 +104,7 @@ async function doRun(trigger, isCurrent) {
         if (r) {
           const j = await r.json().catch(() => ({}));
           result = { code: classify({ status: r.status }), status: r.status, error: j.error, days: j.days, workouts: j.workouts };
+          if (result.code === "ok" && body.workouts && isCurrent()) result.hr = await sendHeartRate(token, body.workouts, trigger, isCurrent).catch(() => 0);
         }
       } finally {
         clearTimeout(timer);

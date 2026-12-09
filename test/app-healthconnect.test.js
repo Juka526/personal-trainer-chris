@@ -12,7 +12,7 @@ const kcal = (n) => ({ inKilocalories: n, inCalories: n * 1000 });
 
 test("permissions: new read types are asked once, even from a user who granted the old ones", () => {
   const oldGrant = ["Steps", "SleepSession", "Weight", "ExerciseSession"].map(g);
-  const NEW = ["Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned", "BackgroundAccessPermission"];
+  const NEW = ["Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned", "HeartRate", "BackgroundAccessPermission"];
   // a user from the first build: grants but nothing recorded -> only the new types
   assert.deepEqual(toRequest(oldGrant, null), NEW);
   // the first build's types they declined then are not offered again
@@ -60,7 +60,7 @@ test("a Galaxy workout with totals passes the server validator", () => {
 // #114: background reads (auto-sync) need Health Connect's extra permission, asked once like any new type.
 test("permissions: background access is asked once from users of earlier builds, and isn't needed to sync", () => {
   const before114 = ["Steps", "SleepSession", "Weight", "ExerciseSession", "Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned"];
-  assert.deepEqual(toRequest(before114.map(g), before114), ["BackgroundAccessPermission"]);
+  assert.deepEqual(toRequest(before114.map(g), before114), ["HeartRate", "BackgroundAccessPermission"]);
   assert.deepEqual(toRequest(before114.map(g), TYPES), []); // declined it: not asked on every sync
   assert.equal(canSync([g("Steps")]), true);
   assert.equal(hasBackground([g("Steps")]), false);
@@ -105,4 +105,11 @@ test("app.json declares exactly the read permissions the app asks for", () => {
   const snake = (t) => t.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase();
   const want = TYPES.map((t) => `android.permission.health.READ_${{ SleepSession: "SLEEP", ExerciseSession: "EXERCISE", BackgroundAccessPermission: "HEALTH_DATA_IN_BACKGROUND" }[t] ?? snake(t)}`);
   assert.deepEqual([...app.expo.android.permissions].sort(), want.sort());
+});
+
+test("#125: users who were offered the earlier types get heart rate offered once", () => {
+  const g = (recordType) => ({ accessType: "read", recordType });
+  const before125 = TYPES.filter((t) => t !== "HeartRate");
+  assert.deepEqual(toRequest(before125.map(g), before125), ["HeartRate"]);
+  assert.deepEqual(toRequest(before125.map(g), TYPES), []); // declined it: not asked on every sync
 });

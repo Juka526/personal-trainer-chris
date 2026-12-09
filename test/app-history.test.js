@@ -2,7 +2,7 @@ process.env.TZ = "Asia/Seoul";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  sessions, weekStart, weekTotals, change, weeklyMinutes, sportSplit, paceTrend, detail, typeLabel, formatPace, formatMinutes,
+  sessions, sessionHr, weekZones, zoneEdges, ZONE_NAMES, graphColumns, zoneOf, weekStart, weekTotals, change, weeklyMinutes, sportSplit, paceTrend, detail, typeLabel, formatPace, formatMinutes,
 } from "../app/src/history.js";
 
 // #125: the app's 기록 screen. Times are local (Asia/Seoul here); the server sends UTC ISO.
@@ -140,4 +140,48 @@ test("labels and formats", () => {
   assert.equal(formatPace(332), "5'32\"/km");
   assert.equal(formatMinutes(65), "1시간 5분");
   assert.equal(formatMinutes(40), "40분");
+});
+
+// #125 stage 2: heart rate per workout comes from the server ({avg, max, zones} or null); a merged session uses the
+// lead's, or the first other record that has one (often the watch app, while the lead is the running app).
+test("sessionHr: the lead's heart rate, else the first merged record with one", () => {
+  const hr = { avg: 150, max: 175, zones: [0, 60, 120, 300, 600, 120] };
+  const [s] = sessions([
+    w("nike", "running", "2026-12-08T07:00+09:00", "2026-12-08T07:30+09:00", { source_app: "Nike Run Club", distance_km: 5, energy_kcal: 300, hr: null }),
+    w("watch", "running", "2026-12-08T07:00+09:00", "2026-12-08T07:29+09:00", { source_app: "Apple Watch", hr }),
+  ]);
+  assert.equal(s.id, "nike");
+  assert.deepEqual(sessionHr(s), { ...hr, id: "watch" });
+  const [alone] = sessions([w("x", "walking", "2026-12-08T09:00+09:00", "2026-12-08T09:30+09:00")]);
+  assert.equal(sessionHr(alone), null);
+});
+
+test("weekZones: this week's seconds per zone across sessions, null when nothing has zones", () => {
+  const now = new Date("2026-12-09T12:00+09:00");
+  const list = sessions([
+    w("a", "running", "2026-12-08T07:00+09:00", "2026-12-08T07:30+09:00", { hr: { avg: 1, max: 1, zones: [0, 60, 60, 0, 0, 0] } }),
+    w("b", "running", "2026-12-09T07:00+09:00", "2026-12-09T07:30+09:00", { hr: { avg: 1, max: 1, zones: [30, 0, 60, 120, 0, 15] } }),
+    w("c", "running", "2026-12-01T07:00+09:00", "2026-12-01T07:30+09:00", { hr: { avg: 1, max: 1, zones: [999, 0, 0, 0, 0, 0] } }), // last week
+  ]);
+  assert.deepEqual(weekZones(list, now), [30, 60, 120, 120, 0, 15]);
+  assert.equal(weekZones(sessions([w("d", "running", "2026-12-08T07:00+09:00", "2026-12-08T07:30+09:00", { hr: { avg: 1, max: 1, zones: null } })]), now), null);
+});
+
+test("zoneEdges: bpm where zones 1..5 start, for the legend", () => {
+  assert.deepEqual(zoneEdges(200), [100, 120, 140, 160, 180]);
+  assert.deepEqual(zoneEdges(187), [94, 112, 131, 150, 168]);
+  assert.equal(ZONE_NAMES.length, 6);
+});
+
+test("graphColumns: at most n columns, each the average of its buckets, null where all are empty", () => {
+  assert.deepEqual(graphColumns([100, 110, null, null, 130], 3), [105, null, 130]);
+  assert.deepEqual(graphColumns([100, 120], 60), [100, 120]);
+  assert.equal(graphColumns(Array(600).fill(150), 60).length, 60);
+});
+
+test("zoneOf: 0 below zone 1, else 1..5; null without a max", () => {
+  assert.equal(zoneOf(99, 200), 0);
+  assert.equal(zoneOf(100, 200), 1);
+  assert.equal(zoneOf(185, 200), 5);
+  assert.equal(zoneOf(150, null), null);
 });

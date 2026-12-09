@@ -88,3 +88,20 @@ export async function readHealth(days, { interactive = true } = {}) {
     })),
   };
 }
+
+// Heart rate during one workout (#125 stage 2) -> [{time, bpm}], or null without read access (nothing to retry yet).
+// In the background Health Connect also needs the background permission; without either, heart rate is skipped.
+export async function readHeartRate(start, end) {
+  if ((await getSdkStatus()) !== SdkAvailabilityStatus.SDK_AVAILABLE) return null;
+  await initialize();
+  const granted = await getGrantedPermissions();
+  if (!hasRead(granted, "HeartRate")) return null;
+  const out = [];
+  let pageToken;
+  do {
+    const r = await readRecords("HeartRate", { timeRangeFilter: { operator: "between", startTime: new Date(start).toISOString(), endTime: new Date(end).toISOString() }, pageToken });
+    for (const rec of r.records) for (const smp of rec.samples ?? []) out.push({ time: smp.time, bpm: smp.beatsPerMinute });
+    pageToken = r.pageToken;
+  } while (pageToken);
+  return out;
+}
