@@ -7,7 +7,7 @@ import { d1 } from "./d1.js";
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
 const ALL = ["mcp:read", "mcp:write"];
 const mcp = async (db, method, params, userId = "u1", scopes = ALL) =>
-  (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId, scopes })).json()).result;
+  (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId, scopes, healthConsent: true })).json()).result;
 const feature = (db, name, args, userId, scopes) => mcp(db, "tools/call", { name: "run_feature", arguments: { name, arguments: args } }, userId, scopes);
 const save = (db, kind, content, userId = "u1") => feature(db, "save_plan", { kind, content }, userId);
 const current = async (db, args = {}, userId = "u1") => JSON.parse((await feature(db, "get_current_plan", args, userId, ["mcp:read"])).content[0].text);

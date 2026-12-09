@@ -18,7 +18,7 @@ const recent = (minutesAgo) => new Date(Date.now() - minutesAgo * 60000).toISOSt
 const run = (over = {}) => ({ external_id: "HK-1", type: "running", start_at: recent(60), end_at: recent(30), distance_km: 5.2, energy_kcal: 320, source_app: "Nike Run Club", ...over });
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
 const history = async (db, userId, args = {}) =>
-  JSON.parse((await (await handleMcp(rpc("tools/call", { name: "run_feature", arguments: { name: "get_workout_history", arguments: args } }), { env: { DB: db }, userId, scopes: ["mcp:read"] })).json()).result.content[0].text);
+  JSON.parse((await (await handleMcp(rpc("tools/call", { name: "run_feature", arguments: { name: "get_workout_history", arguments: args } }), { env: { DB: db }, userId, scopes: ["mcp:read"], healthConsent: true })).json()).result.content[0].text);
 
 test("ingest: workouts only (no daily metrics) are saved", async () => {
   const db = d1();
@@ -133,7 +133,7 @@ test("get_workout_history: days limits the window", async () => {
 });
 
 test("get_workout_history is a read-only feature: in list_features, not in tools/list", async () => {
-  const c = { env: { DB: d1() }, userId: "u1", scopes: ["mcp:read"] };
+  const c = { env: { DB: d1() }, userId: "u1", scopes: ["mcp:read"], healthConsent: true };
   const tools = (await (await handleMcp(rpc("tools/list", {}), c)).json()).result.tools;
   assert.ok(!tools.some((t) => t.name === "get_workout_history"));
   const feats = JSON.parse((await (await handleMcp(rpc("tools/call", { name: "list_features", arguments: {} }), c)).json()).result.content[0].text);

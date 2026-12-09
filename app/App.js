@@ -6,10 +6,11 @@ import { statusLine, SYNC_DAYS } from "./src/autosync";
 import { clearState, disableAuto, enableAuto, loadAuto, onResult, resetRuns, runSync, TOKEN_KEY } from "./src/sync-run";
 import { subscribe } from "./background";
 import { parseToken, tokenHint } from "./src/token";
-import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS, watchRunner } from "./src/watch";
+import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS, watchFailLine, watchRunner } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
 import { LINKS, openLink, ORIGIN } from "./src/links";
 
+const NO_CONSENT_HELP = "건강정보 처리 동의가 필요합니다. Claude에서 pt-chris 커넥터를 다시 연결해 동의한 뒤 다시 눌러 주세요.";
 const TOKEN_HELP = "토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
 // #114: what keeps automatic sync running, per platform.
 const AUTO_HINT = Platform.OS === "ios"
@@ -51,7 +52,7 @@ async function syncWatch(token, isQuiet = () => false) {
     throw e;
   }
   if (r.status === 401) return { line: "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.", transient: true };
-  if (!r.ok) return r.status >= 500 ? null : { line: `워치 운동을 받지 못했습니다(${r.status}).`, transient: true }; // server outages stay quiet
+  if (!r.ok) return r.status >= 500 ? null : { line: watchFailLine(r.status, (await r.json().catch(() => ({}))).error), transient: true }; // server outages stay quiet
   const { workouts = [], cancel = [] } = await r.json();
   if (!workouts.length && !cancel.length) return "";
   if (!(await PtWatch.isSupported())) {
@@ -222,13 +223,13 @@ export default function App() {
       if (gen !== watch.current.gen()) return;
       // 401: the same token would fail the watch check too, so it is skipped rather than showing the steps twice.
       if (r.code === "unauthorized") return setStatus(TOKEN_HELP);
+      // No health consent: the watch check would get the same 403, so only the reconnect notice shows.
+      if (r.code === "no_consent") return setStatus(NO_CONSENT_HELP);
       // Only when the token or sync record can't be read (a locked phone, a storage error).
       if (r.skipped) return setStatus("저장된 정보를 읽지 못했습니다. 잠시 뒤 다시 눌러 주세요.");
       setStatus({
         ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개`,
         empty: `최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`,
-        // 403 health_consent_required: the account signed up before the separate health-data consent.
-        no_consent: "건강정보 처리 동의가 필요합니다. Claude에서 pt-chris 커넥터를 다시 연결해 동의한 뒤 다시 눌러 주세요.",
         rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
       }[r.code] ?? r.message ?? "");

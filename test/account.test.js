@@ -53,7 +53,7 @@ const fakeKv = () => { const m = new Map(); return { m, get: async (k) => m.get(
 
 const rpc = (body) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }) });
 const deleteMyData = async (env, userId, args = { confirm: true }) =>
-  (await (await handleMcp(rpc({ method: "tools/call", params: { name: "delete_my_data", arguments: args } }), { env, userId, scopes: ["mcp:read", "mcp:write"] })).json()).result;
+  (await (await handleMcp(rpc({ method: "tools/call", params: { name: "delete_my_data", arguments: args } }), { env, userId, scopes: ["mcp:read", "mcp:write"], healthConsent: true })).json()).result;
 
 test("migration backfills last_active_at from created_at", () => {
   const s = new DatabaseSync(":memory:");

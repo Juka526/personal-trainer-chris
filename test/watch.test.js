@@ -11,7 +11,7 @@ import { d1 } from "./d1.js";
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
 const ALL = ["mcp:read", "mcp:write"];
 const mcp = async (db, method, params, userId = "u1", scopes = ALL) =>
-  (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId, scopes })).json()).result;
+  (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId, scopes, healthConsent: true })).json()).result;
 const feature = (db, name, args, userId = "u1", scopes = ALL) =>
   mcp(db, "tools/call", { name: "run_feature", arguments: { name, arguments: args } }, userId, scopes);
 const ok = (r) => { assert.equal(r.isError, undefined, r.content[0].text); return JSON.parse(r.content[0].text); };

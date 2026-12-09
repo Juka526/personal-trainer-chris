@@ -305,6 +305,7 @@ export const TOOLS = [
   },
   {
     name: "delete_body_measurement",
+    healthFree: true, // open without the health-data consent (deletion and the ways out never need it)
     scope: "mcp:write",
     description: "Delete ONE body measurement by id (get it from get_body_history). Confirm the date and values with the user before calling. Cannot be undone.",
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 } }, required: ["id"] },
@@ -467,6 +468,7 @@ export const TOOLS = [
   },
   {
     name: "submit_inquiry",
+    healthFree: true, // open without the health-data consent (deletion and the ways out never need it)
     scope: "mcp:write",
     description:
       "Send the user's inquiry, bug report or feature request to the service operator. Call it when the user asks to 문의/신고/건의/report. Write the message in the user's words; do not add their health data unless they asked to include it.",
@@ -1026,6 +1028,7 @@ export const TOOLS = [
   },
   {
     name: "cancel_watch_workout",
+    healthFree: true, // open without the health-data consent (deletion and the ways out never need it)
     scope: "mcp:write",
     description:
       "Cancel ONE workout sent with send_workout_to_watch (id from get_watch_workouts or the send response). Pending, expired or scheduled workouts become canceling: they are no longer sent, and the next time the user opens the PT Chris app on a supported iPhone (iOS 17+ with a paired Apple Watch) it removes them from that watch, or confirms they are not there, and they become canceled. Usually that is the user's one iPhone. A workout that was never scheduled can be confirmed by any supported iPhone; one already scheduled should be handled on the iPhone paired with the Apple Watch the workout was scheduled on (matters only if the user has two iPhones with watches). If the app is opened only on unsupported iPhones, it stays canceling. failed, canceling or canceled workouts are not_cancelable. To change a workout, cancel it and send the corrected one. Confirm the title and date with the user before calling. Cannot be undone.",
@@ -1050,6 +1053,7 @@ export const TOOLS = [
   },
   {
     name: "delete_sets",
+    healthFree: true, // open without the health-data consent (deletion and the ways out never need it)
     scope: "mcp:write",
     description:
       "Delete ALL logged strength sets of ONE exercise on ONE date (the exercise name must match get_set_history exactly). To correct a log, delete then call log_sets again with every set of that exercise for that date. Confirm the date, exercise and the rows that will go with the user before calling. Cannot be undone.",
@@ -1072,6 +1076,7 @@ export const TOOLS = [
   },
   {
     name: "list_features",
+    healthFree: true, // open without the health-data consent (deletion and the ways out never need it)
     scope: "mcp:read",
     description: "List every feature run_feature can run (name, description, inputSchema, scope, readOnly). Also call it when the user asks what pt-chris can do or how to use it: clients with UI show a guide card whose buttons send example requests. " + FEATURE_HINT,
     inputSchema: { type: "object", properties: {} },
@@ -1110,6 +1115,7 @@ export const TOOLS = [
   },
   {
     name: "delete_my_data",
+    healthFree: true, // open without the health-data consent (deletion and the ways out never need it)
     scope: "mcp:write",
     description: "Permanently delete ALL of this user's saved data (measurements, health records, workouts, plans, strength sets, meals, inquiries, usage records, tokens, account) and sign out every connected app. Cannot be undone. Only call after the user clearly asks for it, with confirm=true.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, required: ["confirm"] },

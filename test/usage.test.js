@@ -6,7 +6,7 @@ import { d1 } from "./d1.js";
 // #52: one usage_events row per tools/call, tool name only (no arguments or results).
 const rpc = (body) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }) });
 const call = async (db, userId, name, args = {}, scopes = ["mcp:read", "mcp:write"]) =>
-  (await (await handleMcp(rpc({ method: "tools/call", params: { name, arguments: args } }), { env: { DB: db }, userId, scopes })).json()).result;
+  (await (await handleMcp(rpc({ method: "tools/call", params: { name, arguments: args } }), { env: { DB: db }, userId, scopes, healthConsent: true })).json()).result;
 const events = (db, userId) => db.s.prepare("SELECT * FROM usage_events WHERE user_id = ? ORDER BY id").all(userId);
 
 function setup() {
@@ -51,7 +51,7 @@ test("usage_events: destructive names refused by run_feature are recorded as run
 test("usage_events: unknown tools and non-call methods record nothing", async () => {
   const db = setup();
   await call(db, "u1", "no_such_tool");
-  await handleMcp(rpc({ method: "tools/list" }), { env: { DB: db }, userId: "u1", scopes: ["mcp:read"] });
+  await handleMcp(rpc({ method: "tools/list" }), { env: { DB: db }, userId: "u1", scopes: ["mcp:read"], healthConsent: true });
   assert.equal(events(db, "u1").length, 0);
 });
 
@@ -69,6 +69,6 @@ test("usage_events: a failing insert does not break the tool call", async () => 
 });
 
 test("delete_my_data description lists usage records (review #54)", async () => {
-  const r = await (await handleMcp(rpc({ method: "tools/list" }), { env: { DB: setup() }, userId: "u1", scopes: ["mcp:read"] })).json();
+  const r = await (await handleMcp(rpc({ method: "tools/list" }), { env: { DB: setup() }, userId: "u1", scopes: ["mcp:read"], healthConsent: true })).json();
   assert.match(r.result.tools.find((t) => t.name === "delete_my_data").description, /usage records/);
 });
