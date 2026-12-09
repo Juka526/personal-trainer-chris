@@ -1,13 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { d1 } from "./d1.js";
-import { handleIngest } from "../src/ingest.js";
+import { handleIngest, handleWatchWorkouts, handleWatchAck } from "../src/ingest.js";
 import { sha256Hex } from "../src/lib/token.js";
 import { consentPage, TERMS_VERSION } from "../src/auth/consent-page.js";
 import { recordConsents, hasHealthConsent, grantHealthConsent, grantProps } from "../src/auth/consents.js";
 import { handleMcp } from "../src/mcp/server.js";
 import { INQUIRY_CATEGORIES } from "../src/lib/validate.js";
-import { handleWatchWorkouts, handleWatchAck } from "../src/ingest.js";
 import { classify, decide, statusLine } from "../app/src/autosync.js";
 
 // Review of 13cf930: PIPA art. 23 needs the art. 15(2) notices next to the separate health consent,
@@ -86,10 +85,9 @@ test("/mcp without the health consent: deleting my data, inquiries and the featu
   assert.notEqual((await mcp(db2, "tools/call", { name: "list_features", arguments: {} }, false)).result.isError, true);
 });
 
-test("/mcp with the health consent (or callers that don't say) runs health tools as before", async () => {
+test("/mcp with the health consent runs health tools as before", async () => {
   const db = d1(); user(db);
   assert.notEqual((await mcp(db, "tools/call", { name: "get_profile", arguments: {} }, true)).result.isError, true);
-  assert.notEqual((await mcp(db, "tools/call", { name: "get_profile", arguments: {} })).result.isError, true);
 });
 
 test("/ingest/health refuses health data from an account without the health consent, accepts it after", async () => {
@@ -146,4 +144,43 @@ test("pages: deleting without the health consent is possible, and / says how to 
   assert.match(privacy, /삭제[^.]*동의 없이도/);
   const home = await sitePage(new Request("https://x/")).text();
   assert.match(home, /문제 해결[\s\S]*건강정보 동의가 필요[\s\S]*다시 연결/);
+});
+
+// Review of 3a37fe8 (approved, minors done in a follow-up)
+import { TOOLS } from "../src/mcp/tools.js";
+
+test("without the health consent, every deletion or cancel stays open (the policy says deletion needs no consent)", async () => {
+  const free = TOOLS.filter((t) => t.healthFree).map((t) => t.name).sort();
+  assert.deepEqual(free, ["cancel_watch_workout", "delete_body_measurement", "delete_my_data", "delete_sets", "list_features", "submit_inquiry"]);
+  for (const t of TOOLS) if (t.annotations?.destructiveHint) assert.ok(t.healthFree, `${t.name} deletes, so it must stay open`);
+  const db = d1(); user(db);
+  const r = (await mcp(db, "tools/call", { name: "delete_sets", arguments: { date: "2026-12-01", exercise: "스쿼트" } }, false)).result;
+  assert.doesNotMatch(r.content[0].text, /health_consent_required/);
+});
+
+test("a call refused for the missing consent is not counted as feature use", async () => {
+  const db = d1(); user(db);
+  await mcp(db, "tools/call", { name: "get_profile", arguments: {} }, false);
+  assert.equal(db.s.prepare("SELECT COUNT(*) AS n FROM usage_events").get().n, 0);
+});
+
+test("handleMcp needs healthConsent said outright (a forgotten option must not open the gate)", async () => {
+  const db = d1(); user(db);
+  const r = await (await handleMcp(rpc("tools/call", { name: "get_profile", arguments: {} }), { env: { DB: db }, userId: "u1", scopes: ["mcp:read"] })).json();
+  assert.match(r.result.content[0].text, /health_consent_required/);
+});
+
+test("app: the watch check explains a 403 health_consent_required instead of a bare status", async () => {
+  const { watchFailLine } = await import("../app/src/watch.js");
+  assert.match(watchFailLine(403, "health_consent_required"), /건강정보 동의[\s\S]*다시 연결/);
+  assert.match(watchFailLine(500, undefined), /\(500\)/);
+});
+
+test("pages: '/' and section 9 don't claim 'only' more narrowly than the policy table", async () => {
+  const { sitePage } = await import("../src/site/pages.js");
+  const home = await sitePage(new Request("https://x/")).text();
+  assert.doesNotMatch(home, /기능 사용 기록뿐/);
+  const privacy = await sitePage(new Request("https://x/privacy")).text();
+  assert.doesNotMatch(privacy, /요청한 기록과 계산 결과뿐/);
+  assert.match(privacy, /프로필[^.]*먼저 조회/);
 });

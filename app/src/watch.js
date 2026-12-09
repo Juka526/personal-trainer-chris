@@ -41,6 +41,12 @@ export function toNativePlan(w) {
 }
 
 // Errors that clear up on their own: not acked, so the workout stays pending and is tried again on the next run.
+// The status line for a failed GET of watch workouts (4xx other than 401; 5xx stays quiet in App.js).
+export const watchFailLine = (status, error) =>
+  status === 403 && error === "health_consent_required"
+    ? "워치 운동을 받지 못했습니다: 건강정보 동의가 필요합니다. Claude에서 pt-chris 커넥터를 다시 연결해 동의해 주세요."
+    : `워치 운동을 받지 못했습니다(${status}).`;
+
 export const RETRY_ERRORS = ["watch_full"];
 // Any error text -> a short code the server accepts (it rejects the whole ack for one bad error string).
 export const ERROR_CODE_MAX = 40; // must fit the server's WATCH_ACK_ERROR_MAX (test/app-watch.test.js)

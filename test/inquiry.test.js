@@ -5,7 +5,7 @@ import { d1 } from "./d1.js";
 
 const rpc = (body) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }) });
 const submit = async (db, userId, args, scopes = ["mcp:read", "mcp:write"]) =>
-  (await (await handleMcp(rpc({ method: "tools/call", params: { name: "submit_inquiry", arguments: args } }), { env: { DB: db }, userId, scopes })).json()).result;
+  (await (await handleMcp(rpc({ method: "tools/call", params: { name: "submit_inquiry", arguments: args } }), { env: { DB: db }, userId, scopes, healthConsent: true })).json()).result;
 
 function withUsers(...ids) {
   const db = d1();

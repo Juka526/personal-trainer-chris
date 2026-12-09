@@ -102,7 +102,7 @@ test("signals are ranked by the coach and carry a level; the card gets coach inf
 // --- through MCP ---
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
 const call = async (db, args) => (await (await handleMcp(rpc("tools/call", { name: "get_coaching_status", arguments: args }),
-  { env: { DB: db }, userId: "u1", scopes: ["mcp:read"] })).json()).result;
+  { env: { DB: db }, userId: "u1", scopes: ["mcp:read"], healthConsent: true })).json()).result;
 
 test("get_coaching_status uses the saved goal, takes a coach override, and rejects an unknown coach", async () => {
   const db = d1();

@@ -116,7 +116,7 @@ test("every signal has a Korean message", () => {
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
 const call = async (db, userId) => {
   const r = (await (await handleMcp(rpc("tools/call", { name: "run_feature", arguments: { name: "get_coaching_status", arguments: {} } }),
-    { env: { DB: db }, userId, scopes: ["mcp:read"] })).json()).result;
+    { env: { DB: db }, userId, scopes: ["mcp:read"], healthConsent: true })).json()).result;
   assert.equal(r.isError, undefined, r.content[0].text);
   return JSON.parse(r.content[0].text);
 };
@@ -134,7 +134,7 @@ test("get_coaching_status is read-only and only sees the caller's data", async (
   assert.equal(theirs.load.last_7d_min, 60);
   assert.equal(theirs.recovery.days_since_last_session, 0);
 
-  const list = (await (await handleMcp(rpc("tools/call", { name: "list_features", arguments: {} }), { env: { DB: db }, userId: "u1", scopes: ["mcp:read"] })).json()).result;
+  const list = (await (await handleMcp(rpc("tools/call", { name: "list_features", arguments: {} }), { env: { DB: db }, userId: "u1", scopes: ["mcp:read"], healthConsent: true })).json()).result;
   const f = JSON.parse(list.content[0].text).find((x) => x.name === "get_coaching_status");
   assert.equal(f.readOnly, true);
 });

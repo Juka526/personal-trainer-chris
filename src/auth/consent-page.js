@@ -1,5 +1,5 @@
-export const TERMS_VERSION = "2026-12-10-health-notice"; // bump whenever the consent text changes (test/account.test.js pins it)
 import { esc } from "../lib/html.js";
+export const TERMS_VERSION = "2026-12-10-health-notice"; // bump whenever the consent text changes (test/account.test.js pins it)
 
 // Two required consents, each recorded as its own row (PIPA art. 23: sensitive data needs its own consent).
 export const CONSENT_KINDS = ["service_terms", "sensitive_health"];

@@ -30,7 +30,7 @@ function memDb() {
 }
 const rpc = (method, params) =>
   new Request("https://trainer.example/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-const ctx = (db, userId = "u1", scopes = ["mcp:read", "mcp:write"]) => ({ env: { DB: db }, userId, scopes });
+const ctx = (db, userId = "u1", scopes = ["mcp:read", "mcp:write"]) => ({ env: { DB: db }, userId, scopes, healthConsent: true });
 const call = async (name, args, c) => (await (await handleMcp(rpc("tools/call", { name, arguments: args }), c)).json()).result;
 const link = async (db, userId = "u1") => JSON.parse((await call("link_health", {}, ctx(db, userId))).content[0].text);
 const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);

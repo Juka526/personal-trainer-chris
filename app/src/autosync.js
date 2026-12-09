@@ -150,7 +150,7 @@ const ago = (ms) => {
 const STOPPED = { unauthorized: "토큰이 맞지 않습니다", no_consent: "건강정보 동의가 필요합니다(Claude에서 커넥터 다시 연결)", no_permission: "읽기 권한이 없습니다" };
 const FAILED = { network: "연결 실패", rejected: "서버 거절", error: "오류" };
 
-// 꺼짐: autoOn is false. 멈춤: a 401 or a missing permission (only the user can fix it). 켜짐: with the time since the
+// 꺼짐: autoOn is false. 멈춤: a 401, a 403 health_consent_required or a missing permission (only the user can fix it). 켜짐: with the time since the
 // last success, and the last attempt's failure if there was one (retried on the next trigger). `locked` never shows.
 // failed: turning auto sync on failed (the reason, shown as stopped). A stopped line still says when the last success
 // was. noBackground comes before the last code: the periodic run then fails with no_permission, but the button works,

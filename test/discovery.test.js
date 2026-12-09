@@ -7,7 +7,7 @@ import { TOOLS, featureCatalog, FEATURE_PREFER } from "../src/mcp/tools.js";
 // call list_features. So every feature's name + summary must reach the model in initialize.instructions
 // and in run_feature's description.
 const rpc = (method, params = {}) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-const mcp = async (method, params) => (await (await handleMcp(rpc(method, params), { env: {}, userId: "u1", scopes: ["mcp:read"] })).json()).result;
+const mcp = async (method, params) => (await (await handleMcp(rpc(method, params), { env: {}, userId: "u1", scopes: ["mcp:read"], healthConsent: true })).json()).result;
 const FEATURES = TOOLS.filter((t) => t.expose === "feature");
 
 test("every feature has a short summary", () => {

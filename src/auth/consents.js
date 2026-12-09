@@ -1,6 +1,6 @@
 // Consent records in D1 (reviews of 13cf930, 787b9f2). Writes go through recordConsents. Accounts without the
 // separate health-data consent (signed up on the old consent screen) keep their grant and ingest token, but every
-// health-data path refuses them until they reconnect: /mcp per tool (server.js, HEALTH_FREE_TOOLS stay open, so
+// health-data path refuses them until they reconnect: /mcp per tool (server.js; TOOLS marked healthFree stay open, so
 // deleting one's data never needs that consent first) and the app endpoints in src/ingest.js. A refused request is
 // not activity, so such accounts still age out after 12 months.
 import { consentRows, TERMS_VERSION } from "./consent-page.js";

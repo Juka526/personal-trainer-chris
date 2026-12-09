@@ -16,7 +16,7 @@ import { join } from "node:path";
 // #62: MCP Apps. UI resources linked from tools, structuredContent next to the unchanged text, voice `say` lines.
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
 const ALL = ["mcp:read", "mcp:write"];
-const mcp = async (db, method, params, scopes = ALL) => (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId: "u1", scopes })).json());
+const mcp = async (db, method, params, scopes = ALL) => (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId: "u1", scopes, healthConsent: true })).json());
 const call = async (db, name, args = {}) => (await mcp(db, "tools/call", { name, arguments: args })).result;
 function setup() {
   const db = d1();

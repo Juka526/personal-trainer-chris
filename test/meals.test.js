@@ -10,7 +10,7 @@ const YEAR = new Date().getUTCFullYear();
 const rpc = (method, params) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
 const ALL = ["mcp:read", "mcp:write"];
 const mcp = async (db, method, params, scopes = ALL, userId = "u1") =>
-  (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId, scopes })).json()).result;
+  (await (await handleMcp(rpc(method, params), { env: { DB: db }, userId, scopes, healthConsent: true })).json()).result;
 const call = (db, name, args = {}, scopes, userId) => mcp(db, "tools/call", { name, arguments: args }, scopes, userId);
 const ok = (r) => { assert.equal(r.isError, undefined, r.content[0].text); return JSON.parse(r.content[0].text); };
 const err = (r, re) => { assert.equal(r.isError, true, r.content[0].text); assert.match(r.content[0].text, re); };

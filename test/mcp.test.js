@@ -32,7 +32,7 @@ function fakeDb(rows = []) {
 }
 const rpc = (method, params, id = 1) =>
   new Request("https://x/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) });
-const ctx = (db, scopes = ["mcp:read", "mcp:write"]) => ({ env: { DB: db }, userId: "u1", scopes });
+const ctx = (db, scopes = ["mcp:read", "mcp:write"]) => ({ env: { DB: db }, userId: "u1", scopes, healthConsent: true });
 const call = async (name, args, c) => (await (await handleMcp(rpc("tools/call", { name, arguments: args }), c)).json()).result;
 
 test("initialize and tools/list with honest annotations", async () => {

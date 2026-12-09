@@ -7,7 +7,7 @@ import { d1 } from "./d1.js";
 const YEAR = new Date().getUTCFullYear();
 const rpc = (body) => new Request("https://x/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }) });
 const call = async (db, userId, name, args = {}, scopes = ["mcp:read", "mcp:write"]) =>
-  (await (await handleMcp(rpc({ method: "tools/call", params: { name, arguments: args } }), { env: { DB: db }, userId, scopes })).json()).result;
+  (await (await handleMcp(rpc({ method: "tools/call", params: { name, arguments: args } }), { env: { DB: db }, userId, scopes, healthConsent: true })).json()).result;
 const json = (r) => JSON.parse(r.content[0].text);
 
 function setup() {
