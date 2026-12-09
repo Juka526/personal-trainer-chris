@@ -309,6 +309,14 @@ export const seoulDate = (now = new Date()) => new Date(now.getTime() + 9 * 3600
 // Watch workouts (#64) accept dates from yesterday in Seoul, for users west of Korea; older pending ones are stale.
 export const seoulYesterday = (now = new Date()) => seoulDate(new Date(now.getTime() - 86400000));
 
+// GET /ingest/workouts?days= (#125): the app's 기록 screen reads up to 12 weeks; omitted = all 12.
+export const HISTORY_MAX_DAYS = 84;
+export const validateHistoryDays = (raw) => {
+  if (raw === null) return { ok: true, value: HISTORY_MAX_DAYS };
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return n >= 1 && n <= HISTORY_MAX_DAYS ? { ok: true, value: n } : { ok: false, error: "invalid_days" };
+};
+
 export const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"];
 export const MAX_MEAL_ITEMS = 20;
 export const MEAL_ROWS_PER_DAY = 200;

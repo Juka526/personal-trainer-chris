@@ -1,4 +1,4 @@
-import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday } from "./lib/validate.js";
+import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday, seoulDate, validateHistoryDays } from "./lib/validate.js";
 import { sha256Hex } from "./lib/token.js";
 import { touchActive } from "./lib/account.js";
 
@@ -103,4 +103,26 @@ export async function handleWatchAck(request, env) {
     ...v.value.canceled.map((id) => removed.bind(now, id, u)),
   ]);
   return json({ ok: true, updated: res.reduce((n, r) => n + (r.meta?.changes ?? 0), 0) });
+}
+
+// GET /ingest/workouts?days=N (#125): the app's 기록 screen. This user's synced workouts that started in the last N
+// days (newest first) and the strength sets logged from chat on those dates. Read-only; the app merges overlapping
+// records from different apps itself (app/src/history.js, #56 rule).
+const FEED_LIMITS = { workouts: 500, sets: 1000 };
+export async function handleWorkoutHistory(request, env) {
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  const row = await authUser(request, env);
+  if (!row) return json({ error: "unauthorized" }, 401);
+  const d = validateHistoryDays(new URL(request.url).searchParams.get("days"));
+  if (!d.ok) return json({ error: d.error }, 400);
+  const since = new Date(Date.now() - d.value * 86400000);
+  const workouts = await env.DB.prepare(
+    `SELECT external_id AS id, type, start_at, end_at, distance_km, energy_kcal, source_app FROM workouts
+     WHERE user_id = ? AND start_at >= ? ORDER BY start_at DESC LIMIT ?`,
+  ).bind(row.user_id, since.toISOString(), FEED_LIMITS.workouts).all();
+  const sets = await env.DB.prepare(
+    `SELECT date, exercise, weight_kg, reps, sets FROM strength_sets WHERE user_id = ? AND date >= ?
+     ORDER BY date DESC, id LIMIT ?`,
+  ).bind(row.user_id, seoulDate(since), FEED_LIMITS.sets).all();
+  return json({ workouts: workouts.results, sets: sets.results });
 }
