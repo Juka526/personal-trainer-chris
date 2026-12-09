@@ -1,4 +1,5 @@
-// Server origin and the public pages the app links to. Pure data: shared by App.js and test/app-release.test.js.
+// Server origin, the public pages the app links to, and how a link is opened (Linking is passed in, so this
+// file imports nothing from React Native and test/app-release.test.js can run it).
 // Stores require the privacy policy inside the app (Apple 5.1.1(i)); Health Connect opens the main screen as the
 // permission rationale page, so these links sit on it. The pages themselves are served by the Worker (#61).
 export const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";

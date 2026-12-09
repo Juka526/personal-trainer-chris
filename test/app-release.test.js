@@ -55,7 +55,7 @@ test("App.js uses the shared origin and shows every link (Health Connect opens t
   assert.match(src, /Object\.values\(LINKS\)/);
 });
 
-// Review of 714e294
+// Footer links: reachable, and failures are reported
 test("the screen scrolls, so the footer links stay reachable on small screens and large text", () => {
   const src = readFileSync(new URL("../app/App.js", import.meta.url), "utf8");
   assert.match(src, /<ScrollView[^>]*contentContainerStyle=\{s\.screen\}/);
@@ -85,6 +85,7 @@ test("Health Connect rationale screen: react-native-health-connect >= 4.1.3 adds
   // Its app.plugin.js adds androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE to MainActivity and the
   // ViewPermissionUsageActivity alias (Android 14+), so the main screen with the policy links is the rationale page.
   const pkg = json("../app/package.json");
-  assert.match(pkg.dependencies["react-native-health-connect"], /^\^4\.(1\.([3-9]|\d\d)|[2-9])/);
+  const [maj, min, pat] = pkg.dependencies["react-native-health-connect"].replace(/^[\^~]/, "").split(".").map(Number);
+  assert.ok(maj > 4 || (maj === 4 && (min > 1 || (min === 1 && pat >= 3))), "react-native-health-connect >= 4.1.3");
   assert.ok(app.plugins.includes("react-native-health-connect"));
 });

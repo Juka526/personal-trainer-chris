@@ -1,5 +1,7 @@
 # 개인정보 답안 초안 (App Store 라벨, Play 데이터 보안, 헬스 커넥트 신청서)
 
+범위: 스토어 라벨은 앱 화면에서 보내는 것만이 아니라 **PT Chris 서비스가 계정에 저장하는 것 전부**를 신고한다(앱이 그 서비스의 클라이언트이고, 같은 계정에 연결되기 때문). 목록의 기준은 가입 동의 화면 `src/auth/consent-page.js`의 "저장하는 정보"다. 그 문장이 바뀌면 이 답안도 함께 고친다.
+
 근거 코드: `app/src/payload.js`(보내는 필드), `src/mcp/server.js`(사용 기록), `app/src/health.*.js`(읽는 타입), `src/lib/account.js`(삭제·12개월 비활성 삭제). 앱은 분석·광고·크래시 SDK가 없다. 토큰은 기기 보안 저장소에만 있다.
 
 서버 코드가 새로 무엇을 저장하게 되면 이 답안도 함께 고친다. 사유 문장은 지금 코드가 실제로 하는 일만 적는다. 기능이 생기면(예: 걸음 목표) 문장을 고치고 신고서를 다시 낸다.
@@ -19,15 +21,25 @@
 | 채팅에서 부른 도구 이름과 시각(`usage_events`) | `src/mcp/server.js`, `migrations/0009_usage_events.sql` | 기능 사용량 파악(대화 내용·인자는 저장하지 않음) |
 | 마지막 활동 시각(`users.last_active_at`) | `migrations/0002`, `src/lib/account.js` | 12개월 비활성 계정 자동 삭제 |
 
-위치(GPS 경로), 연락처, 기기 식별자, 광고 ID는 읽지 않는다.
+채팅 커넥터로 저장하는 기록(사용자가 채팅에서 입력·요청한 것, 같은 계정):
+
+| 항목 | 근거 | App Store 분류 | Play 분류 |
+|---|---|---|---|
+| 프로필(성별·출생연도·키), 목표(활동량·감량/유지/증량) | `migrations/0003`, #53 | Health & Fitness → Fitness (성별·출생연도는 제출 전 재확인) | 건강 및 피트니스 → 피트니스 정보 (성별·출생연도는 개인 정보 → 기타 정보인지 제출 전 재확인) |
+| 몸무게·체성분 입력 | `migrations/0001` | Health & Fitness → Health | 건강 및 피트니스 → 건강 정보 |
+| 식사 기록(음식·양·영양 값·출처) | `migrations/0010_meals.sql` | Health & Fitness → Health | 건강 및 피트니스 → 건강 정보 |
+| 근력 세트, 운동·식단 플랜, 루틴, 워치로 보낸 운동 | `0008`, `0006`, `0012`, `0011` | Health & Fitness → Fitness | 건강 및 피트니스 → 피트니스 정보 |
+| 문의 내용 | `migrations/0004_inquiries.sql` | User Content → Customer Support | 앱 활동 → 기타 사용자 생성 콘텐츠 (제출 전 재확인) |
+
+위치(GPS 경로), 연락처, 이메일, 기기 식별자, 광고 ID는 읽거나 저장하지 않는다.
 
 ## App Store Connect: App Privacy
 - Data Used to Track You: 없음
-- Data Linked to You: Health & Fitness → Health, Fitness / Identifiers → User ID(연결 토큰) / Usage Data → Product Interaction(도구 이름·시각, 마지막 활동 시각). 용도: App Functionality(Product Interaction은 Analytics도 체크)
-- 위 표에 없는 항목(연락처, 위치, 이메일 등)은 수집하지 않는다. 로그인은 채팅 커넥터의 Google 로그인이며 이메일은 저장하지 않는다
+- Data Linked to You: Health & Fitness → Health, Fitness / Identifiers → User ID(연결 토큰) / Usage Data → Product Interaction(도구 이름·시각, 마지막 활동 시각) / User Content → Customer Support(문의). 용도: App Functionality(Product Interaction은 Analytics도 체크)
+- 위 세 표의 항목이 전부다. 연락처, 위치, 이메일은 수집하지 않는다(로그인은 채팅 커넥터의 Google 로그인이며 provider와 sub만 저장한다)
 
 ## Play Console: 데이터 보안
-- 수집: 건강 및 피트니스 → 건강 정보, 피트니스 정보 / 개인 식별자 → 사용자 ID(연결 토큰) / 앱 활동 → 앱 상호작용(도구 이름·시각, 마지막 활동 시각). 처리 목적: 앱 기능(앱 상호작용은 분석도)
+- 수집: 건강 및 피트니스 → 건강 정보, 피트니스 정보 / 개인 식별자 → 사용자 ID(연결 토큰) / 앱 활동 → 앱 상호작용(도구 이름·시각, 마지막 활동 시각), 기타 사용자 생성 콘텐츠(문의). 처리 목적: 앱 기능(앱 상호작용은 분석도). 분류가 표에서 "재확인"인 항목은 제출 전에 Play 고객센터 정의로 확정한다
 - 공유: 아니요로 답할 예정, 근거는 두 가지다. (1) Cloudflare는 PT Chris 대신 처리하는 서비스 제공자다. (2) 사용자가 채팅에서 직접 요청할 때만 그 사용자가 연결한 AI(Claude·ChatGPT)로 기록을 돌려준다. Google 양식은 사용자가 직접 시작한 전송을 공유에서 뺀다고 설명하지만, 제출 전에 Play 고객센터의 데이터 보안 "공유" 정의를 다시 읽고 확정한다. 방침(#61)에도 같은 설명을 쓴다
 - 전송 중 암호화: 예(HTTPS)
 - 삭제 요청 방법: 예. 앱 밖 삭제 URL = `/delete` 페이지(#61)
