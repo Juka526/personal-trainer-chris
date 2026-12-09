@@ -1,4 +1,4 @@
-export const TERMS_VERSION = "2026-12-10-consent"; // bump whenever the consent text changes (test/account.test.js pins it)
+export const TERMS_VERSION = "2026-12-10-health-notice"; // bump whenever the consent text changes (test/account.test.js pins it)
 import { esc } from "../lib/html.js";
 
 // Two required consents, each recorded as its own row (PIPA art. 23: sensitive data needs its own consent).
@@ -25,7 +25,8 @@ export function consentPage(details, handle) {
 <input type="hidden" name="handle" value="${esc(handle)}">
 ${scopes}
 <p><label><input type="checkbox" name="terms" value="yes" required> [필수] 만 14세 이상이며, 이용약관과 개인정보처리방침에 동의합니다</label></p>
-<p><label><input type="checkbox" name="health" value="yes" required> [필수] 건강정보(민감정보: 체중·체성분·걸음 수·수면·운동·식사 기록) 처리에 별도로 동의합니다</label></p>
+<p id="health-notice">건강정보(민감정보) 처리 안내. 목적: 기록 저장·조회와 그 기록에 근거한 운동·식단 안내. 항목: 체중·체성분·걸음 수·수면·운동·식사 기록. 보유 기간: 삭제를 요청할 때까지, 또는 마지막 사용 후 12개월. 동의를 거부할 수 있으나, 거부하면 이 서비스를 이용할 수 없습니다.</p>
+<p><label><input type="checkbox" name="health" value="yes" required aria-describedby="health-notice"> [필수] 위 건강정보(민감정보) 처리에 별도로 동의합니다</label></p>
 <p><button name="decision" value="approve">Google로 계속</button> <button name="decision" value="deny" formnovalidate>취소</button></p>
 </form>`;
 }

@@ -3,7 +3,8 @@ import { handleIngest, handleWatchWorkouts, handleWatchAck } from "./ingest.js";
 import { googleAuthorizeUrl, exchangeGoogleCode } from "./auth/google.js";
 import { upsertUser } from "./auth/users.js";
 import { handleMcp } from "./mcp/server.js";
-import { consentAccepted, consentPage, consentRows } from "./auth/consent-page.js";
+import { consentAccepted, consentPage } from "./auth/consent-page.js";
+import { recordConsents, grantProps, mcpConsentGate } from "./auth/consents.js";
 import { touchActive, runRetention } from "./lib/account.js";
 import { sitePage } from "./site/pages.js";
 
@@ -13,7 +14,9 @@ const s256 = async (v) => b64url(await crypto.subtle.digest("SHA-256", new TextE
 const html = (headers, body, status = 200) => { headers.set("content-type", "text/html; charset=utf-8"); return new Response(body, { status, headers }); };
 
 const apiHandler = {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
+    const blocked = await mcpConsentGate(env.DB, ctx.props); // no health-data consent yet: sign in again
+    if (blocked) return blocked;
     ctx.waitUntil(touchActive(env.DB, ctx.props.userId));
     return handleMcp(request, { env, userId: ctx.props.userId, scopes: ctx.auth?.scope ?? [] });
   },
@@ -59,10 +62,9 @@ const defaultHandler = {
       }
       const { sub } = await exchangeGoogleCode({ code: url.searchParams.get("code"), verifier: data.verifier, redirectUri, env });
       const userId = await upsertUser(env.DB, "google", sub);
-      const insert = env.DB.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, ?, ?, ?)");
-      await env.DB.batch(consentRows(userId, new Date().toISOString()).map((r) => insert.bind(r.user_id, r.kind, r.version, r.given_at)));
+      await recordConsents(env.DB, userId, new Date().toISOString());
       const { redirectTo } = await oauth.completeAuthorization({
-        request: original, userId, metadata: {}, scope: original.scope, props: { userId },
+        request: original, userId, metadata: {}, scope: original.scope, props: grantProps(userId),
       });
       headers.set("Location", redirectTo);
       return new Response(null, { status: 302, headers });

@@ -5,7 +5,7 @@
 import { SITE } from "./operator.js";
 import { esc } from "../lib/html.js";
 
-const pending = (v) => (v ? esc(v) : "지정 예정");
+const orPending = (v) => (v ? esc(v) : "지정 예정");
 const mail = (v) => (v ? `<a href="mailto:${esc(v)}">${esc(v)}</a>` : "지정 예정");
 
 const CSS = `:root{color-scheme:light dark;--fg:#1c1c1e;--muted:#6e6e73;--bg:#fff;--line:#e5e5ea;--accent:#0a7d3b}
@@ -21,19 +21,19 @@ footer{border-top:1px solid var(--line);margin-top:48px;padding-top:16px;padding
 footer nav a{margin-right:14px}section[lang=en]{border-top:1px solid var(--line);margin-top:40px}`;
 
 function layout(title, body) {
-  const t = title ? `${esc(title)} | ${pending(SITE.service)}` : esc(SITE.service);
+  const t = title ? `${esc(title)} | ${orPending(SITE.service)}` : esc(SITE.service);
   return `<!doctype html>
 <html lang="ko">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${t}</title>
 <style>${CSS}</style>
-<header><a href="/">${pending(SITE.service)}</a></header>
+<header><a href="/">${orPending(SITE.service)}</a></header>
 <main>
 ${body}
 </main>
 <footer>
 <nav><a href="/">서비스 소개</a><a href="/privacy">개인정보처리방침</a><a href="/terms">이용약관</a><a href="/delete">데이터 삭제</a><a href="/contact">문의</a></nav>
-<p class="muted">서비스: ${pending(SITE.service)} · 운영: ${pending(SITE.operator)}</p>
+<p class="muted">서비스: ${orPending(SITE.service)} · 운영: ${orPending(SITE.operator)}</p>
 </footer>
 </html>`;
 }
@@ -52,10 +52,10 @@ const STORED = [
 
 const PAGES = {
   "/": () => layout("", `<h1>채팅에서 쓰는 개인 트레이너</h1>
-<p>${pending(SITE.service)}는 Claude와 ChatGPT 채팅에 연결해 쓰는 개인 트레이너 커넥터입니다. 운동·식단·체중 기록을 저장하고, 내 실제 기록을 바탕으로 답합니다. 한국 음식은 식품의약품안전처 영양 DB로 계산합니다.</p>
+<p>${orPending(SITE.service)}는 Claude 채팅에 연결해 쓰는 개인 트레이너 커넥터입니다(ChatGPT 연결은 아직 확인 중입니다). 운동·식단·체중 기록을 저장하고, 내 실제 기록을 바탕으로 답합니다. 한국 음식은 식품의약품안전처 영양 DB로 계산합니다.</p>
 <h2>연결 방법</h2>
 <ol>
-<li>Claude 또는 ChatGPT의 커넥터(앱) 설정에서 사용자 지정 커넥터를 추가하고, 서버 주소에 이 사이트 주소 뒤에 <code>/mcp</code>를 붙여 넣습니다.</li>
+<li>Claude의 커넥터 설정에서 사용자 지정 커넥터를 추가하고, 서버 주소에 이 사이트 주소 뒤에 <code>/mcp</code>를 붙여 넣습니다.</li>
 <li>Google로 로그인하고, 저장하는 정보에 동의합니다.</li>
 <li>채팅에서 바로 물어보세요.</li>
 </ol>
@@ -75,12 +75,12 @@ const PAGES = {
 <li>채팅에서 "내 데이터 삭제해줘"로 언제든 전부 지울 수 있습니다. <a href="/delete">삭제 방법</a></li>
 <li>마지막 사용 후 12개월이 지나면 계정과 기록이 자동으로 삭제됩니다.</li>
 </ul>
-<p class="muted">${pending(SITE.service)}는 의료 기기가 아니며, 의료 조언·진단·치료를 제공하지 않습니다. 만 14세 이상만 이용할 수 있습니다.</p>
+<p class="muted">${orPending(SITE.service)}는 의료 기기가 아니며, 의료 조언·진단·치료를 제공하지 않습니다. 만 14세 이상만 이용할 수 있습니다.</p>
 <section lang="en"><h2>In English</h2>
-<p>${pending(SITE.service)} is a personal-trainer connector for Claude and ChatGPT. Add a custom connector with this site's address followed by <code>/mcp</code>, sign in with Google, and ask about your workouts, meals and weight. It stores only what you ask it to record, never the conversation itself, and you can delete everything by asking "delete my data". Not medical advice. Ages 14 and over.</p></section>`),
+<p>${orPending(SITE.service)} is a personal-trainer connector for Claude chats (ChatGPT is still being tested). Add a custom connector with this site's address followed by <code>/mcp</code>, sign in with Google, and ask about your workouts, meals and weight. It stores only what you ask it to record, never the conversation itself, and you can delete everything by asking "delete my data". Not medical advice. Ages 14 and over.</p></section>`),
 
   "/privacy": () => layout("개인정보처리방침", `<h1>개인정보처리방침</h1>
-<p>${pending(SITE.operator)}(이하 "운영자")는 ${pending(SITE.service)} 서비스(이하 "서비스")를 운영하며, 「개인정보 보호법」 제30조에 따라 이용자의 개인정보를 어떻게 처리하는지 알립니다.</p>
+<p>${orPending(SITE.operator)}(이하 "운영자")는 ${orPending(SITE.service)} 서비스(이하 "서비스")를 운영하며, 「개인정보 보호법」 제30조에 따라 이용자의 개인정보를 어떻게 처리하는지 알립니다.</p>
 
 <h2>1. 개인정보의 처리 목적</h2>
 <ul>
@@ -97,7 +97,7 @@ ${STORED.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).
 <p>이메일, 이름, 전화번호, 위치(GPS 경로), 연락처, 광고 식별자는 수집하지 않습니다. <strong>대화 원문은 저장하지 않습니다.</strong> 위 표의 항목만 저장합니다. Claude·ChatGPT의 메모리나 대화 기록을 조회하지 않습니다.</p>
 
 <h2>3. 민감정보(건강정보)의 처리</h2>
-<p>체중·체성분, 걸음 수, 수면, 운동, 식사 기록은 「개인정보 보호법」 제23조의 건강에 관한 정보(민감정보)에 해당할 수 있습니다. 가입 화면에서 건강정보 처리에 대한 동의는 이용약관·개인정보처리방침 동의와 별도의 체크박스로 받고, 두 동의를 각각 항목·약관 버전·시각과 함께 기록합니다. 건강정보 처리에 동의하지 않으면 서비스를 이용할 수 없습니다(기록 저장이 서비스의 핵심 기능입니다).</p>
+<p>체중·체성분, 걸음 수, 수면, 운동, 식사 기록은 「개인정보 보호법」 제23조의 건강에 관한 정보(민감정보)에 해당할 수 있습니다. 가입 화면에서 건강정보 처리에 대한 동의는 이용약관·개인정보처리방침 동의와 별도의 체크박스로 받고, 두 동의를 각각 항목·약관 버전·시각과 함께 기록합니다. 이 별도 동의 기록이 없는 계정(예전 동의 화면으로 가입한 계정 포함)은 커넥터를 다시 연결해 동의하기 전까지 건강정보를 보내거나 조회할 수 없습니다. 건강정보 처리에 동의하지 않으면 서비스를 이용할 수 없습니다(기록 저장이 서비스의 핵심 기능입니다).</p>
 
 <h2>4. 보유·이용 기간</h2>
 <ul>
@@ -157,7 +157,7 @@ ${STORED.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).
 <p>서비스와 이 사이트는 광고·분석용 쿠키를 쓰지 않습니다. 커넥터 연결(로그인·동의) 중에만 짧은 수명의 보안 쿠키(<code>__Host-oauth-…</code>)를 써서 요청 위조를 막고, 연결이 끝나면 쓰지 않습니다. 브라우저에서 쿠키를 거부하면 로그인할 수 없습니다.</p>
 
 <h2>14. 개인정보 보호책임자</h2>
-<table><tr><th>개인정보 보호책임자</th><td>${pending(SITE.privacyOfficer)}</td></tr>
+<table><tr><th>개인정보 보호책임자</th><td>${orPending(SITE.privacyOfficer)}</td></tr>
 <tr><th>연락처</th><td>${mail(SITE.email)}</td></tr></table>
 
 <h2>15. 권익침해 구제 방법</h2>
@@ -169,14 +169,14 @@ ${STORED.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).
 </ul>
 
 <h2>16. 시행일과 변경</h2>
-<p>이 방침은 ${pending(SITE.effectiveDate)}부터 시행합니다. 내용이 바뀌면 시행 7일 전부터 이 페이지에 알립니다.</p>
+<p>이 방침은 ${orPending(SITE.effectiveDate)}부터 시행합니다. 내용이 바뀌면 시행 7일 전부터 이 페이지에 알립니다.</p>
 
 <section lang="en"><h2>Summary in English</h2>
-<p>Operator: ${pending(SITE.operator)}. We store only what you ask the service to record (profile, weight, steps, sleep, workouts, meals, strength sets, plans, routines, workouts sent to your watch, inquiries), a Google sign-in ID (no email), and which features you used. We never store your conversation text, never use your data for ads or AI training, and do not sell or share it. When you ask in chat, the records you asked for are returned to the AI service you connected (Claude or ChatGPT). Data is hosted by Cloudflare (USA and its data centers). Health data is processed only with a separate consent checkbox at sign-up, recorded with its version and time. Delete everything anytime by asking "delete my data"; accounts unused for 12 months are deleted automatically; database backups roll over within 30 days. Ages 14+ only. Privacy officer: ${pending(SITE.privacyOfficer)} (${mail(SITE.email)}). Korean residents may also contact the Personal Information Dispute Mediation Committee (1833-6972) or the KISA privacy center (118).</p></section>`),
+<p>Operator: ${orPending(SITE.operator)}. We store only what you ask the service to record (profile, weight, steps, sleep, workouts, meals, strength sets, plans, routines, workouts sent to your watch, inquiries), a Google sign-in ID (no email), and which features you used. We never store your conversation text, never use your data for ads or AI training, and do not sell it or give it to third parties, except as follows. When you ask in chat, the records you asked for are returned to the AI service you connected (Claude or ChatGPT). Data is hosted by Cloudflare (USA and its data centers). Health data is processed only with a separate consent checkbox at sign-up, recorded with its version and time; accounts without that consent must reconnect and give it before health data is sent or read. Delete everything anytime by asking "delete my data"; accounts unused for 12 months are deleted automatically; database backups roll over within 30 days. Ages 14+ only. Privacy officer: ${orPending(SITE.privacyOfficer)} (${mail(SITE.email)}). Korean residents may also contact the Personal Information Dispute Mediation Committee (1833-6972) or the KISA privacy center (118).</p></section>`),
 
   "/terms": () => layout("이용약관", `<h1>이용약관</h1>
 <h2>1. 서비스</h2>
-<p>${pending(SITE.service)}(운영: ${pending(SITE.operator)})는 Claude·ChatGPT 채팅에 연결해 운동·식단·체중 기록을 저장하고 조회하는 개인 트레이너 커넥터와, 건강 앱 기록을 보내는 동기화 앱을 제공합니다.</p>
+<p>${orPending(SITE.service)}(운영: ${orPending(SITE.operator)})는 Claude 등 AI 채팅에 연결해 운동·식단·체중 기록을 저장하고 조회하는 개인 트레이너 커넥터와, 건강 앱 기록을 보내는 동기화 앱을 제공합니다.</p>
 <h2>2. 이용 자격</h2>
 <p>만 14세 이상만 이용할 수 있습니다. 가입 화면에서 만 14세 이상임과 이 약관에 동의함을 체크해야 가입됩니다.</p>
 <h2>3. 의료 조언이 아님</h2>
@@ -193,16 +193,16 @@ ${STORED.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).
 <p>약관이 바뀌면 시행 7일 전부터 이 페이지에 알립니다(이용자에게 불리한 변경은 30일 전). 바뀐 약관에 동의하지 않으면 탈퇴할 수 있습니다.</p>
 <h2>9. 준거법</h2>
 <p>이 약관은 대한민국 법을 따릅니다.</p>
-<p class="muted">시행일: ${pending(SITE.effectiveDate)}</p>
+<p class="muted">시행일: ${orPending(SITE.effectiveDate)}</p>
 <section lang="en"><h2>Summary in English</h2>
-<p>${pending(SITE.service)} is free for members and is not medical advice. Ages 14+ only. Nothing is sold inside the chat. You can delete your data at any time. Governed by the laws of the Republic of Korea.</p></section>`),
+<p>${orPending(SITE.service)} is free for members and is not medical advice. Ages 14+ only. Nothing is sold inside the chat. You can delete your data at any time. Governed by the laws of the Republic of Korea.</p></section>`),
 
   "/delete": () => layout("데이터 삭제", `<h1>데이터 삭제 방법</h1>
 <h2>계정과 모든 기록 삭제</h2>
 <ol>
-<li>${pending(SITE.service)}를 연결한 Claude 또는 ChatGPT 채팅에서 <strong>"내 데이터 삭제해줘"</strong>라고 말합니다(도구 <code>delete_my_data</code>).</li>
+<li>${orPending(SITE.service)}를 연결한 Claude 또는 ChatGPT 채팅에서 <strong>"내 데이터 삭제해줘"</strong>라고 말합니다(도구 <code>delete_my_data</code>).</li>
 <li>확인을 거쳐 계정과 모든 기록(프로필, 체중·걸음·수면·운동, 식사, 세트, 플랜, 루틴, 워치 운동, 문의, 사용 기록, 동의 기록)이 즉시 삭제되고, 커넥터 연결 권한과 건강 앱 연결 토큰도 폐기됩니다.</li>
-<li>채팅의 커넥터 설정에서 ${pending(SITE.service)} 연결을 해제합니다.</li>
+<li>채팅의 커넥터 설정에서 ${orPending(SITE.service)} 연결을 해제합니다.</li>
 </ol>
 <p>채팅을 쓸 수 없다면 <a href="/contact">문의</a>로 요청하세요. 운영자는 이메일을 저장하지 않아 이메일만으로는 계정을 찾을 수 없습니다. 연결된 채팅에서 받은 문의 접수 번호를 함께 보내 주시면 확인 뒤 10일 이내에 삭제합니다.</p>
 <h2>일부 기록만 삭제</h2>
@@ -215,21 +215,21 @@ ${STORED.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`).
 <li>삭제한 기록은 데이터베이스 복구용 기록에 최대 30일 남았다가 자동으로 덮어쓰기됩니다. 그동안에도 서비스에서 조회되지 않습니다.</li>
 </ul>
 <section lang="en"><h2>In English</h2>
-<p>To delete your account and all data, say "delete my data" in the Claude or ChatGPT chat connected to ${pending(SITE.service)} (tool <code>delete_my_data</code>), then remove the connector. Deletion is immediate; backups roll over within 30 days. Accounts unused for 12 months are deleted automatically. If you cannot use the chat, contact us.</p></section>`),
+<p>To delete your account and all data, say "delete my data" in the Claude or ChatGPT chat connected to ${orPending(SITE.service)} (tool <code>delete_my_data</code>), then remove the connector. Deletion is immediate; backups roll over within 30 days. Accounts unused for 12 months are deleted automatically. If you cannot use the chat, contact us.</p></section>`),
 
   "/contact": () => layout("문의", `<h1>문의</h1>
 <h2>채팅에서 문의</h2>
-<p>${pending(SITE.service)}를 연결한 채팅에서 "문의 등록해줘"라고 말하면 접수 번호를 받습니다.</p>
+<p>${orPending(SITE.service)}를 연결한 채팅에서 "문의 등록해줘"라고 말하면 접수 번호를 받습니다.</p>
 <h2>운영자</h2>
 <table>
-<tr><th>서비스</th><td>${pending(SITE.service)}</td></tr>
-<tr><th>운영</th><td>${pending(SITE.operator)}</td></tr>
-<tr><th>개인정보 보호책임자</th><td>${pending(SITE.privacyOfficer)}</td></tr>
+<tr><th>서비스</th><td>${orPending(SITE.service)}</td></tr>
+<tr><th>운영</th><td>${orPending(SITE.operator)}</td></tr>
+<tr><th>개인정보 보호책임자</th><td>${orPending(SITE.privacyOfficer)}</td></tr>
 <tr><th>이메일</th><td>${mail(SITE.email)}</td></tr>
 </table>
 <p>개인정보 열람·정정·삭제 요청, 계산 결과에 대한 이의 제기도 같은 곳으로 보내 주세요.</p>
 <section lang="en"><h2>In English</h2>
-<p>Ask "submit an inquiry" in the connected chat, or email us${SITE.email ? ` at ${mail(SITE.email)}` : ""}. Operator: ${pending(SITE.operator)}.</p></section>`),
+<p>Ask "submit an inquiry" in the connected chat, or email us${SITE.email ? ` at ${mail(SITE.email)}` : ""}. Operator: ${orPending(SITE.operator)}.</p></section>`),
 };
 
 export const SITE_PATHS = Object.keys(PAGES);

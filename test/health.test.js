@@ -13,7 +13,7 @@ function memDb() {
     batch: async (stmts) => { for (const st of stmts) await st.run(); },
     prepare(sql) {
       return { bind: (...a) => ({
-        first: async () => tokens.find((t) => t.token_hash === a[0] && !t.revoked_at) ?? null,
+        first: async () => { const t = tokens.find((x) => x.token_hash === a[0] && !x.revoked_at); return t ? { ...t, health_ok: 1 } : null; }, // every account here gave the health consent
         all: async () => ({ results: health.filter((h) => h.user_id === a[0] && h.date >= a[1]).sort((x, y) => x.date.localeCompare(y.date))
           .map(({ user_id, ...rest }) => rest) }),
         run: async () => {

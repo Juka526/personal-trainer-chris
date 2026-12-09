@@ -1,6 +1,7 @@
 import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday } from "./lib/validate.js";
 import { sha256Hex } from "./lib/token.js";
 import { touchActive } from "./lib/account.js";
+import { HEALTH_CONSENT_SQL } from "./auth/consents.js";
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
@@ -23,12 +24,14 @@ const UPSERT_WORKOUT =
      distance_km = COALESCE(excluded.distance_km, distance_km), energy_kcal = COALESCE(excluded.energy_kcal, energy_kcal),
      source_app = excluded.source_app, received_at = excluded.received_at`;
 
-// The ingest token (Authorization: Bearer) -> {user_id}, or null. Counts as activity for retention.
+// The ingest token (Authorization: Bearer) -> {user_id, health_ok}, or null. Counts as activity for retention.
+// health_ok: the account gave the separate health-data consent (accounts from before it have to reconnect first).
 async function authUser(request, env) {
   const token = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return null;
   const row = await env.DB.prepare(
-    "SELECT user_id FROM ingest_tokens WHERE token_hash = ? AND revoked_at IS NULL",
+    `SELECT t.user_id, EXISTS (${HEALTH_CONSENT_SQL.replace("?", "t.user_id")}) AS health_ok
+     FROM ingest_tokens t WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
   ).bind(await sha256Hex(token)).first();
   if (row) await touchActive(env.DB, row.user_id);
   return row;
@@ -39,6 +42,7 @@ export async function handleIngest(request, env) {
 
   const row = await authUser(request, env);
   if (!row) return json({ error: "unauthorized" }, 401);
+  if (!row.health_ok) return json({ error: "health_consent_required" }, 403);
 
   const text = await request.text();
   if (text.length > MAX_INGEST_CHARS) return json({ error: "payload_too_large" }, 413);
