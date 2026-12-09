@@ -6,5 +6,5 @@ export const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
 export const LINKS = {
   privacy: { label: "개인정보처리방침", url: `${ORIGIN}/privacy` },
   terms: { label: "이용약관", url: `${ORIGIN}/terms` },
-  delete: { label: "데이터 삭제 방법", url: `${ORIGIN}/delete` },
+  dataDeletion: { label: "데이터 삭제 방법", url: `${ORIGIN}/delete` },
 };

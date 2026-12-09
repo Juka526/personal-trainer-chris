@@ -40,9 +40,9 @@ test("the app only reads health data (store privacy answers say read-only)", () 
 
 test("app links: privacy policy and data deletion pages on the server origin (Apple 5.1.1(i), Play HC declaration)", () => {
   assert.equal(ORIGIN, "https://personal-trainer-chris.capomatic.workers.dev");
-  assert.deepEqual(Object.keys(LINKS).sort(), ["delete", "privacy", "terms"]);
+  assert.deepEqual(Object.keys(LINKS).sort(), ["dataDeletion", "privacy", "terms"]);
   assert.equal(LINKS.privacy.url, `${ORIGIN}/privacy`);
-  assert.equal(LINKS.delete.url, `${ORIGIN}/delete`);
+  assert.equal(LINKS.dataDeletion.url, `${ORIGIN}/delete`);
   assert.equal(LINKS.terms.url, `${ORIGIN}/terms`);
   for (const l of Object.values(LINKS)) assert.ok(l.label.length > 0);
 });
@@ -52,4 +52,29 @@ test("App.js uses the shared origin and shows every link (Health Connect opens t
   assert.doesNotMatch(src, /https:\/\/personal-trainer-chris/); // one origin, from links.js
   assert.match(src, /from "\.\/src\/links"/);
   assert.match(src, /Object\.values\(LINKS\)/);
+});
+
+// Review of 714e294
+test("the screen scrolls, so the footer links stay reachable on small screens and large text", () => {
+  const src = readFileSync(new URL("../app/App.js", import.meta.url), "utf8");
+  assert.match(src, /<ScrollView[^>]*contentContainerStyle=\{s\.screen\}/);
+  assert.match(src, /screen: \{ flexGrow: 1,/);
+});
+
+test("a link that fails to open says so instead of an unhandled rejection", () => {
+  const src = readFileSync(new URL("../app/App.js", import.meta.url), "utf8");
+  assert.match(src, /Linking\.openURL\(l\.url\)\.catch\(/);
+});
+
+test("the footer claims only what the code guarantees (no 'AI training' promise before the #61 policy)", () => {
+  const src = readFileSync(new URL("../app/App.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /AI 학습/);
+});
+
+test("Health Connect rationale screen: react-native-health-connect >= 4.1.3 adds the intent filter to the main activity", () => {
+  // Its app.plugin.js adds androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE to MainActivity and the
+  // ViewPermissionUsageActivity alias (Android 14+), so the main screen with the policy links is the rationale page.
+  const pkg = json("../app/package.json");
+  assert.match(pkg.dependencies["react-native-health-connect"], /^\^4\.(1\.([3-9]|\d\d)|[2-9])/);
+  assert.ok(app.plugins.includes("react-native-health-connect"));
 });

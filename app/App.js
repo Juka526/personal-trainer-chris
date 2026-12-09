@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AppState, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { SOURCE_HINT } from "./src/health";
 import { statusLine, SYNC_DAYS } from "./src/autosync";
@@ -244,7 +244,8 @@ export default function App() {
   };
 
   return (
-    <View style={s.screen}>
+    // Scrolls so the policy links below stay reachable on small screens and with large text (Apple 5.1.1(i)).
+    <ScrollView style={s.root} contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
       <Text style={s.title}>PT Chris</Text>
       {hint === "" && (
         <View style={s.card}>
@@ -270,17 +271,20 @@ export default function App() {
       {!!status && <Text style={s.status}>{status}</Text>}
       {!!watchStatus && <Text style={s.status}>{watchStatus}</Text>}
       <View style={s.footer}>
-        <Text style={s.hint}>건강 데이터는 이 앱이 읽기만 하고, 연결한 계정의 PT Chris 서버에만 보냅니다. 광고나 AI 학습에 쓰지 않습니다.</Text>
+        <Text style={s.hint}>건강 데이터는 이 앱이 읽기만 하고, 연결한 내 PT Chris 계정으로만 보냅니다.</Text>
         {Object.values(LINKS).map((l) => (
-          <Pressable key={l.url} onPress={() => Linking.openURL(l.url)}><Text style={s.footerLink}>{l.label}</Text></Pressable>
+          <Pressable key={l.url} onPress={() => Linking.openURL(l.url).catch(() => setStatus(`${l.label} 페이지를 열지 못했습니다. 브라우저에서 ${l.url} 을 열어 주세요.`))}>
+            <Text style={s.footerLink}>{l.label}</Text>
+          </Pressable>
         ))}
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#000", padding: 20, paddingTop: 60 },
+  root: { flex: 1, backgroundColor: "#000" },
+  screen: { flexGrow: 1, padding: 20, paddingTop: 60 },
   title: { color: "#fff", fontSize: 34, fontWeight: "700", marginBottom: 24 },
   card: { backgroundColor: "#1c1c1e", borderRadius: 16, padding: 16, gap: 12 },
   label: { color: "#fff", fontSize: 17, fontWeight: "600" },
@@ -291,6 +295,6 @@ const s = StyleSheet.create({
   buttonText: { color: "#000", fontSize: 17, fontWeight: "600" },
   link: { color: "#ff453a", fontSize: 15, textAlign: "center" },
   status: { color: "#fff", fontSize: 15, marginTop: 20 },
-  footer: { marginTop: "auto", gap: 8, paddingBottom: 24 },
+  footer: { marginTop: "auto", paddingTop: 24, gap: 8, paddingBottom: 24 },
   footerLink: { color: "#0a84ff", fontSize: 15 },
 });
