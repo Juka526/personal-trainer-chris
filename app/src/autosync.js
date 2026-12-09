@@ -20,10 +20,8 @@ export const autoOn = (hasToken, state) => !!hasToken && Number.isFinite(state.l
 // Whether a trigger runs now: {action: "run"} or {action: "skip", reason}. Reasons: "locked" (the token or state
 // couldn't be read: a locked iPhone), "no_token", "off" (never succeeded), "unauthorized" (stopped after a 401
 // until the user fixes the token), "recent" (periodic task, last success < 10 min ago; a success stamped in the
-// future, from a clock since set back, doesn't count), "just_synced" (an observer fire before quietUntil: turning on
-// background delivery re-registers HealthKit's observers, which fire once at once, right after the button sent the
-// same 7 days).
-export function decide({ trigger, hasToken, state, now, locked = false, quietUntil = 0 }) {
+// future, from a clock since set back, doesn't count).
+export function decide({ trigger, hasToken, state, now, locked = false }) {
   if (locked) return { action: "skip", reason: "locked" };
   if (trigger === "manual") return { action: "run" };
   if (!hasToken) return { action: "skip", reason: "no_token" };
@@ -31,9 +29,13 @@ export function decide({ trigger, hasToken, state, now, locked = false, quietUnt
   if (state.lastCode === "unauthorized") return { action: "skip", reason: "unauthorized" };
   const sinceOk = now - state.lastOkAt;
   if (trigger === "periodic" && sinceOk >= 0 && sinceOk < PERIODIC_GAP_MS) return { action: "skip", reason: "recent" };
-  if (trigger === "observer" && now < quietUntil) return { action: "skip", reason: "just_synced" };
   return { action: "run" };
 }
+
+// Turning on background delivery re-registers HealthKit's observers, which fire once at once, right after the button
+// sent the same 7 days. Checked when the fire ARRIVES (runSync, before the runner), not when its run starts: an
+// observer queued during the button's run stands for a sample saved meanwhile and must still run.
+export const isQuiet = (trigger, now, quietUntil) => trigger === "observer" && now < quietUntil;
 
 // One run at a time (like watchRunner in watch.js). During a run: "observer" queues one more automatic run (samples
 // saved meanwhile may have missed its read), "manual" queues its own interactive run (it may need a permission
@@ -41,8 +43,8 @@ export function decide({ trigger, hasToken, state, now, locked = false, quietUnt
 // queued; a manual press upgrades a queued automatic one. doRun(trigger, isCurrent): isCurrent() turns false once
 // reset() (token saved or forgotten) is called, so a run never records a result for a token that is gone.
 // An automatic run not settled within its limit resolves {code: "error", message: "시간 초과"}, stops being current
-// (its late result isn't recorded), frees the runner and calls onTimeout(trigger) (unless reset() came first) so the
-// caller can record the failed attempt.
+// (its late result isn't recorded), frees the runner and calls onTimeout(trigger, isCurrentToken) (unless reset()
+// came first) so the caller can record the failed attempt. A send already under way is not aborted.
 export function createRunner(doRun, { limits = RUN_LIMITS_MS, onTimeout } = {}) {
   let gen = 0, current = null, queued = null;
   const start = (trigger) => {
@@ -55,14 +57,13 @@ export function createRunner(doRun, { limits = RUN_LIMITS_MS, onTimeout } = {}) 
       new Promise((resolve) => {
         timer = setTimeout(() => {
           timedOut = true;
-          if (g === gen) Promise.resolve().then(() => onTimeout?.(trigger)).catch(() => {});
+          if (g === gen) Promise.resolve().then(() => onTimeout?.(trigger, () => g === gen)).catch(() => {});
           resolve({ code: "error", message: "시간 초과" });
         }, limit);
       }),
     ]).finally(() => clearTimeout(timer));
     current = p;
     p.catch(() => {}).finally(() => {
-      if (current !== p) return; // a later run already took over (the caller was woken before this ran)
       current = null;
       if (queued) {
         const q = queued;

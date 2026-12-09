@@ -1,7 +1,7 @@
 process.env.TZ = "Asia/Seoul";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoOn, classify, createRunner, decide, nextState, parseState, statusLine, PERIODIC_GAP_MS, RUN_LIMITS_MS } from "../app/src/autosync.js";
+import { autoOn, classify, createRunner, decide, nextState, parseState, statusLine, PERIODIC_GAP_MS, RUN_LIMITS_MS, isQuiet } from "../app/src/autosync.js";
 
 // #114: the app syncs without being opened (HealthKit observer on iOS, a periodic task on both platforms).
 const NOW = new Date("2026-12-08T14:00:00+09:00").getTime();
@@ -50,11 +50,29 @@ test("decide: a success stamped in the future (clock set back) doesn't hold the 
   assert.deepEqual(decide({ trigger: "periodic", hasToken: true, state: ahead, now: NOW }), { action: "run" });
 });
 
-test("decide: right after turning on, the observer's first fire (same data the button just sent) is skipped", () => {
-  const base = { hasToken: true, state: { ...ON, lastOkAt: NOW }, now: NOW + 2000 };
-  assert.deepEqual(decide({ ...base, trigger: "observer", quietUntil: NOW + 10000 }), { action: "skip", reason: "just_synced" });
-  assert.deepEqual(decide({ ...base, trigger: "observer", quietUntil: NOW + 1000 }), { action: "run" });
-  assert.deepEqual(decide({ ...base, trigger: "manual", quietUntil: NOW + 10000 }), { action: "run" });
+test("isQuiet: right after turning on, an observer fire (re-registration, same data the button sent) is skipped on arrival", () => {
+  assert.equal(isQuiet("observer", NOW + 2000, NOW + 10000), true);
+  assert.equal(isQuiet("observer", NOW + 11000, NOW + 10000), false);
+  assert.equal(isQuiet("manual", NOW + 2000, NOW + 10000), false);
+  assert.equal(isQuiet("periodic", NOW + 2000, NOW + 10000), false);
+});
+
+test("quiet applies when the fire arrives: an observer queued during the button's run still runs after quietUntil is set", async () => {
+  // wired like sync-run.js: runSync checks isQuiet before the runner; enableAuto sets quietUntil after the button run
+  let quietUntil = 0;
+  const calls = [];
+  const runner = createRunner((trigger) => new Promise((resolve) => calls.push({ trigger, done: resolve })));
+  const runSync = (trigger) => (isQuiet(trigger, Date.now(), quietUntil) ? Promise.resolve({ skipped: "just_synced" }) : runner.run(trigger));
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const press = runSync("manual");
+  await tick();
+  assert.deepEqual(await runSync("observer"), { skipped: "queued" }); // a workout saved during the read
+  calls[0].done({ code: "ok" });
+  await press;
+  quietUntil = Date.now() + 10000; // enableAuto, after the button's result
+  await tick();
+  assert.deepEqual(calls.map((c) => c.trigger), ["manual", "observer"]); // the queued one ran
+  assert.deepEqual(await runSync("observer"), { skipped: "just_synced" }); // the re-registration's fire is skipped
 });
 
 // A doRun whose runs finish when the test says so.
@@ -188,12 +206,13 @@ test("statusLine: one line per state", () => {
 });
 
 test("runner: an automatic run that never finishes is given up after its trigger's limit, the next one starts, onTimeout hears of it", async () => {
-  const calls = [], timedOut = [];
+  const calls = [], timedOut = [], timedOutCurrent = [];
   const runner = createRunner((trigger, isCurrent) => new Promise((resolve) => calls.push({ trigger, isCurrent, done: resolve })),
-    { limits: { observer: 20, periodic: 60 }, onTimeout: (t) => timedOut.push(t) });
+    { limits: { observer: 20, periodic: 60 }, onTimeout: (t, cur) => { timedOut.push(t); timedOutCurrent.push(cur); } });
   const stuck = runner.run("observer");
   assert.deepEqual(await stuck, { code: "error", message: "시간 초과" });
   assert.deepEqual(timedOut, ["observer"]);
+  assert.equal(timedOutCurrent[0](), true); // onTimeout gets a check for "the token is still the one it ran with"
   assert.equal(calls[0].isCurrent(), false); // its late result is not recorded
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(runner.running(), false);

@@ -36,10 +36,17 @@ const TOKEN_ERRORS = {
 
 // #64: workouts sent from chat ("워치로 보내줘") wait on the server until the app schedules them on the Apple Watch.
 // Runs on launch and after each sync. Returns a status line, or "" when there was nothing to do.
-async function syncWatch(token) {
+// quiet (the re-check when the app comes back to the front): an offline first fetch shows nothing.
+async function syncWatch(token, quiet = false) {
   if (!PtWatch || !token) return ""; // Android, or a build made before the watch module
   const auth = { Authorization: `Bearer ${token}` };
-  const r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
+  let r;
+  try {
+    r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
+  } catch (e) {
+    if (quiet) return "";
+    throw e;
+  }
   if (r.status === 401) return "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
   if (!r.ok) return r.status >= 500 ? "" : `워치 운동을 받지 못했습니다(${r.status}).`; // server outages stay quiet
   const { workouts = [], cancel = [] } = await r.json();
@@ -120,7 +127,7 @@ export default function App() {
 
   useEffect(() => {
     // An iOS observer or Android's periodic task can start the app without showing it, which also mounts this screen
-    // (iOS after a reboot: checked on a device 2026-12-09, #120). Only a launch the user sees runs the watch
+    // (iOS after a reboot: a Health change was sent without opening the app, 2026-12-09, #120). Only a launch the user sees runs the watch
     // check (it may ask for permission) and turns auto sync back on. Coming back to an app that stayed alive checks
     // the watch again: workouts sent from chat meanwhile would otherwise wait for the button or a fresh start.
     // Only background -> active counts as coming back: the control center, a system dialog or a permission sheet

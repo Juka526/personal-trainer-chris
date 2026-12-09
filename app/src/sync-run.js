@@ -8,7 +8,7 @@ import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { buildPayload } from "./payload";
 import { readHealth, READ_TYPES } from "./health";
-import { autoOn, classify, createRunner, decide, nextState, parseState, SYNC_DAYS } from "./autosync";
+import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, SYNC_DAYS } from "./autosync";
 
 export const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
 const INGEST_URL = `${ORIGIN}/ingest/health`;
@@ -16,7 +16,7 @@ export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; ne
 export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
 export const TASK = "pt-chris-health-sync";
 const TIMEOUT_MS = 15000; // the send; the whole automatic run is limited by RUN_LIMITS_MS (autosync.js)
-const QUIET_MS = 10000; // see decide's "just_synced"
+const QUIET_MS = 10000; // see isQuiet
 let quietUntil = 0;
 
 // A read that throws is a locked iPhone (Keychain items are readable only after unlock): it must not look like
@@ -42,7 +42,7 @@ export const onResult = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
 async function doRun(trigger, isCurrent) {
   const { token, state, locked } = await readStored();
-  const d = decide({ trigger, hasToken: !!token, state, now: Date.now(), locked, quietUntil });
+  const d = decide({ trigger, hasToken: !!token, state, now: Date.now(), locked });
   if (d.action === "skip") return { skipped: d.reason };
   if (!token) return { code: "no_token", message: "저장된 토큰이 없습니다." }; // the button only
   let result, health;
@@ -88,15 +88,16 @@ async function doRun(trigger, isCurrent) {
 }
 
 // A run given up on time: record the attempt (the status line shows "마지막 시도 실패"), keeping lastOkAt.
-async function recordTimeout() {
+async function recordTimeout(trigger, isCurrentToken) {
   const { token, state, locked } = await readStored();
-  if (locked || !token) return;
+  if (locked || !token || !isCurrentToken()) return; // the token changed while reading: clearState already ran
   await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(nextState(state, "error", Date.now()))).catch(() => {});
+  for (const fn of listeners) fn({ code: "error", message: "시간 초과" });
 }
 
 const runner = createRunner(doRun, { onTimeout: recordTimeout });
 // -> {code, status?, error?, days?, workouts?, message?} or {skipped: reason}
-export const runSync = (trigger) => runner.run(trigger);
+export const runSync = (trigger) => (isQuiet(trigger, Date.now(), quietUntil) ? Promise.resolve({ skipped: "just_synced" }) : runner.run(trigger));
 // Token saved or forgotten: a run in flight no longer records its result.
 export const resetRuns = () => runner.reset();
 
