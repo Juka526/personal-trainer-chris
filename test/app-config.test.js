@@ -23,7 +23,7 @@ test("the periodic task library is installed, with its plugin (iOS BGTaskSchedul
   assert.ok(pkg.dependencies["expo-task-manager"]);
 });
 
-test("iOS: the Health permission text says a swipe-closed app stops sending until opened", () => {
+test("iOS: the Health permission text says a swipe-closed or rebooted app may stop sending until opened", () => {
   const hk = plugin("@kingstinct/react-native-healthkit");
-  assert.match(hk[1].NSHealthShareUsageDescription, /밀어 닫으면/);
+  assert.match(hk[1].NSHealthShareUsageDescription, /밀어 닫거나 iPhone을 재시동하면/);
 });

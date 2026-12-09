@@ -12,7 +12,7 @@ import PtWatch from "./modules/pt-watch";
 const TOKEN_HELP = "토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
 // #114: what keeps automatic sync running, per platform.
 const AUTO_HINT = Platform.OS === "ios"
-  ? "앱 전환기에서 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다(iPhone을 재시동해도 앱을 열지 않고 이어집니다). iPhone이 잠겨 있는 동안 들어온 기록은 잠금을 푼 뒤 다음 건강 기록 변경(보통 걸음) 때 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
+  ? "앱 전환기에서 밀어 닫으면 다시 열 때까지 자동 동기화가 멈춥니다(iPhone을 재시동한 뒤 이어지는지는 아직 확인하지 못했습니다). iPhone이 잠겨 있는 동안 들어온 기록은 잠금을 푼 뒤 다음 건강 기록 변경(보통 걸음) 때 보냅니다. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요."
   : "자동 동기화가 늦으면: 설정 → 애플리케이션 → PT Chris → 배터리 → 제한 없음. 멈춤이면 헬스 커넥트 → 앱 권한 → PT Chris에서 백그라운드 접근을 허용해 주세요. 끄려면 아래 \"이 기기에서 토큰 지우기\"를 누르세요.";
 
 // After a successful button sync (permissions are settled), and on launch for a user who had it on.
@@ -129,7 +129,7 @@ export default function App() {
 
   useEffect(() => {
     // An iOS observer or Android's periodic task can start the app without showing it, which also mounts this screen
-    // (iOS after a reboot: a Health change was sent without opening the app, 2026-12-09, #120). Only a launch the user sees runs the watch
+    // (iOS: while the app runs; after a reboot or termination it is unconfirmed, #120). Only a launch the user sees runs the watch
     // check (it may ask for permission) and turns auto sync back on. Coming back to an app that stayed alive checks
     // the watch again: workouts sent from chat meanwhile would otherwise wait for the button or a fresh start.
     // Only background -> active counts as coming back: the control center, a system dialog or a permission sheet

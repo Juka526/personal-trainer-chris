@@ -1,8 +1,9 @@
 // Automatic sync entry points (#114). Imported by index.js before the app registers, so they exist when the OS
 // starts JS in the background without showing the app: expo-task-manager needs the task defined in global scope,
-// and HealthKit's queued observer events are handed over once the subscription below is made. iOS relaunching the
-// app in the background after a reboot ran this on a device (2026-12-09, #120: the Expo 58 scene concern, expo/expo
-// #52878, didn't happen). A swipe-closed app is not relaunched until the user opens it (iOS rule).
+// and HealthKit's queued observer events are handed over once the subscription below is made. While the app
+// runs, this was confirmed on a device (2026-12-09). Whether iOS relaunching the app in the background after a reboot
+// or termination starts this JS is unconfirmed (#120; the Expo 58 scene concern, expo/expo#52878). A swipe-closed app
+// is not relaunched until the user opens it (iOS rule).
 import { Platform } from "react-native";
 import * as TaskManager from "expo-task-manager";
 import * as BackgroundTask from "expo-background-task";
