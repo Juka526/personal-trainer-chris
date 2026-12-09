@@ -70,7 +70,7 @@ async function doRun(trigger, isCurrent) {
         }
         if (r) {
           const j = await r.json().catch(() => ({}));
-          result = { code: classify({ status: r.status }), status: r.status, error: j.error, days: j.days, workouts: j.workouts };
+          result = { code: classify({ status: r.status, serverError: j.error }), status: r.status, error: j.error, days: j.days, workouts: j.workouts };
         }
       } finally {
         clearTimeout(timer);

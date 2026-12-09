@@ -227,10 +227,9 @@ export default function App() {
       setStatus({
         ok: `보냈습니다: ${r.days}일, 운동 ${r.workouts}개`,
         empty: `최근 ${SYNC_DAYS}일에 보낼 데이터가 없습니다.`,
-        // 403 health_consent_required: the account signed up before the separate health-data consent (review of 13cf930).
-        rejected: r.error === "health_consent_required"
-          ? "건강정보 처리 동의가 필요합니다. Claude에서 pt-chris 커넥터를 다시 연결해 동의한 뒤 다시 눌러 주세요."
-          : `서버가 거절했습니다: ${r.error ?? r.status}`,
+        // 403 health_consent_required: the account signed up before the separate health-data consent.
+        no_consent: "건강정보 처리 동의가 필요합니다. Claude에서 pt-chris 커넥터를 다시 연결해 동의한 뒤 다시 눌러 주세요.",
+        rejected: `서버가 거절했습니다: ${r.error ?? r.status}`,
         network: r.status ? `서버가 응답하지 않았습니다(${r.status}). 잠시 뒤 다시 눌러 주세요.` : "서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.",
       }[r.code] ?? r.message ?? "");
       if (r.code === "ok" || r.code === "empty") await enableIfCurrent(gen, { justSynced: true });

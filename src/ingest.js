@@ -1,7 +1,7 @@
 import { validateIngest, MAX_INGEST_CHARS, validateWatchAck, validateWatchTarget, WATCH_LIMITS, seoulYesterday } from "./lib/validate.js";
 import { sha256Hex } from "./lib/token.js";
 import { touchActive } from "./lib/account.js";
-import { HEALTH_CONSENT_SQL } from "./auth/consents.js";
+import { healthConsentExists } from "./auth/consents.js";
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
@@ -24,25 +24,26 @@ const UPSERT_WORKOUT =
      distance_km = COALESCE(excluded.distance_km, distance_km), energy_kcal = COALESCE(excluded.energy_kcal, energy_kcal),
      source_app = excluded.source_app, received_at = excluded.received_at`;
 
-// The ingest token (Authorization: Bearer) -> {user_id, health_ok}, or null. Counts as activity for retention.
-// health_ok: the account gave the separate health-data consent (accounts from before it have to reconnect first).
+// The ingest token (Authorization: Bearer) -> {row} with row.user_id, or {response} to send back: 401 for a missing
+// or revoked token, 403 health_consent_required for an account without the separate health-data consent (it has to
+// reconnect the connector first). Only an allowed request counts as activity for retention.
 async function authUser(request, env) {
   const token = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
-  if (!token) return null;
-  const row = await env.DB.prepare(
-    `SELECT t.user_id, EXISTS (${HEALTH_CONSENT_SQL.replace("?", "t.user_id")}) AS health_ok
+  const row = token ? await env.DB.prepare(
+    `SELECT t.user_id, ${healthConsentExists("t.user_id")} AS health_ok
      FROM ingest_tokens t WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
-  ).bind(await sha256Hex(token)).first();
-  if (row) await touchActive(env.DB, row.user_id);
-  return row;
+  ).bind(await sha256Hex(token)).first() : null;
+  if (!row) return { response: json({ error: "unauthorized" }, 401) };
+  if (!row.health_ok) return { response: json({ error: "health_consent_required" }, 403) };
+  await touchActive(env.DB, row.user_id);
+  return { row };
 }
 
 export async function handleIngest(request, env) {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-  const row = await authUser(request, env);
-  if (!row) return json({ error: "unauthorized" }, 401);
-  if (!row.health_ok) return json({ error: "health_consent_required" }, 403);
+  const { row, response } = await authUser(request, env);
+  if (response) return response;
 
   const text = await request.text();
   if (text.length > MAX_INGEST_CHARS) return json({ error: "payload_too_large" }, 413);
@@ -69,8 +70,8 @@ export async function handleIngest(request, env) {
 // `cancel`: ids canceled from chat that are on the watch, for the app to remove there.
 export async function handleWatchWorkouts(request, env) {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-  const row = await authUser(request, env);
-  if (!row) return json({ error: "unauthorized" }, 401);
+  const { row, response } = await authUser(request, env);
+  if (response) return response;
   const t = validateWatchTarget(new URL(request.url).searchParams.get("target"));
   if (!t.ok) return json({ error: t.error }, 400);
   const since = seoulYesterday();
@@ -88,8 +89,8 @@ export async function handleWatchWorkouts(request, env) {
 // or foreign id is a no-op (a late ok for a workout canceled meanwhile leaves it canceling: removed next run).
 export async function handleWatchAck(request, env) {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-  const row = await authUser(request, env);
-  if (!row) return json({ error: "unauthorized" }, 401);
+  const { row, response } = await authUser(request, env);
+  if (response) return response;
   const text = await request.text();
   if (text.length > MAX_INGEST_CHARS) return json({ error: "payload_too_large" }, 413);
   let body;

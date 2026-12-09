@@ -4,7 +4,7 @@ import { googleAuthorizeUrl, exchangeGoogleCode } from "./auth/google.js";
 import { upsertUser } from "./auth/users.js";
 import { handleMcp } from "./mcp/server.js";
 import { consentAccepted, consentPage } from "./auth/consent-page.js";
-import { recordConsents, grantProps, mcpConsentGate } from "./auth/consents.js";
+import { recordConsents, grantProps, grantHealthConsent } from "./auth/consents.js";
 import { touchActive, runRetention } from "./lib/account.js";
 import { sitePage } from "./site/pages.js";
 
@@ -15,10 +15,10 @@ const html = (headers, body, status = 200) => { headers.set("content-type", "tex
 
 const apiHandler = {
   async fetch(request, env, ctx) {
-    const blocked = await mcpConsentGate(env.DB, ctx.props); // no health-data consent yet: sign in again
-    if (blocked) return blocked;
-    ctx.waitUntil(touchActive(env.DB, ctx.props.userId));
-    return handleMcp(request, { env, userId: ctx.props.userId, scopes: ctx.auth?.scope ?? [] });
+    // Without the health-data consent, health tools answer with a reconnect notice (server.js); not activity.
+    const healthConsent = await grantHealthConsent(env.DB, ctx.props);
+    if (healthConsent) ctx.waitUntil(touchActive(env.DB, ctx.props.userId));
+    return handleMcp(request, { env, userId: ctx.props.userId, scopes: ctx.auth?.scope ?? [], healthConsent });
   },
 };
 

@@ -1,5 +1,10 @@
 import { TOOLS, isFeature, FEATURE_HINT, FEATURE_PREFER, featureCatalog } from "./tools.js";
 import { UI_MIME, UI_RESOURCES, uiUri } from "../ui/index.js";
+import { HEALTH_CONSENT_NOTICE } from "../auth/consents.js";
+
+// Tools that stay open to an account without the health-data consent: deleting one's data must never require that
+// consent, an inquiry is the other way out, and the feature list holds no records (review of 787b9f2).
+export const HEALTH_FREE_TOOLS = new Set(["delete_my_data", "submit_inquiry", "list_features"]);
 
 // MCP has no onboarding hook, so the server tells the model to ask once. Repeated in tool descriptions
 // because clients may ignore this.
@@ -23,7 +28,8 @@ async function recordUsage(db, userId, toolName) {
 const reply =(id, result) => Response.json({ jsonrpc: "2.0", id, result });
 const fail = (id, code, message) => Response.json({ jsonrpc: "2.0", id, error: { code, message } });
 
-export async function handleMcp(request, { env, userId, scopes }) {
+// healthConsent: false for a grant without the health-data consent (index.js); callers that don't say are trusted.
+export async function handleMcp(request, { env, userId, scopes, healthConsent = true }) {
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
   let msg;
   try { msg = await request.json(); } catch { return fail(null, -32700, "parse_error"); }
@@ -61,6 +67,7 @@ export async function handleMcp(request, { env, userId, scopes }) {
     if (!tool) return reply(id, { content: [{ type: "text", text: "unknown_tool" }], isError: true });
     await recordUsage(env.DB, userId, usageName(tool, params.arguments));
     if (!scopes.includes(tool.scope)) return reply(id, { content: [{ type: "text", text: "insufficient_scope" }], isError: true });
+    if (!healthConsent && !HEALTH_FREE_TOOLS.has(tool.name)) return reply(id, { content: [{ type: "text", text: HEALTH_CONSENT_NOTICE }], isError: true });
     try { return reply(id, await tool.run(params.arguments ?? {}, { env, userId, scopes, origin: new URL(request.url).origin })); }
     catch { return reply(id, { content: [{ type: "text", text: "internal_error" }], isError: true }); }
   }
