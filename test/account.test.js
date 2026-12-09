@@ -139,6 +139,7 @@ test("ingest with a valid token counts as activity", async () => {
   const db = d1();
   db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at, last_active_at) VALUES ('u1', 'google', 's', 'x', '2020-01-01T00:00:00.000Z')").run();
   db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, 'u1', 'x')").run(await sha256Hex("tok"));
+  db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES ('u1', 'sensitive_health', 'v', 'x')").run();
   const res = await handleIngest(new Request("https://x/ingest/health", { method: "POST", headers: { Authorization: "Bearer tok" }, body: JSON.stringify({ date: "2026-12-01", steps: 1 }) }), { DB: db });
   assert.equal(res.status, 200);
   assert.ok(userRow(db, "u1").last_active_at > "2026-01-01");
@@ -195,5 +196,5 @@ test("consent page lists sent inquiries as stored data", () => {
 test("consent text is pinned to TERMS_VERSION", () => {
   const html = consentPage({ scope: ["mcp:read", "mcp:write"], clientName: "c", redirectHost: "h" }, "hd");
   const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
-  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-04-meals", hash: "6ab45d2188692a2a" });
+  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-10-heart-rate", hash: "d9f81e6b9d0d69b4" });
 });

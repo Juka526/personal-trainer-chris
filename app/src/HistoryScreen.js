@@ -21,6 +21,7 @@ async function getJson(token, path) {
   try {
     const r = await fetch(`${ORIGIN}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal });
     if (r.status === 401) return { error: "unauthorized" };
+    if (r.status === 403) return { error: "no_consent" }; // health_consent_required (#124)
     if (!r.ok) return { error: "server" };
     return await r.json();
   } catch {
@@ -49,7 +50,12 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
     setLoading(true);
     const r = await getJson(token, "/ingest/workouts");
     setLoading(false);
-    if (r.error) return setError(r.error === "unauthorized" ? tokenHelp : "기록을 불러오지 못했습니다. 아래로 당겨 다시 시도해 주세요.");
+    if (r.error) {
+      return setError({
+        unauthorized: tokenHelp,
+        no_consent: "건강정보 처리 동의가 필요합니다. Claude에서 pt-chris 커넥터를 다시 연결해 동의한 뒤 아래로 당겨 주세요.",
+      }[r.error] ?? "기록을 불러오지 못했습니다. 아래로 당겨 다시 시도해 주세요.");
+    }
     setError("");
     setData({ list: sessions(r.workouts ?? []), sets: r.sets ?? [], hrMax: r.hr_max?.bpm ?? null, at: new Date() });
   }, [token, tokenHelp]);

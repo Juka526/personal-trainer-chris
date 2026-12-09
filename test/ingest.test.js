@@ -22,7 +22,7 @@ function fakeDb(tokens) {
 }
 const mk = async (headers, body, raw) => {
   const hash = await sha256Hex("good-token");
-  const db = fakeDb({ [hash]: { user_id: "u1" } });
+  const db = fakeDb({ [hash]: { user_id: "u1", health_ok: 1 } });
   const req = new Request("https://x/ingest/health", { method: "POST", headers, body: raw ?? JSON.stringify(body) });
   const res = await handleIngest(req, { DB: db });
   return { res, db, json: await res.json() };

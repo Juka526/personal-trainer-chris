@@ -9,6 +9,7 @@ import { d1 } from "./d1.js";
 async function seed(db, id) {
   db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at, last_active_at) VALUES (?, 'google', ?, 'x', 'x')").run(id, `sub-${id}`);
   db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, ?, 'x')").run(await sha256Hex(`tok-${id}`), id);
+  db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, 'sensitive_health', 'v', 'x')").run(id);
 }
 const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
 const addWorkout = (db, u, id, startDaysAgo, over = {}) =>

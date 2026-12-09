@@ -46,6 +46,7 @@ test("validateWorkoutHr: 1..20 workouts, bucket 15..900 s, 1..600 values of 25..
 async function seed(db, id, birthYear) {
   db.s.prepare("INSERT INTO users (id, provider, provider_sub, created_at, last_active_at) VALUES (?, 'google', ?, 'x', 'x')").run(id, `sub-${id}`);
   db.s.prepare("INSERT INTO ingest_tokens (token_hash, user_id, created_at) VALUES (?, ?, 'x')").run(await sha256Hex(`tok-${id}`), id);
+  db.s.prepare("INSERT INTO consents (user_id, kind, version, given_at) VALUES (?, 'sensitive_health', 'v', 'x')").run(id);
   if (birthYear) db.s.prepare("INSERT INTO profiles (user_id, birth_year, updated_at) VALUES (?, ?, 'x')").run(id, birthYear);
 }
 const start = new Date(Date.now() - 86400000).toISOString();
@@ -130,4 +131,15 @@ test("no birth year: stats without zones, hr_max null", async () => {
 test("the app's zone edges are the server's", async () => {
   const { ZONE_SHARES } = await import("../app/src/history.js");
   assert.deepEqual(ZONE_SHARES, HR_ZONES);
+});
+
+test("both endpoints need the separate health-data consent (403 health_consent_required)", async () => {
+  const db = d1();
+  await seed(db, "u1");
+  db.s.prepare("DELETE FROM consents WHERE user_id = 'u1'").run();
+  for (const res of [await post(db, { workouts: [{ external_id: "w1", bucket_sec: 15, bpm: [100] }] }), await get(db, "?id=w1"),
+    await handleWorkoutHistory(new Request("https://x/ingest/workouts", { headers: { Authorization: "Bearer tok-u1" } }), { DB: db })]) {
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error, "health_consent_required");
+  }
 });
