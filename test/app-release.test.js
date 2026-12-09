@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ORIGIN, LINKS } from "../app/src/links.js";
+import { ORIGIN, LINKS, openLink } from "../app/src/links.js";
 
 const json = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
 const eas = json("../app/eas.json");
@@ -22,6 +22,7 @@ test("build numbers live on EAS, so builds from any checkout never repeat one", 
 
 test("preview stays an internal build for devices that are not in a store track", () => {
   assert.equal(eas.build.preview.distribution, "internal");
+  assert.equal(eas.build.preview.autoIncrement, true); // remote build numbers would otherwise stay fixed
   assert.equal(eas.build.preview.android.buildType, "apk");
 });
 
@@ -61,11 +62,20 @@ test("the screen scrolls, so the footer links stay reachable on small screens an
   assert.match(src, /screen: \{ flexGrow: 1,/);
 });
 
-test("a link that fails to open says so instead of an unhandled rejection", () => {
-  const src = readFileSync(new URL("../app/App.js", import.meta.url), "utf8");
-  assert.match(src, /Linking\.openURL\(l\.url\)\.catch\(/);
+test("openLink: a page that fails to open reports a message naming the page and its address", async () => {
+  const said = [];
+  await openLink({ openURL: async () => { throw new Error("no browser"); } }, LINKS.privacy, (m) => said.push(m));
+  assert.equal(said.length, 1);
+  assert.ok(said[0].includes(LINKS.privacy.label) && said[0].includes(LINKS.privacy.url));
+  const opened = [];
+  await openLink({ openURL: async (u) => { opened.push(u); } }, LINKS.terms, (m) => said.push(m));
+  assert.deepEqual(opened, [LINKS.terms.url]);
+  assert.equal(said.length, 1);
 });
 
+test("App.js opens footer links through openLink", () => {
+  assert.match(readFileSync(new URL("../app/App.js", import.meta.url), "utf8"), /openLink\(Linking, l, setStatus\)/);
+});
 test("the footer claims only what the code guarantees (no 'AI training' promise before the #61 policy)", () => {
   const src = readFileSync(new URL("../app/App.js", import.meta.url), "utf8");
   assert.doesNotMatch(src, /AI 학습/);

@@ -8,7 +8,7 @@ import { subscribe } from "./background";
 import { parseToken, tokenHint } from "./src/token";
 import { toNativePlan, ackBody, errorCode, planUuid, RETRY_ERRORS, watchRunner } from "./src/watch";
 import PtWatch from "./modules/pt-watch";
-import { LINKS, ORIGIN } from "./src/links";
+import { LINKS, openLink, ORIGIN } from "./src/links";
 
 const TOKEN_HELP = "토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
 // #114: what keeps automatic sync running, per platform.
@@ -273,7 +273,7 @@ export default function App() {
       <View style={s.footer}>
         <Text style={s.hint}>건강 데이터는 이 앱이 읽기만 하고, 연결한 내 PT Chris 계정으로만 보냅니다.</Text>
         {Object.values(LINKS).map((l) => (
-          <Pressable key={l.url} onPress={() => Linking.openURL(l.url).catch(() => setStatus(`${l.label} 페이지를 열지 못했습니다. 브라우저에서 ${l.url} 을 열어 주세요.`))}>
+          <Pressable key={l.url} onPress={() => openLink(Linking, l, setStatus)}>
             <Text style={s.footerLink}>{l.label}</Text>
           </Pressable>
         ))}

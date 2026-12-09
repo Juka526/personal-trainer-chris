@@ -1,8 +1,8 @@
 # 개인정보 답안 초안 (App Store 라벨, Play 데이터 보안, 헬스 커넥트 신청서)
 
-근거 코드: `app/src/payload.js`(보내는 필드), `app/src/health.*.js`(읽는 타입), `src/lib/account.js`(삭제·12개월 비활성 삭제). 앱은 분석·광고·크래시 SDK가 없다. 토큰은 기기 보안 저장소에만 있다.
+근거 코드: `app/src/payload.js`(보내는 필드), `src/mcp/server.js`(사용 기록), `app/src/health.*.js`(읽는 타입), `src/lib/account.js`(삭제·12개월 비활성 삭제). 앱은 분석·광고·크래시 SDK가 없다. 토큰은 기기 보안 저장소에만 있다.
 
-사유 문장은 지금 코드가 실제로 하는 일만 적는다. 기능이 생기면(예: 걸음 목표) 문장을 고치고 신고서를 다시 낸다.
+서버 코드가 새로 무엇을 저장하게 되면 이 답안도 함께 고친다. 사유 문장은 지금 코드가 실제로 하는 일만 적는다. 기능이 생기면(예: 걸음 목표) 문장을 고치고 신고서를 다시 낸다.
 
 ## 앱이 보내는 데이터
 | 항목 | 출처 | 용도 |
@@ -12,15 +12,22 @@
 | 기록 출처 앱(`source_app`, iOS는 번들 ID 등) | HealthKit / 헬스 커넥트 | 같은 기록이 어느 앱에서 왔는지 구분 |
 | 연결 토큰 | 사용자가 붙여 넣음 | 인증(서버에는 해시만 저장). 계정을 가리키므로 App Privacy에서는 User ID로 신고 |
 
+서버가 따로 남기는 기록(앱이 보내지 않아도 계정에 연결됨):
+
+| 항목 | 근거 코드 | 용도 |
+|---|---|---|
+| 채팅에서 부른 도구 이름과 시각(`usage_events`) | `src/mcp/server.js`, `migrations/0009_usage_events.sql` | 기능 사용량 파악(대화 내용·인자는 저장하지 않음) |
+| 마지막 활동 시각(`users.last_active_at`) | `migrations/0002`, `src/lib/account.js` | 12개월 비활성 계정 자동 삭제 |
+
 위치(GPS 경로), 연락처, 기기 식별자, 광고 ID는 읽지 않는다.
 
 ## App Store Connect: App Privacy
 - Data Used to Track You: 없음
-- Data Linked to You: Health & Fitness → Health, Fitness / Identifiers → User ID(연결 토큰). 용도: App Functionality
-- 그 밖의 항목: 수집 안 함(로그인은 채팅 커넥터의 Google 로그인이며 이메일은 저장하지 않는다)
+- Data Linked to You: Health & Fitness → Health, Fitness / Identifiers → User ID(연결 토큰) / Usage Data → Product Interaction(도구 이름·시각, 마지막 활동 시각). 용도: App Functionality(Product Interaction은 Analytics도 체크)
+- 위 표에 없는 항목(연락처, 위치, 이메일 등)은 수집하지 않는다. 로그인은 채팅 커넥터의 Google 로그인이며 이메일은 저장하지 않는다
 
 ## Play Console: 데이터 보안
-- 수집: 건강 및 피트니스 → 건강 정보, 피트니스 정보 / 앱 활동·식별자 → 사용자 ID(연결 토큰). 처리 목적: 앱 기능
+- 수집: 건강 및 피트니스 → 건강 정보, 피트니스 정보 / 개인 식별자 → 사용자 ID(연결 토큰) / 앱 활동 → 앱 상호작용(도구 이름·시각, 마지막 활동 시각). 처리 목적: 앱 기능(앱 상호작용은 분석도)
 - 공유: 아니요로 답할 예정, 근거는 두 가지다. (1) Cloudflare는 PT Chris 대신 처리하는 서비스 제공자다. (2) 사용자가 채팅에서 직접 요청할 때만 그 사용자가 연결한 AI(Claude·ChatGPT)로 기록을 돌려준다. Google 양식은 사용자가 직접 시작한 전송을 공유에서 뺀다고 설명하지만, 제출 전에 Play 고객센터의 데이터 보안 "공유" 정의를 다시 읽고 확정한다. 방침(#61)에도 같은 설명을 쓴다
 - 전송 중 암호화: 예(HTTPS)
 - 삭제 요청 방법: 예. 앱 밖 삭제 URL = `/delete` 페이지(#61)

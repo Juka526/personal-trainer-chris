@@ -8,3 +8,10 @@ export const LINKS = {
   terms: { label: "이용약관", url: `${ORIGIN}/terms` },
   dataDeletion: { label: "데이터 삭제 방법", url: `${ORIGIN}/delete` },
 };
+
+// Opens a page with the given Linking; if it can't, says so with the address to open by hand.
+export function openLink(linking, link, report) {
+  return Promise.resolve()
+    .then(() => linking.openURL(link.url))
+    .catch(() => report(`${link.label} 페이지를 열지 못했습니다. 브라우저에서 ${link.url} 을 열어 주세요.`));
+}
