@@ -170,15 +170,46 @@ test("watchRunner: a quiet re-check still shows something new, and a thrown erro
   assert.deepEqual(shown, ["워치에 운동 2개를 예약했습니다", "워치 예약 실패: schedule failed"]);
 });
 
-test("watchRunner: sync is told when it is quiet (so it can skip an offline first fetch)", async () => {
+test("watchRunner: sync gets a reader for quiet, so a press that joins later turns it off", async () => {
   const seen = [];
-  const w = watchRunner(async (t, quiet) => { seen.push(quiet); return ""; }, () => {});
+  const w = watchRunner(async (t, quiet) => { seen.push(quiet()); return ""; }, () => {});
   await w.run("t", w.gen(), { quiet: true });
   await w.run("t", w.gen());
   assert.deepEqual(seen, [true, false]);
+  // the joined case, shaped like syncWatch's catch: a quiet offline check returns null, a press gets its failure line
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const shown = [];
+  const w2 = watchRunner(async (t, quiet) => { await gate; if (quiet()) return null; throw new Error("slow network"); }, (l) => shown.push(l));
+  const q = w2.run("t", w2.gen(), { quiet: true });
+  const press = w2.run("t", w2.gen());
+  release();
+  await Promise.all([q, press]);
+  assert.deepEqual(shown, ["워치 예약 실패: slow network"]);
 });
 
-test("watchRunner: after a failure line, a quiet re-check that finds nothing clears it", async () => {
+test("watchRunner: null (couldn't check: offline, 5xx) leaves the line and its kind alone", async () => {
+  const shown = [];
+  const answers = [{ line: "워치 운동을 받지 못했습니다(404).", transient: true }, null, ""];
+  const w = watchRunner(async () => answers.shift(), (l) => shown.push(l));
+  await w.run("t", w.gen());
+  await w.run("t", w.gen(), { quiet: true }); // offline: the failure line stays...
+  await w.run("t", w.gen(), { quiet: true }); // ...and a later successful nothing-to-do still clears it
+  assert.deepEqual(shown, ["워치 운동을 받지 못했습니다(404).", ""]);
+});
+
+test("watchRunner: a transient failure line (401, 4xx, unsupported, exception) is cleared by a quiet check that finds nothing; a result line is not", async () => {
+  const shown = [];
+  const answers = [{ line: "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다.", transient: true }, "", "1개는 예약하지 못했습니다: ios_too_old", ""];
+  const w = watchRunner(async () => answers.shift(), (l) => shown.push(l));
+  await w.run("t", w.gen());
+  await w.run("t", w.gen(), { quiet: true });
+  await w.run("t", w.gen());
+  await w.run("t", w.gen(), { quiet: true });
+  assert.deepEqual(shown, ["워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다.", "", "1개는 예약하지 못했습니다: ios_too_old"]);
+});
+
+test("watchRunner: a thrown error is a transient failure too", async () => {
   const shown = [];
   let n = 0;
   const w = watchRunner(async () => { n += 1; if (n === 1) throw new Error("boom"); return ""; }, (l) => shown.push(l));
@@ -187,13 +218,48 @@ test("watchRunner: after a failure line, a quiet re-check that finds nothing cle
   assert.deepEqual(shown, ["워치 예약 실패: boom", ""]);
 });
 
-test("watchRunner: a press joining a quiet re-check in flight turns the quiet off", async () => {
-  const d = (() => { let resolve, reject; const p = new Promise((a, b) => { resolve = a; reject = b; }); return { p, resolve, reject }; })();
+test("watchRunner: a quiet re-check that meets a run in flight checks again after it (a workout sent meanwhile)", async () => {
+  let n = 0, release;
+  const gate = new Promise((r) => { release = r; });
+  const w = watchRunner(async () => { n += 1; if (n === 1) await gate; return ""; }, () => {});
+  const first = w.run("t", w.gen(), { quiet: true });
+  const again = w.run("t", w.gen(), { quiet: true });
+  release();
+  await Promise.all([first, again]);
+  assert.equal(n, 2);
+});
+
+test("watchRunner: a press (not quiet) that couldn't check says so instead of leaving an old line standing as its result", async () => {
   const shown = [];
-  const w = watchRunner(() => d.p, (l) => shown.push(l));
-  const quiet = w.run("t", w.gen(), { quiet: true });
-  const press = w.run("t", w.gen()); // same generation: shares the run
-  d.reject(new Error("slow network"));
-  await Promise.all([quiet, press]);
-  assert.deepEqual(shown, ["워치 예약 실패: slow network"]);
+  const answers = [{ line: "워치 운동을 받지 못했습니다(404).", transient: true }, null];
+  const w = watchRunner(async () => answers.shift(), (l) => shown.push(l));
+  await w.run("t", w.gen());
+  await w.run("t", w.gen()); // the server answered 503: null
+  assert.equal(shown.length, 2);
+  assert.match(shown[1], /확인하지 못했습니다/);
+});
+
+test("watchRunner: a press arriving while a quiet check is queued behind a run joins that queued check and turns its quiet off", async () => {
+  let n = 0, release;
+  const gate = new Promise((r) => { release = r; });
+  const quietSeen = [];
+  const w = watchRunner(async (t, quiet) => { n += 1; if (n === 1) await gate; quietSeen.push(quiet()); return ""; }, () => {});
+  const first = w.run("t", w.gen()); // a press in flight
+  const again = w.run("t", w.gen(), { quiet: true }); // queued behind it
+  const press2 = w.run("t", w.gen()); // joins the in-flight run, not the queue
+  release();
+  await Promise.all([first, again, press2]);
+  assert.equal(n, 2);
+  // the queued check was made by the quiet re-check; a press that arrives while only a quiet run is in flight un-quiets it
+  let n2 = 0, release2;
+  const gate2 = new Promise((r) => { release2 = r; });
+  const seen2 = [];
+  const w2 = watchRunner(async (t, quiet) => { n2 += 1; if (n2 === 1) await gate2; seen2.push(quiet()); return ""; }, () => {});
+  const q1 = w2.run("t", w2.gen(), { quiet: true }); // quiet in flight
+  const q2 = w2.run("t", w2.gen(), { quiet: true }); // quiet queued
+  const press = w2.run("t", w2.gen()); // joins the in-flight run
+  const press3 = w2.run("t", w2.gen(), {}); // still the in-flight run
+  release2();
+  await Promise.all([q1, q2, press, press3]);
+  assert.deepEqual(seen2, [false, true]); // in-flight turned off by the press; the queued one stays quiet
 });

@@ -1,7 +1,7 @@
 process.env.TZ = "Asia/Seoul";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoOn, classify, createRunner, decide, nextState, parseState, statusLine, PERIODIC_GAP_MS, RUN_LIMITS_MS, isQuiet } from "../app/src/autosync.js";
+import { autoOn, classify, createRunner, decide, nextState, parseState, statusLine, PERIODIC_GAP_MS, RUN_LIMITS_MS, QUIET_MS, isQuiet } from "../app/src/autosync.js";
 
 // #114: the app syncs without being opened (HealthKit observer on iOS, a periodic task on both platforms).
 const NOW = new Date("2026-12-08T14:00:00+09:00").getTime();
@@ -55,6 +55,9 @@ test("isQuiet: right after turning on, an observer fire (re-registration, same d
   assert.equal(isQuiet("observer", NOW + 11000, NOW + 10000), false);
   assert.equal(isQuiet("manual", NOW + 2000, NOW + 10000), false);
   assert.equal(isQuiet("periodic", NOW + 2000, NOW + 10000), false);
+  // a clock set back after turning on: quietUntil is then far ahead, which must not mute observers for a day
+  assert.equal(isQuiet("observer", NOW, NOW + QUIET_MS + 86400000), false);
+  assert.equal(isQuiet("observer", NOW, NOW + QUIET_MS), true);
 });
 
 test("quiet applies when the fire arrives: an observer queued during the button's run still runs after quietUntil is set", async () => {

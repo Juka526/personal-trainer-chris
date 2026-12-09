@@ -8,7 +8,7 @@ import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { buildPayload } from "./payload";
 import { readHealth, READ_TYPES } from "./health";
-import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, SYNC_DAYS } from "./autosync";
+import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, QUIET_MS, SYNC_DAYS } from "./autosync";
 
 export const ORIGIN = "https://personal-trainer-chris.capomatic.workers.dev";
 const INGEST_URL = `${ORIGIN}/ingest/health`;
@@ -16,7 +16,6 @@ export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; ne
 export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
 export const TASK = "pt-chris-health-sync";
 const TIMEOUT_MS = 15000; // the send; the whole automatic run is limited by RUN_LIMITS_MS (autosync.js)
-const QUIET_MS = 10000; // see isQuiet
 let quietUntil = 0;
 
 // A read that throws is a locked iPhone (Keychain items are readable only after unlock): it must not look like

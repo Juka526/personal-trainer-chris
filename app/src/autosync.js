@@ -35,7 +35,9 @@ export function decide({ trigger, hasToken, state, now, locked = false }) {
 // Turning on background delivery re-registers HealthKit's observers, which fire once at once, right after the button
 // sent the same 7 days. Checked when the fire ARRIVES (runSync, before the runner), not when its run starts: an
 // observer queued during the button's run stands for a sample saved meanwhile and must still run.
-export const isQuiet = (trigger, now, quietUntil) => trigger === "observer" && now < quietUntil;
+export const QUIET_MS = 10000;
+// quietUntil more than QUIET_MS ahead means the clock was set back since it was set: not quiet.
+export const isQuiet = (trigger, now, quietUntil) => trigger === "observer" && now < quietUntil && quietUntil - now <= QUIET_MS;
 
 // One run at a time (like watchRunner in watch.js). During a run: "observer" queues one more automatic run (samples
 // saved meanwhile may have missed its read), "manual" queues its own interactive run (it may need a permission

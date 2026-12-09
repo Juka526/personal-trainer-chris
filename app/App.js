@@ -35,20 +35,22 @@ const TOKEN_ERRORS = {
 };
 
 // #64: workouts sent from chat ("워치로 보내줘") wait on the server until the app schedules them on the Apple Watch.
-// Runs on launch and after each sync. Returns a status line, or "" when there was nothing to do.
-// quiet (the re-check when the app comes back to the front): an offline first fetch shows nothing.
-async function syncWatch(token, quiet = false) {
+// Runs on launch, after each sync and when the app comes back to the front.
+// Returns what watchRunner (app/src/watch.js) expects: a result line, {line, transient: true} for a failure a later
+// check can undo, "" for nothing to do, null when it couldn't check. isQuiet() (the re-check when the app comes back
+// to the front): an offline first fetch is then null instead of an error.
+async function syncWatch(token, isQuiet = () => false) {
   if (!PtWatch || !token) return ""; // Android, or a build made before the watch module
   const auth = { Authorization: `Bearer ${token}` };
   let r;
   try {
     r = await fetch(`${ORIGIN}/ingest/watch-workouts?target=apple_watch`, { headers: auth });
   } catch (e) {
-    if (quiet) return "";
+    if (isQuiet()) return null;
     throw e;
   }
-  if (r.status === 401) return "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.";
-  if (!r.ok) return r.status >= 500 ? "" : `워치 운동을 받지 못했습니다(${r.status}).`; // server outages stay quiet
+  if (r.status === 401) return { line: "워치 운동을 받지 못했습니다: 토큰이 맞지 않습니다. \"이 기기에서 토큰 지우기\"를 누른 뒤, 채팅에서 link_health로 새 토큰을 받아 붙여 넣어 주세요.", transient: true };
+  if (!r.ok) return r.status >= 500 ? null : { line: `워치 운동을 받지 못했습니다(${r.status}).`, transient: true }; // server outages stay quiet
   const { workouts = [], cancel = [] } = await r.json();
   if (!workouts.length && !cancel.length) return "";
   if (!(await PtWatch.isSupported())) {
@@ -58,11 +60,11 @@ async function syncWatch(token, quiet = false) {
     const where = cancel.length
       ? "iOS 17 이상이고 Apple Watch와 페어링된 iPhone에서 앱을 열어 주세요(이미 워치에 예약된 운동이면 그 워치의 iPhone). 그 전까지는 취소가 끝나지 않습니다."
       : "iOS 17 이상과 페어링된 Apple Watch(watchOS 10 이상)가 있는 iPhone에서 앱을 열어 주세요.";
-    return `워치로 ${what}가 있지만 이 iPhone에서는 처리할 수 없습니다. ${where}`;
+    return { line: `워치로 ${what}가 있지만 이 iPhone에서는 처리할 수 없습니다. ${where}`, transient: true };
   }
   const access = await PtWatch.requestAuthorization();
   if (access !== "authorized") {
-    return `워치로 보낼(또는 지울) 운동이 있습니다. 운동 예약 권한을 허용해 주세요. 거절했다면 iPhone 설정 > PT Chris에서 허용한 뒤 앱을 다시 열어 주세요.`;
+    return { line: `워치로 보낼(또는 지울) 운동이 있습니다. 운동 예약 권한을 허용해 주세요. 거절했다면 iPhone 설정 > PT Chris에서 허용한 뒤 앱을 다시 열어 주세요.`, transient: true };
   }
   // Canceled from chat: remove from the watch first (frees room), then schedule the pending ones.
   const removedUuids = cancel.length ? await PtWatch.remove(cancel.map(planUuid)) : [];
@@ -81,7 +83,7 @@ async function syncWatch(token, quiet = false) {
     // the watch; removing one that is already gone just confirms it).
     if (!a.ok) {
       const did = [done ? `예약 ${done}개` : "", canceled.length ? `취소 ${canceled.length}개` : "", failed.length ? `실패 ${failed.length}개` : ""].filter(Boolean).join(", ");
-      return `워치 처리(${did})를 서버에 알리지 못했습니다(${(await a.json().catch(() => ({}))).error ?? a.status}). 앱을 다시 열면 다시 알립니다.`;
+      return { line: `워치 처리(${did})를 서버에 알리지 못했습니다(${(await a.json().catch(() => ({}))).error ?? a.status}). 앱을 다시 열면 다시 알립니다.`, transient: true };
     }
   }
   return [
@@ -185,7 +187,7 @@ export default function App() {
     setHint(tokenHint(token));
     setStatus("토큰을 저장했습니다.");
     // Not run here: the user just pasted a token and may be on a phone whose watch never had a canceled workout.
-    // The next launch or sync picks the workouts up. Reset right after saving (see forgetToken).
+    // The next launch, return to the front or sync picks the workouts up. Reset right after saving (see forgetToken).
     watch.current.reset();
     resetRuns();
     autoFailed.current = "";
