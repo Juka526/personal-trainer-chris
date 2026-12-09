@@ -5,6 +5,7 @@ import { upsertUser } from "./auth/users.js";
 import { handleMcp } from "./mcp/server.js";
 import { consentPage, TERMS_VERSION } from "./auth/consent-page.js";
 import { touchActive, runRetention } from "./lib/account.js";
+import { sitePage } from "./site/pages.js";
 
 
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -24,7 +25,8 @@ const defaultHandler = {
     const oauth = env.OAUTH_PROVIDER;
     const redirectUri = `${url.origin}/callback`;
 
-    if (url.pathname === "/") return Response.json({ ok: true, service: "personal-trainer-chris" });
+    const page = sitePage(request); // public pages: /, /privacy, /terms, /delete, /contact (#61)
+    if (page) return page;
     if (url.pathname === "/ingest/health") return handleIngest(request, env);
     if (url.pathname === "/ingest/watch-workouts") return handleWatchWorkouts(request, env);
     if (url.pathname === "/ingest/watch-workouts/ack") return handleWatchAck(request, env);

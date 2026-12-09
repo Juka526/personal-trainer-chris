@@ -194,5 +194,5 @@ test("consent page lists sent inquiries as stored data", () => {
 test("consent text is pinned to TERMS_VERSION", () => {
   const html = consentPage({ scope: ["mcp:read", "mcp:write"], clientName: "c", redirectHost: "h" }, "hd");
   const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
-  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-04-meals", hash: "6ab45d2188692a2a" });
+  assert.deepEqual({ version: TERMS_VERSION, hash }, { version: "2026-12-10-site", hash: "a561b1146e86385c" });
 });
