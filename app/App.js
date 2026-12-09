@@ -35,7 +35,7 @@ const TOKEN_ERRORS = {
 };
 
 // #64: workouts sent from chat ("워치로 보내줘") wait on the server until the app schedules them on the Apple Watch.
-// Runs on launch and after each sync. Returns a status line, or "" when there was nothing to do.
+// Runs on launch, after each sync and when the app comes back to the front.
 // Returns what watchRunner (app/src/watch.js) expects: a result line, {line, transient: true} for a failure a later
 // check can undo, "" for nothing to do, null when it couldn't check. isQuiet() (the re-check when the app comes back
 // to the front): an offline first fetch is then null instead of an error.

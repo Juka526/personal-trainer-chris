@@ -228,3 +228,38 @@ test("watchRunner: a quiet re-check that meets a run in flight checks again afte
   await Promise.all([first, again]);
   assert.equal(n, 2);
 });
+
+test("watchRunner: a press (not quiet) that couldn't check says so instead of leaving an old line standing as its result", async () => {
+  const shown = [];
+  const answers = [{ line: "워치 운동을 받지 못했습니다(404).", transient: true }, null];
+  const w = watchRunner(async () => answers.shift(), (l) => shown.push(l));
+  await w.run("t", w.gen());
+  await w.run("t", w.gen()); // the server answered 503: null
+  assert.equal(shown.length, 2);
+  assert.match(shown[1], /확인하지 못했습니다/);
+});
+
+test("watchRunner: a press arriving while a quiet check is queued behind a run joins that queued check and turns its quiet off", async () => {
+  let n = 0, release;
+  const gate = new Promise((r) => { release = r; });
+  const quietSeen = [];
+  const w = watchRunner(async (t, quiet) => { n += 1; if (n === 1) await gate; quietSeen.push(quiet()); return ""; }, () => {});
+  const first = w.run("t", w.gen()); // a press in flight
+  const again = w.run("t", w.gen(), { quiet: true }); // queued behind it
+  const press2 = w.run("t", w.gen()); // joins the in-flight run, not the queue
+  release();
+  await Promise.all([first, again, press2]);
+  assert.equal(n, 2);
+  // the queued check was made by the quiet re-check; a press that arrives while only a quiet run is in flight un-quiets it
+  let n2 = 0, release2;
+  const gate2 = new Promise((r) => { release2 = r; });
+  const seen2 = [];
+  const w2 = watchRunner(async (t, quiet) => { n2 += 1; if (n2 === 1) await gate2; seen2.push(quiet()); return ""; }, () => {});
+  const q1 = w2.run("t", w2.gen(), { quiet: true }); // quiet in flight
+  const q2 = w2.run("t", w2.gen(), { quiet: true }); // quiet queued
+  const press = w2.run("t", w2.gen()); // joins the in-flight run
+  const press3 = w2.run("t", w2.gen(), {}); // still the in-flight run
+  release2();
+  await Promise.all([q1, q2, press, press3]);
+  assert.deepEqual(seen2, [false, true]); // in-flight turned off by the press; the queued one stays quiet
+});

@@ -67,11 +67,12 @@ export function ackBody(results, canceled = []) {
 // find nothing left and wipe the first one's line). A newer-generation run waits for the older one to finish.
 // run(token, g, {quiet}): the re-check when the app comes back to the front. sync(token, isQuiet) returns:
 //   a string: a line with news (a result: scheduled, canceled, partly failed), kept until the next news;
-//   {line, transient: true}: a failure that a later check can undo (401, 4xx, unsupported, no permission);
-//   "": checked, nothing to do; null: couldn't check (offline, 5xx), so nothing is known.
+//   {line, transient: true}: a failure that a later check can undo (401, 4xx, unsupported, no permission, a failed
+//     ack: once the server stops listing the workout there is nothing left to retry or warn about, so it is cleared);
+//   "": checked, nothing to do; null: couldn't check (offline, 5xx), so nothing is known (a press gets a line saying so).
 // isQuiet() is read when sync needs it (a press may join a quiet run in flight and turn it off). A quiet run changes
 // the line only for news or a failure: "" clears a transient failure line but keeps a result line, null changes
-// nothing. A thrown error is a transient failure. A quiet re-check that meets a run in flight checks once more
+// nothing for a quiet run. A thrown error is a transient failure. A quiet re-check that meets a run in flight checks once more
 // after it (a workout sent meanwhile); a press joins the run in flight.
 export function watchRunner(sync, show) {
   let gen = 0, current = null, queued = null; // { g, p, mode }
@@ -81,7 +82,13 @@ export function watchRunner(sync, show) {
     const p = (async () => {
       let r;
       try { r = await sync(token, () => mode.quiet); } catch (e) { r = { line: `워치 예약 실패: ${e.message}`, transient: true }; }
-      if (g !== gen || r === null) return;
+      if (g !== gen) return;
+      // Couldn't check (offline, 5xx): a quiet re-check says nothing, but a press must not leave an old line standing
+      // as its result.
+      if (r === null) {
+        if (mode.quiet) return;
+        r = { line: "워치 운동을 확인하지 못했습니다(서버에 연결하지 못했거나 서버가 응답하지 않습니다). 잠시 뒤 다시 눌러 주세요.", transient: true };
+      }
       const line = typeof r === "string" ? r : r.line;
       if (mode.quiet && !line) { if (transient) { show(""); transient = false; } return; }
       show(line);
