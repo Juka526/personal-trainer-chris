@@ -88,3 +88,25 @@ export async function readHealth(days, { interactive = true } = {}) {
     })),
   };
 }
+
+// Heart rate during one workout (#125 stage 2) -> [{time, bpm}], or null without heart-rate read access. A read that
+// throws (e.g. no background permission in an automatic run) ends the heart-rate step; sync-run catches it.
+// The SDK and permission check runs once a minute, not once per workout (review of 915fcdb). Only a granted result is
+// kept, so heart rate allowed on the permission screen is read in that same run (review of d0e0af5).
+let hrGrantedAt = 0;
+export async function readHeartRate(start, end) {
+  if (Date.now() - hrGrantedAt > 60000) {
+    const ok = (await getSdkStatus()) === SdkAvailabilityStatus.SDK_AVAILABLE
+      && (await initialize(), hasRead(await getGrantedPermissions(), "HeartRate"));
+    if (!ok) return null;
+    hrGrantedAt = Date.now();
+  }
+  const out = [];
+  let pageToken;
+  do {
+    const r = await readRecords("HeartRate", { timeRangeFilter: { operator: "between", startTime: new Date(start).toISOString(), endTime: new Date(end).toISOString() }, pageToken });
+    for (const rec of r.records) for (const smp of rec.samples ?? []) out.push({ time: smp.time, bpm: smp.beatsPerMinute });
+    pageToken = r.pageToken;
+  } while (pageToken);
+  return out;
+}

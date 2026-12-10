@@ -11,6 +11,7 @@
 |---|---|---|
 | 일별 걸음 수, 수면 시간, 체중 | HealthKit / 헬스 커넥트 | 사용자가 채팅에서 요청한 기록 조회·코칭 |
 | 운동(종류, 시작·종료, 시간, 거리, 활동 칼로리) | HealthKit / 헬스 커넥트 | 같음 |
+| 운동 중 심박수(운동 시간 안의 샘플만, 15초 이상 평균, `workout_heart_rate`, #125) | HealthKit / 헬스 커넥트 | 앱 기록 화면의 심박 그래프·심박 구간(채팅에서는 아직 쓰지 않는다). 하루 종일 심박은 읽지 않는다 |
 | 기록 출처 앱(`source_app`, iOS는 번들 ID 등) | HealthKit / 헬스 커넥트 | 같은 기록이 어느 앱에서 왔는지 구분 |
 | 연결 토큰 | 사용자가 붙여 넣음 | 인증(서버에는 해시만 저장). 계정을 가리키므로 App Privacy에서는 User ID로 신고 |
 
@@ -46,7 +47,7 @@
 - 선택 사항 여부: 필수(앱의 핵심 기능)
 
 ## Play Console: 건강 앱 신고서(헬스 커넥트)
-요청하는 권한은 `app/app.json`의 읽기 7개와 백그라운드 읽기 1개다. 쓰지 않는 권한은 넣지 않는다(`test/app-healthconnect.test.js`가 앱 코드와 일치를 확인).
+요청하는 권한은 `app/app.json`의 읽기 8개와 백그라운드 읽기 1개다. 쓰지 않는 권한은 넣지 않는다(`test/app-healthconnect.test.js`가 앱 코드와 일치를 확인).
 
 | 권한 | 범주 | 사유(신청서에 적을 문장) |
 |---|---|---|
@@ -55,6 +56,7 @@
 | READ_DISTANCE | Activity and fitness | 운동 기록 조회에서 운동별 거리를 보여 준다 |
 | READ_ACTIVE_CALORIES_BURNED | Energy | 운동 기록 조회에서 운동별 소모 칼로리를 보여 준다 |
 | READ_TOTAL_CALORIES_BURNED | Energy | 활동 칼로리를 기록하지 않는 앱의 운동에서만 대신 보여 준다 |
+| READ_HEART_RATE | Vitals | 운동 시간 동안의 심박수만 읽어 앱 기록 화면에 운동별 심박 그래프와 심박 구간(최대 심박 대비 %)별 시간을 보여 준다. 운동 밖의 심박은 읽지 않는다 |
 | READ_WEIGHT | Body composition | 체중 기록을 보여 주고 주간 변화를 사용자가 저장한 목표(감량·유지·증량)와 비교한다 |
 | READ_SLEEP | Sleep management | 수면 기록을 보여 주고 회복 신호(코칭 상태)에 쓴다 |
 | READ_HEALTH_DATA_IN_BACKGROUND | (백그라운드 접근) | 사용자가 켠 자동 동기화(#114)가 앱을 열지 않아도 최근 7일 기록을 주기적으로 보낸다. 토큰을 지우면 멈춘다 |

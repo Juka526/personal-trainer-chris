@@ -157,7 +157,7 @@ test("every user table in migrations is named in the policy (new tables fail her
   const POLICY = {
     users: ["로그인 식별값"], consents: ["동의 기록"], health_daily: ["걸음 수", "수면 시간", "체중"], body_measurements: ["체성분", "측정 기기"],
     ingest_tokens: ["연결 토큰"], profiles: ["출생연도"], inquiries: ["문의"], workouts: ["운동 기록"], plans: ["플랜"],
-    foods: null, strength_sets: ["세트"], usage_events: ["기능 사용 기록"], meal_logs: ["식사"], watch_workouts: ["워치로 보낸 운동"], routines: ["루틴"],
+    foods: null, strength_sets: ["세트"], usage_events: ["기능 사용 기록"], meal_logs: ["식사"], watch_workouts: ["워치로 보낸 운동"], routines: ["루틴"], workout_heart_rate: ["운동 중 심박수"],
   };
   for (const t of tables) {
     assert.ok(t in POLICY, `migrations add table ${t}: say in /privacy what it holds, then list it here`);

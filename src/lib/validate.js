@@ -309,6 +309,37 @@ export const seoulDate = (now = new Date()) => new Date(now.getTime() + 9 * 3600
 // Watch workouts (#64) accept dates from yesterday in Seoul, for users west of Korea; older pending ones are stale.
 export const seoulYesterday = (now = new Date()) => seoulDate(new Date(now.getTime() - 86400000));
 
+// GET /ingest/workouts?days= (#125): the app's 기록 screen reads up to 12 weeks; omitted = all 12.
+export const HISTORY_MAX_DAYS = 84;
+export const validateHistoryDays = (raw) => {
+  if (raw === null) return { ok: true, value: HISTORY_MAX_DAYS };
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return n >= 1 && n <= HISTORY_MAX_DAYS ? { ok: true, value: n } : { ok: false, error: "invalid_days" };
+};
+
+// GET /ingest/workout-hr?id= (#125): a workout's external id, as /ingest/health accepts it.
+export const validateHrId = (v) => (str(WORKOUT_MAX_CHARS.external_id)(v) ? { ok: true, value: v } : { ok: false, error: "invalid_id" });
+
+// POST /ingest/workout-hr (#125 stage 2): heart rate of up to 20 synced workouts per request (stays under MAX_INGEST_CHARS).
+export const HR_LIMITS = { workouts: 20, buckets: 600, bucket_sec: [15, 900], bpm: [25, 250] };
+export function validateWorkoutHr(body) {
+  const list = body?.workouts;
+  if (!Array.isArray(list) || list.length < 1 || list.length > HR_LIMITS.workouts) return { ok: false, error: "invalid_workouts" };
+  const value = [];
+  for (const w of list) {
+    if (w === null || typeof w !== "object" || Array.isArray(w)) return { ok: false, error: "invalid_workouts" };
+    if (!str(WORKOUT_MAX_CHARS.external_id)(w.external_id)) return { ok: false, error: "invalid_external_id" };
+    const [lo, hi] = HR_LIMITS.bucket_sec;
+    if (!Number.isInteger(w.bucket_sec) || w.bucket_sec < lo || w.bucket_sec > hi) return { ok: false, error: "invalid_bucket_sec" };
+    const [min, max] = HR_LIMITS.bpm;
+    const okBpm = Array.isArray(w.bpm) && w.bpm.length >= 1 && w.bpm.length <= HR_LIMITS.buckets
+      && w.bpm.every((v) => v === null || (Number.isInteger(v) && v >= min && v <= max)) && w.bpm.some((v) => v !== null);
+    if (!okBpm) return { ok: false, error: "invalid_bpm" };
+    value.push({ external_id: w.external_id, bucket_sec: w.bucket_sec, bpm: w.bpm });
+  }
+  return { ok: true, value };
+}
+
 export const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"];
 export const MAX_MEAL_ITEMS = 20;
 export const MEAL_ROWS_PER_DAY = 200;

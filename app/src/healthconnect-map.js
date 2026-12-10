@@ -3,7 +3,7 @@
 
 // BackgroundAccessPermission (#114) is not a data type but is asked the same way: once, from every user. Without it
 // only the automatic sync stops; the button still works.
-export const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession", "Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned", "BackgroundAccessPermission"];
+export const TYPES = ["Steps", "SleepSession", "Weight", "ExerciseSession", "Distance", "ActiveCaloriesBurned", "TotalCaloriesBurned", "HeartRate", "BackgroundAccessPermission"];
 
 // What the first build asked for (once, without recording that it asked).
 const FIRST_BUILD = ["Steps", "SleepSession", "Weight", "ExerciseSession"];
