@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bucketize, hrToSend, nextHrState, parseHrState, hrBody, isSettled, hrBudgetMs, HR_PER_RUN, HR_APP_LIMITS } from "../app/src/heart.js";
+import { bucketize, hrToSend, nextHrState, parseHrState, hrBody, isSettled, hrBudgetMs, hrSkip, hrConsentFrom, HR_MANUAL_MS, HR_PER_RUN, HR_APP_LIMITS } from "../app/src/heart.js";
 import { RUN_LIMITS_MS } from "../app/src/autosync.js";
 import { validateWorkoutHr, HR_LIMITS, MAX_INGEST_CHARS } from "../src/lib/validate.js";
 
@@ -27,7 +27,7 @@ test("bucketize: long workouts widen the bucket (multiples of 15 s) so there are
 });
 
 const ws = [1, 2, 3, 4, 5, 6, 7].map((i) => ({ external_id: `w${i}`, start_at: at(i * 3600), end_at: at(i * 3600 + 1800) }));
-const st = (saved = [], empty = []) => ({ saved, empty });
+const st = (saved = [], empty = [], noConsent = false) => ({ saved, empty, noConsent });
 
 test("hrToSend: synced workouts not saved yet, newest first, capped per run", () => {
   assert.deepEqual(hrToSend(ws, st(["w7"]), 3).map((w) => w.external_id), ["w6", "w5", "w4"]);
@@ -62,7 +62,7 @@ test("isSettled: mostly filled, or ended over 6 h ago; a half-synced fresh worko
 
 test("hrBudgetMs: what is left of an automatic run's limit, minus a margin; no limit for the button (review)", () => {
   assert.equal(hrBudgetMs("observer", 8000), RUN_LIMITS_MS.observer - 8000 - 3000);
-  assert.equal(hrBudgetMs("manual", 999999), Infinity);
+  assert.equal(hrBudgetMs("manual", 999999), HR_MANUAL_MS); // finite, so a stuck read can't hang the button (review)
 });
 
 test("hrBody: what the server's validator accepts, and a full request fits under the size cap", () => {
@@ -80,4 +80,23 @@ test("the app's copy of the limits matches the server's", () => {
 test("bucketize: HealthKit's Date objects (with milliseconds) land in the right bucket; a bad time is skipped (review)", () => {
   const d = (sec) => new Date(Date.parse(t0) + sec * 1000 + 500);
   assert.deepEqual(bucketize([{ time: d(14), bpm: 100 }, { time: d(15), bpm: 120 }, { time: "nonsense", bpm: 90 }], new Date(t0), d(29)), { bucket_sec: 15, bpm: [100, 120] });
+});
+
+test("nextHrState: an id that had samples this run leaves `empty` even before it settles (review of d0e0af5)", () => {
+  assert.deepEqual(nextHrState(st([], ["a", "b"]), { read: ["a"] }), st([], ["b"]));
+});
+
+test("hrSkip / hrConsentFrom: once refused, automatic runs skip; the button checks again (review of d0e0af5)", () => {
+  assert.equal(hrConsentFrom(403, "heart_rate_consent_required"), false);
+  assert.equal(hrConsentFrom(400, "invalid_workouts"), true);
+  assert.equal(hrConsentFrom(403, "health_consent_required"), null);
+  assert.equal(hrConsentFrom(500), null);
+  const refused = nextHrState(st(), { noConsent: true });
+  assert.equal(refused.noConsent, true);
+  assert.equal(hrSkip("observer", refused), true);
+  assert.equal(hrSkip("periodic", refused), true);
+  assert.equal(hrSkip("manual", refused), false);
+  assert.equal(nextHrState(refused, { saved: ["x"] }).noConsent, true); // kept until a check says otherwise
+  assert.equal(nextHrState(refused, { noConsent: false }).noConsent, false);
+  assert.equal(parseHrState('{"saved":[],"empty":[],"noConsent":true}').noConsent, true);
 });

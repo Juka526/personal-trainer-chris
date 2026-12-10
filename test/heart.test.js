@@ -195,3 +195,14 @@ test("a heart-rate refusal is not activity (review of 915fcdb)", async () => {
   assert.equal((await get(db, "?id=w1")).status, 403);
   assert.equal(db.s.prepare("SELECT last_active_at FROM users WHERE id = 'u1'").get().last_active_at, "old");
 });
+
+// Review of d0e0af5: the app checks consent with an empty body before reading any heart rate.
+test("an empty body is the consent check: 403 without heart-rate consent, 400 invalid_workouts with it", async () => {
+  const db = d1();
+  await seed(db, "u1");
+  const ok = await post(db, { workouts: [] });
+  assert.deepEqual([ok.status, (await ok.json()).error], [400, "invalid_workouts"]);
+  db.s.prepare("UPDATE consents SET version = '2026-12-10-health-notice' WHERE user_id = 'u1'").run();
+  const no = await post(db, { workouts: [] });
+  assert.deepEqual([no.status, (await no.json()).error], [403, "heart_rate_consent_required"]);
+});

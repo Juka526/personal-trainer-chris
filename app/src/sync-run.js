@@ -8,13 +8,13 @@ import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 import { buildPayload } from "./payload";
 import { readHealth, readHeartRate, READ_TYPES } from "./health";
-import { bucketize, hrBody, hrBudgetMs, hrToSend, HR_PER_RUN, isSettled, nextHrState, parseHrState } from "./heart";
+import { bucketize, hrBody, hrBudgetMs, hrConsentFrom, hrSkip, hrToSend, HR_PER_RUN, isSettled, nextHrState, parseHrState } from "./heart";
 import { ORIGIN } from "./links";
 import { autoOn, classify, createRunner, decide, isQuiet, nextState, parseState, QUIET_MS, SYNC_DAYS } from "./autosync";
 
 const INGEST_URL = `${ORIGIN}/ingest/health`;
 const HR_URL = `${ORIGIN}/ingest/workout-hr`;
-const HR_KEY = "hr_state"; // {saved, empty}: workout ids whose heart rate is settled / had no samples (#125), not a secret
+const HR_KEY = "hr_state"; // {saved, empty, noConsent}: workout ids whose heart rate is settled / had no samples (#125), not a secret
 export const TOKEN_KEY = "ingest_token"; // Keychain / Android Keystore only; never logged
 export const STATE_KEY = "autosync_state"; // {lastOkAt, lastAttemptAt, lastCode, noBackground?}, never the token
 export const TASK = "pt-chris-health-sync";
@@ -46,6 +46,31 @@ async function sendHeartRate(token, workouts, trigger, isCurrent, budgetMs) {
   const left = () => deadline - Date.now();
   if (left() < 4000) return 0;
   const state = parseHrState(await SecureStore.getItemAsync(HR_KEY));
+  const remember = (patch) => (isCurrent() ? SecureStore.setItemAsync(HR_KEY, JSON.stringify(nextHrState(state, patch))) : null);
+  const post = async (payload) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.min(TIMEOUT_MS, Math.max(0, left())));
+    try {
+      const r = await fetch(HR_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: ctl.signal,
+      });
+      return { status: r.status, j: await r.json().catch(() => ({})) };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  // Consent first, with no heart rate in the body: an account whose consent predates heart rate has nothing read or
+  // sent (review of d0e0af5). Once refused, automatic runs skip even this; the button checks again.
+  if (hrSkip(trigger, state)) return 0;
+  const probe = await post({ workouts: [] });
+  const consent = hrConsentFrom(probe.status, probe.j.error);
+  if (consent !== true) {
+    if (consent === false) await remember({ noConsent: true });
+    return 0;
+  }
   const list = [], empty = [];
   for (const w of hrToSend(workouts, state, HR_PER_RUN[trigger] ?? HR_PER_RUN.observer)) {
     if (left() < 3000) break; // keep time for the send
@@ -53,8 +78,7 @@ async function sendHeartRate(token, workouts, trigger, isCurrent, budgetMs) {
     let timer;
     const samples = await Promise.race([
       readHeartRate(w.start_at, w.end_at),
-      // the button has no limit (Infinity): no timer, since setTimeout would fire at once for it
-      new Promise((resolve) => { if (Number.isFinite(left())) timer = setTimeout(() => resolve(undefined), Math.max(0, left() - 2000)); }),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(undefined), Math.max(0, left() - 2000)); }),
     ]).finally(() => clearTimeout(timer));
     if (samples === undefined) break; // out of time: send what was read
     if (samples === null || !isCurrent()) return 0; // no read access (Android), or given up / token changed
@@ -64,23 +88,11 @@ async function sendHeartRate(token, workouts, trigger, isCurrent, budgetMs) {
   }
   let saved = [];
   if (list.length) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), Math.min(TIMEOUT_MS, Math.max(0, left())));
-    try {
-      const r = await fetch(HR_URL, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(hrBody(list)),
-        signal: ctl.signal,
-      });
-      // 403 heart_rate_consent_required: consented before heart rate was in the text; the 기록 screen says so.
-      if (r.ok) saved = (await r.json()).saved ?? [];
-    } finally {
-      clearTimeout(timer);
-    }
+    const r = await post(hrBody(list));
+    if (r.status === 200) saved = r.j.saved ?? [];
   }
   const settled = list.filter((w) => saved.includes(w.external_id) && isSettled(w, w.end_at)).map((w) => w.external_id);
-  if (isCurrent()) await SecureStore.setItemAsync(HR_KEY, JSON.stringify(nextHrState(state, { saved: settled, empty })));
+  await remember({ saved: settled, empty, read: list.map((w) => w.external_id), noConsent: false });
   return saved.length;
 }
 

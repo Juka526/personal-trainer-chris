@@ -44,7 +44,7 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [open, setOpen] = useState(null);
+  const [openId, setOpenId] = useState(null); // the open workout's id; looked up in each fresh list (review of d0e0af5)
   const [pulls, setPulls] = useState(0); // pull-to-refresh count: the open detail's graph refetches too
 
   // Only the latest load counts: a pull-to-refresh overlapping the first load must not be overwritten by the older one.
@@ -66,19 +66,20 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
     setData({ list: sessions(r.workouts ?? []), sets: r.sets ?? [], hrMax: r.hr_max?.bpm ?? null, hrConsent: r.hr_consent !== false, at: new Date() });
   }, [token, tokenHelp]);
   // A new token starts empty; a reload after a sync keeps what is shown (and shows it if the refetch fails).
-  useEffect(() => { setData(null); setOpen(null); }, [token]);
+  useEffect(() => { setData(null); setOpenId(null); }, [token]);
   useEffect(() => { load(); }, [load, reload]);
 
   const now = data?.at ?? new Date();
   const list = data?.list ?? [];
   const refresh = <RefreshControl refreshing={loading} onRefresh={() => { setPulls((n) => n + 1); load(); }} tintColor="#8e8e93" />;
 
+  const open = openId && data ? list.find((x) => x.id === openId || x.others.some((o) => o.id === openId)) ?? null : null;
   if (open) {
     const d = detail(open, data.sets);
     const hr = sessionHr(open);
     return (
       <ScrollView contentContainerStyle={s.gap} refreshControl={refresh}>
-        <Pressable onPress={() => setOpen(null)}><Text style={s.link}>‹ 기록</Text></Pressable>
+        <Pressable onPress={() => setOpenId(null)}><Text style={s.link}>‹ 기록</Text></Pressable>
         <View style={s.card}>
           <Text style={s.h}>{typeLabel(open.type)}</Text>
           <Text style={s.hint}>{d.date} {time(open.start_at)}~{time(open.end_at)}</Text>
@@ -214,7 +215,7 @@ export default function HistoryScreen({ token, reload, tokenHelp }) {
       <View style={s.card}>
         <Text style={s.label}>최근 운동</Text>
         {list.slice(0, LIST_MAX).map((x) => (
-          <Pressable key={x.id} onPress={() => setOpen(x)} style={s.item}>
+          <Pressable key={x.id} onPress={() => setOpenId(x.id)} style={s.item}>
             <View style={s.between}>
               <Text style={s.row}>{typeLabel(x.type)}</Text>
               <Text style={s.hint}>{detail(x).date.slice(5).replace("-", "/")} {time(x.start_at)}</Text>
